@@ -31,7 +31,7 @@ interface MiniPlayerProps {
   onToggleShuffle: () => void;
 }
 
-export const MiniPlayer: React.FC<MiniPlayerProps> = ({
+export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
   track,
   isPlaying,
   currentTime,
@@ -53,23 +53,23 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
   return (
-    <div className="fixed bottom-[68px] lg:bottom-3 left-2.5 right-2.5 sm:left-6 sm:right-6 lg:left-72 z-30 pointer-events-none">
+    <div className="fixed bottom-[68px] lg:bottom-3 left-2.5 right-2.5 sm:left-6 sm:right-6 lg:left-72 z-30 pointer-events-none srn-gpu">
       <div
-        className={`pointer-events-auto relative mx-auto max-w-5xl rounded-2xl border backdrop-blur-2xl shadow-2xl overflow-hidden ink-transition ${
+        className={`pointer-events-auto relative mx-auto max-w-5xl rounded-2xl border backdrop-blur-md shadow-2xl overflow-hidden ink-transition ${
           isLight
-            ? 'bg-white/80 border-black/10 text-zinc-900'
+            ? 'bg-white/92 border-black/10 text-zinc-900'
             : settings.theme === 'oled'
-            ? 'bg-zinc-950/85 border-white/15 text-white'
-            : 'bg-zinc-900/75 border-white/15 text-white'
+            ? 'bg-zinc-950/95 border-white/15 text-white'
+            : 'bg-zinc-900/90 border-white/15 text-white'
         }`}
         style={{
-          boxShadow: `0 18px 45px -12px rgba(0,0,0,0.55), 0 0 28px -10px var(--ink-glow)`,
+          boxShadow: `0 16px 38px -12px rgba(0,0,0,0.55), 0 0 24px -10px var(--ink-glow)`,
         }}
       >
         {/* Top micro progress bar */}
         <div className="h-[3px] w-full bg-zinc-500/15">
           <div
-            className="h-full transition-[width] duration-150"
+            className="h-full transition-[width] duration-300 ease-linear"
             style={{ width: `${progressPct}%`, background: 'var(--ink-seekbar)' }}
           />
         </div>
@@ -78,7 +78,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
           {/* Expandable Track Info */}
           <button
             onClick={onExpand}
-            className="flex items-center gap-3 min-w-0 flex-1 text-left group cursor-pointer"
+            className="flex items-center gap-3 min-w-0 flex-1 text-left group cursor-pointer active:scale-[0.98] transition-transform"
             aria-label="Open full-bleed Now Playing view"
           >
             <div className="relative w-11 h-11 rounded-xl overflow-hidden shrink-0 shadow-md">
@@ -87,6 +87,13 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
                 alt={track.title}
                 className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
               />
+              {isPlaying && (
+                <div className="absolute bottom-1 right-1 flex items-end gap-[2px] h-3 px-1 py-0.5 rounded bg-black/65">
+                  <span className="w-[2px] h-full rounded-full bg-[var(--ink-primary)] srn-eq-bar" />
+                  <span className="w-[2px] h-full rounded-full bg-white srn-eq-bar" style={{ animationDelay: '0.18s' }} />
+                  <span className="w-[2px] h-full rounded-full bg-[var(--ink-primary)] srn-eq-bar" style={{ animationDelay: '0.35s' }} />
+                </div>
+              )}
               <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
                 <Maximize2 className="w-4 h-4 text-white" />
               </div>
@@ -215,4 +222,4 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
       </div>
     </div>
   );
-};
+});

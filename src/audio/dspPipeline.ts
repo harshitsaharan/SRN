@@ -165,7 +165,12 @@ export class AurisDspPipeline {
     }
 
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = new AudioCtx();
+    let ctx: AudioContext;
+    try {
+      ctx = new AudioCtx({ latencyHint: 'playback' });
+    } catch {
+      ctx = new AudioCtx();
+    }
     this.ctx = ctx;
 
     // 1. Dual-Deck Sources, Transition Filters (Automix V2) & Crossfade Gains
@@ -180,7 +185,7 @@ export class AurisDspPipeline {
 
     this.deckGainA = ctx.createGain();
     this.deckGainB = ctx.createGain();
-    const normGain = this.loudnessNormalization ? 0.88 : 1;
+    const normGain = this.getNormalizedDeckGain();
     this.deckGainA.gain.value = this.activeDeck === 'A' ? normGain : 0;
     this.deckGainB.gain.value = this.activeDeck === 'B' ? normGain : 0;
     this.currentDeckAGain = this.deckGainA.gain.value;
@@ -309,20 +314,21 @@ export class AurisDspPipeline {
 
     this.applySpatialGains(this.spatialEnabled);
 
-    // 5. AnalyserNode -> Master Gain -> DynamicsCompressorNode -> Destination
+    // 5. AnalyserNode -> Master Gain -> Transparent Safety Limiter -> Destination
     this.analyser = ctx.createAnalyser();
-    this.analyser.fftSize = 2048;
-    this.analyser.smoothingTimeConstant = 0.82;
+    this.analyser.fftSize = 1024;
+    this.analyser.smoothingTimeConstant = 0.85;
 
     this.masterGain = ctx.createGain();
     this.masterGain.gain.value = this.muted ? 0 : this.volume;
 
+    // Gentle safety limiter only catches > -1.5 dBFS peaks without crushing dynamics
     this.compressor = ctx.createDynamicsCompressor();
-    this.compressor.threshold.value = -10;
-    this.compressor.knee.value = 12;
-    this.compressor.ratio.value = 4;
-    this.compressor.attack.value = 0.005;
-    this.compressor.release.value = 0.15;
+    this.compressor.threshold.value = -1.5;
+    this.compressor.knee.value = 6;
+    this.compressor.ratio.value = 2.5;
+    this.compressor.attack.value = 0.012;
+    this.compressor.release.value = 0.25;
 
     spatialSum.connect(this.analyser);
     this.analyser.connect(this.masterGain);
@@ -337,6 +343,10 @@ export class AurisDspPipeline {
     }
 
     return ctx;
+  }
+
+  private getNormalizedDeckGain(): number {
+    return this.loudnessNormalization ? 0.78 : 0.90;
   }
 
   private getDeck(which: 'A' | 'B'): HTMLAudioElement {
@@ -374,7 +384,7 @@ export class AurisDspPipeline {
 
     if (this.deckGainA && this.deckGainB && this.ctx) {
       const now = this.ctx.currentTime;
-      const norm = this.loudnessNormalization ? 0.88 : 1;
+      const norm = this.getNormalizedDeckGain();
       const gA = this.activeDeck === 'A' ? norm : 0;
       const gB = this.activeDeck === 'B' ? norm : 0;
       this.deckGainA.gain.setValueAtTime(gA, now);
@@ -476,7 +486,7 @@ export class AurisDspPipeline {
 
     const totalMs = Math.max(1000, durationSeconds * 1000);
     const startTime = Date.now();
-    const norm = this.loudnessNormalization ? 0.88 : 1;
+    const norm = this.getNormalizedDeckGain();
 
     const finishCrossfade = () => {
       outgoingEl.pause();
@@ -679,7 +689,7 @@ export class AurisDspPipeline {
   public setLoudnessNormalization(enabled: boolean): void {
     this.loudnessNormalization = enabled;
     if (this.ctx && this.deckGainA && this.deckGainB && !this.isCrossfadingState) {
-      const norm = enabled ? 0.88 : 1.0;
+      const norm = this.getNormalizedDeckGain();
       const now = this.ctx.currentTime;
       const gA = this.activeDeck === 'A' ? norm : 0;
       const gB = this.activeDeck === 'B' ? norm : 0;

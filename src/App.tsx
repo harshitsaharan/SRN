@@ -704,7 +704,7 @@ export function App() {
   useEffect(() => {
     dspPipeline.setCallbacks({
       onTimeUpdate: (time, dur) => {
-        if (Math.abs(time - lastUiTimeRef.current) >= 0.25 || time === 0) {
+        if (Math.abs(time - lastUiTimeRef.current) >= 0.45 || time === 0) {
           lastUiTimeRef.current = time;
           setCurrentTime(time);
         }
@@ -1741,6 +1741,38 @@ export function App() {
     [showToast, updateSettings]
   );
 
+  const handleNextTrack = useCallback(() => {
+    advanceNext(stateRef.current.settings.automixEnabled, true);
+  }, [advanceNext]);
+
+  const handleSeekTrack = useCallback((t: number) => {
+    dspPipeline.seek(t);
+    setCurrentTime(t);
+  }, []);
+
+  const handleExpandNowPlaying = useCallback(() => setNowPlayingOpen(true), []);
+  const handleCloseNowPlaying = useCallback(() => setNowPlayingOpen(false), []);
+  const handleToggleQueueDrawer = useCallback(() => setQueueDrawerOpen((v) => !v), []);
+  const handleOpenDspDrawer = useCallback(() => setDspDrawerOpen(true), []);
+  const handleOpenTelemetryModal = useCallback(() => setTelemetryOpen(true), []);
+  const handleOpenSleepModal = useCallback(() => setSleepModalOpen(true), []);
+  const handlePlayAtIndex = useCallback((idx: number) => {
+    void playAtQueueIndex(idx, false);
+  }, [playAtQueueIndex]);
+  const handleRefreshSmartShuffle = useCallback(() => {
+    const idx = stateRef.current.currentIndex;
+    const id = stateRef.current.queueIds[idx];
+    const t = id ? stateRef.current.tracksById[id] : undefined;
+    if (t) void weaveSmartShuffleForTrack(t, true);
+  }, [weaveSmartShuffleForTrack]);
+  const handleRetryFetchLyrics = useCallback(() => {
+    const idx = stateRef.current.currentIndex;
+    const id = stateRef.current.queueIds[idx];
+    const t = id ? stateRef.current.tracksById[id] : undefined;
+    if (t) void loadLyricsForTrack(t, true);
+  }, [loadLyricsForTrack]);
+  const handleOpenSearchTab = useCallback(() => navigateTab('search'), [navigateTab]);
+
   // Android / browser lockscreen & notification MediaSession controls
   useEffect(() => {
     if (!('mediaSession' in navigator) || !currentTrack) return;
@@ -1958,12 +1990,12 @@ export function App() {
 
       {/* Mobile & Tablet Sticky Pro Header Bar (z-30 prevents scroll/search bar overlap) */}
       <header
-        className={`lg:hidden sticky top-0 z-30 border-b backdrop-blur-2xl px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 flex items-center justify-between gap-3 ${
+        className={`lg:hidden sticky top-0 z-30 border-b backdrop-blur-md srn-gpu px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 flex items-center justify-between gap-3 ${
           isLight
-            ? 'bg-white/90 border-black/10'
+            ? 'bg-white/95 border-black/10'
             : settings.theme === 'oled'
             ? 'bg-black/95 border-white/10'
-            : 'bg-zinc-950/90 border-white/10'
+            : 'bg-zinc-950/92 border-white/10'
         }`}
       >
         <div className="flex items-center gap-2.5 min-w-0">
@@ -2087,7 +2119,7 @@ export function App() {
               onUnbanAll={handleUnbanAll}
               onOpenCustomisation={handleOpenCustomisation}
               onUpdateFlowTuner={handleUpdateFlowTuner}
-              onOpenSearch={() => navigateTab('search')}
+              onOpenSearch={handleOpenSearchTab}
               registerBackHandler={registerSubViewBack}
               userName={userProfile?.name}
             />
@@ -2194,17 +2226,17 @@ export function App() {
         settings={settings}
         onTogglePlay={handleTogglePlay}
         onPrev={handlePrev}
-        onNext={() => advanceNext(settings.automixEnabled, true)}
+        onNext={handleNextTrack}
         onToggleLike={handleToggleLike}
-        onExpand={() => setNowPlayingOpen(true)}
-        onToggleQueue={() => setQueueDrawerOpen((v) => !v)}
+        onExpand={handleExpandNowPlaying}
+        onToggleQueue={handleToggleQueueDrawer}
         onCycleSing={handleCycleSing}
         onToggleShuffle={handleToggleShuffle}
       />
 
       {/* Pro Mobile & Tablet Bottom Navigation Dock */}
       <nav
-        className={`lg:hidden fixed bottom-0 inset-x-0 z-30 border-t backdrop-blur-2xl px-2 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 ${sidebarBg}`}
+        className={`lg:hidden fixed bottom-0 inset-x-0 z-30 border-t backdrop-blur-md srn-gpu px-2 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 ${sidebarBg}`}
         aria-label="Mobile Navigation"
       >
         {navItems.map((item) => {
@@ -2214,7 +2246,7 @@ export function App() {
             <button
               key={item.id}
               onClick={() => navigateTab(item.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10px] font-semibold transition ${
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10px] font-semibold transition active:scale-95 ${
                 active ? 'text-[var(--ink-primary)]' : 'opacity-65 hover:opacity-100'
               }`}
             >
@@ -2234,7 +2266,7 @@ export function App() {
       {/* Full-Bleed Morphing Now Playing Overlay */}
       <NowPlayingOverlay
         isOpen={nowPlayingOpen}
-        onClose={() => setNowPlayingOpen(false)}
+        onClose={handleCloseNowPlaying}
         track={currentTrack}
         tracksById={tracksById}
         queueIds={queueIds}
@@ -2247,36 +2279,29 @@ export function App() {
         settings={settings}
         onTogglePlay={handleTogglePlay}
         onPrev={handlePrev}
-        onNext={() => advanceNext(settings.automixEnabled, true)}
-        onSeek={(t) => {
-          dspPipeline.seek(t);
-          setCurrentTime(t);
-        }}
+        onNext={handleNextTrack}
+        onSeek={handleSeekTrack}
         onToggleLike={handleToggleLike}
         onBanTrack={handleBanTrack}
         onUpdateSettings={updateSettings}
         onCycleSing={handleCycleSing}
-        onOpenDsp={() => setDspDrawerOpen(true)}
-        onOpenTelemetry={() => setTelemetryOpen(true)}
+        onOpenDsp={handleOpenDspDrawer}
+        onOpenTelemetry={handleOpenTelemetryModal}
         onAttachLrcFile={handleAttachLrcFile}
-        onPlayAtIndex={(idx) => void playAtQueueIndex(idx, false)}
+        onPlayAtIndex={handlePlayAtIndex}
         onReorderQueue={handleReorderQueue}
         onRemoveAtIndex={handleRemoveQueueIndex}
         onClearUpcoming={handleClearUpcoming}
         onShuffleUpcoming={handleShuffleUpcoming}
         onToggleShuffle={handleToggleShuffle}
         smartShuffleLoading={smartShuffleLoading}
-        onRefreshSmartShuffle={() => {
-          if (currentTrack) void weaveSmartShuffleForTrack(currentTrack, true);
-        }}
-        onOpenSleepTimer={() => setSleepModalOpen(true)}
+        onRefreshSmartShuffle={handleRefreshSmartShuffle}
+        onOpenSleepTimer={handleOpenSleepModal}
         sleepTimerActive={sleepDeadlineMs !== null || sleepAfterTrack}
-        onDownloadOffline={(t) => void handleDownloadTrackOffline(t)}
-        onShareTrack={(t) => void handleShareTrack(t)}
+        onDownloadOffline={handleDownloadTrackOffline}
+        onShareTrack={handleShareTrack}
         lyricsLoading={lyricsLoading}
-        onRetryFetchLyrics={() => {
-          if (currentTrack) void loadLyricsForTrack(currentTrack, true);
-        }}
+        onRetryFetchLyrics={handleRetryFetchLyrics}
       />
 
       {/* Welcome / Name Login Screen (first open or when editing profile) */}

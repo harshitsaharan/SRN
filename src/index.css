@@ -93,17 +93,59 @@ input[type="range"].auris-slider:hover::-webkit-slider-thumb {
   transform: scale(1.18);
 }
 
-@keyframes pulseSlow {
-  0%, 100% {
-    opacity: 0.55;
-    transform: scale(1);
+@keyframes srnSlideUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 24px, 0);
   }
-  50% {
-    opacity: 0.85;
-    transform: scale(1.04);
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
   }
 }
 
-.animate-aura {
-  animation: pulseSlow 7s ease-in-out infinite;
+@keyframes srnFadeIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes srnEqBounce {
+  0%, 100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.srn-slide-up {
+  animation: srnSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.srn-fade-in {
+  animation: srnFadeIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.srn-eq-bar {
+  transform-origin: bottom center;
+  animation: srnEqBounce 0.75s ease-in-out infinite;
+  will-change: transform;
+}
+
+.srn-gpu {
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+
+/* Prevent accidental rubber-band lag on horizontal shelves */
+.scroll-smooth {
+  -webkit-overflow-scrolling: touch;
 }

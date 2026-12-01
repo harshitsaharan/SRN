@@ -57,7 +57,14 @@ export const SpectrumVisualizer: React.FC<SpectrumVisualizerProps> = ({
     const mo = new MutationObserver(() => refreshColors());
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
 
-    const render = () => {
+    let lastDraw = 0;
+
+    const render = (now = 0) => {
+      if (isPlaying && now - lastDraw < 32) {
+        rafId = requestAnimationFrame(render);
+        return;
+      }
+      lastDraw = now;
       const width = cachedWidth;
       ctx.clearRect(0, 0, width, height);
 

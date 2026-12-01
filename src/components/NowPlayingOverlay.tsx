@@ -127,19 +127,19 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[35] flex flex-col bg-zinc-950 text-white overflow-y-auto lg:overflow-hidden">
-      {/* Full-bleed blurred artwork backdrop */}
+    <div className="fixed inset-0 z-[35] flex flex-col bg-[#080910] text-white overflow-y-auto lg:overflow-hidden srn-slide-up srn-gpu">
+      {/* Lightweight GPU-friendly ambient artwork backdrop (no heavy CSS blur filter lag) */}
       <div className="fixed inset-0 pointer-events-none overflow-hidden">
         <img
           src={track.coverUrl}
           alt=""
-          className="w-full h-full object-cover scale-110 blur-xl opacity-30"
+          className="w-full h-full object-cover scale-105 opacity-[0.18]"
         />
         <div
           className="absolute inset-0"
           style={{
             background:
-              'radial-gradient(circle at 25% 30%, var(--ink-glow), transparent 60%), linear-gradient(180deg, rgba(10,11,16,0.55) 0%, rgba(7,8,12,0.92) 100%)',
+              'radial-gradient(circle at 25% 22%, var(--ink-glow), transparent 58%), linear-gradient(180deg, rgba(8,9,16,0.55) 0%, rgba(7,8,14,0.94) 72%, #07080e 100%)',
           }}
         />
       </div>
@@ -536,7 +536,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = ({
 
         {/* Right: Synced Lyrics or Queue */}
         {rightPane !== 'none' && (
-          <div className="lg:col-span-7 h-[44vh] lg:h-[74vh] rounded-3xl bg-white/[0.06] border border-white/12 backdrop-blur-xl p-5 flex flex-col min-h-0">
+          <div className="lg:col-span-7 h-[44vh] lg:h-[74vh] rounded-3xl bg-white/[0.06] border border-white/12 p-5 flex flex-col min-h-0 srn-gpu">
             {rightPane === 'lyrics' ? (
               <SyncedLyricsPanel
                 track={track}

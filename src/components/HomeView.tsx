@@ -605,7 +605,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   };
 
   return (
-    <div className="space-y-7">
+    <div className="space-y-7 srn-fade-in">
       {/* Personalized Greeting + Clean Search Bar */}
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
