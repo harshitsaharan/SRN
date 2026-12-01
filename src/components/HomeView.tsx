@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ChevronRight,
+  Dice5,
+  Flame,
   LayoutGrid,
   Loader2,
   MoreVertical,
@@ -40,6 +42,75 @@ const SPOTLIGHT_ARTISTS = [
   'The Weeknd',
 ];
 
+const MOOD_CHIPS = [
+  { id: 'all', label: 'All Hits', query: 'Trending Bollywood Punjabi Hits' },
+  { id: 'romantic', label: 'Romantic', query: 'Arijit Singh Atif Aslam Love Songs' },
+  { id: 'gym', label: 'Gym Pump', query: 'Sidhu Moose Wala AP Dhillon Workout Hits' },
+  { id: 'drive', label: 'Long Drive', query: 'Punjabi Long Drive Car Songs 2025' },
+  { id: 'night', label: 'Late Night', query: 'Midnight Hindi Chill Lofi Hits' },
+  { id: 'party', label: 'Party', query: 'Badshah Honey Singh Diljit Party Hits' },
+  { id: 'sad', label: 'Sad Vibes', query: 'Heartbreak Hindi Sad Songs Best' },
+];
+
+const STREAK_KEY = 'srn_streak_v1';
+
+interface StreakRecord {
+  days: number;
+  lastDateKey: string;
+}
+
+function getTodayDateKey(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getYesterdayDateKey(): string {
+  const prev = new Date(Date.now() - 86_400_000);
+  const y = prev.getFullYear();
+  const m = String(prev.getMonth() + 1).padStart(2, '0');
+  const d = String(prev.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function loadAndUpdateStreak(hasActivity: boolean): number {
+  const today = getTodayDateKey();
+  const yesterday = getYesterdayDateKey();
+  let current: StreakRecord = { days: 1, lastDateKey: today };
+  try {
+    const raw = localStorage.getItem(STREAK_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<StreakRecord>;
+      if (parsed.lastDateKey === today && typeof parsed.days === 'number') {
+        current = { days: Math.max(1, parsed.days), lastDateKey: today };
+      } else if (parsed.lastDateKey === yesterday && typeof parsed.days === 'number') {
+        current = {
+          days: hasActivity ? parsed.days + 1 : Math.max(1, parsed.days),
+          lastDateKey: today,
+        };
+      } else if (hasActivity) {
+        current = { days: 1, lastDateKey: today };
+      } else if (typeof parsed.days === 'number') {
+        current = { days: Math.max(1, parsed.days), lastDateKey: parsed.lastDateKey || today };
+      }
+    }
+    localStorage.setItem(STREAK_KEY, JSON.stringify(current));
+  } catch {
+    // Ignore storage restriction
+  }
+  return current.days;
+}
+
+function getTimeGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good Morning';
+  if (hour < 17) return 'Good Afternoon';
+  if (hour < 21) return 'Good Evening';
+  return 'Late Night Session';
+}
+
 interface HomeViewProps {
   tracks: Track[];
   tracksById: Record<string, Track>;
@@ -49,6 +120,7 @@ interface HomeViewProps {
   flowStats: Record<string, FlowTrackStats>;
   flowActive: boolean;
   currentTrackId: string | null;
+  isPlaying?: boolean;
   settings: AppSettings;
   onStartFlow: () => void;
   onPlayTrack: (trackId: string) => void;
@@ -62,6 +134,7 @@ interface HomeViewProps {
   onUpdateFlowTuner?: (patch: Partial<AppSettings['flowTuner']>) => void;
   onOpenSearch?: () => void;
   registerBackHandler?: (fn: (() => boolean) | null) => void;
+  onNotify?: (message: string) => void;
   userName?: string;
 }
 
@@ -72,6 +145,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   favoriteIds,
   flowStats,
   currentTrackId,
+  isPlaying = false,
   settings,
   onStartFlow,
   onPlayTrack,
@@ -81,6 +155,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   onAddOnlineTrackToQueue,
   onToggleLike,
   registerBackHandler,
+  onNotify,
   userName,
 }) => {
   const [trendingTracks, setTrendingTracks] = useState<Track[]>([]);
@@ -89,6 +164,8 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   const [selectedArtist, setSelectedArtist] = useState<ArtistMatch | null>(null);
   const [artistTracks, setArtistTracks] = useState<Track[]>([]);
   const [artistLoading, setArtistLoading] = useState(false);
+  const [activeMoodId, setActiveMoodId] = useState('all');
+  const [surpriseLoading, setSurpriseLoading] = useState(false);
 
   const isLight = settings.theme === 'light';
   const muted = isLight ? 'text-zinc-500' : 'text-zinc-400';
@@ -125,16 +202,70 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
     };
   }, []);
 
-  const handleLoadStation = async (query: string) => {
+  const { totalPlays, totalMinutes } = useMemo(() => {
+    let plays = 0;
+    let seconds = 0;
+    for (const s of Object.values(flowStats)) {
+      plays += s.plays;
+      seconds += s.totalSecondsListened;
+    }
+    return {
+      totalPlays: plays,
+      totalMinutes: Math.max(plays > 0 ? 1 : 0, Math.round(seconds / 60)),
+    };
+  }, [flowStats]);
+
+  const streakDays = useMemo(
+    () => loadAndUpdateStreak(Boolean(currentTrackId) || recentIds.length > 0),
+    [currentTrackId, recentIds.length]
+  );
+
+  const greeting = useMemo(() => getTimeGreeting(), []);
+
+  const handleLoadStation = async (query: string, label?: string) => {
     setTrendingLoading(true);
     try {
       const res = await searchOnlineCatalogPage(query, 1);
       setTrendingTracks(res.tracks.slice(0, 24));
       if (res.tracks.length > 0 && onShuffleOnlineTracks) {
         onShuffleOnlineTracks(res.tracks);
+        if (label) onNotify?.(`Playing ${label} mix`);
       }
     } finally {
       setTrendingLoading(false);
+    }
+  };
+
+  const handleSelectMood = async (mood: (typeof MOOD_CHIPS)[number]) => {
+    setActiveMoodId(mood.id);
+    setTrendingLoading(true);
+    try {
+      const res = await searchOnlineCatalogPage(mood.query, 1);
+      setTrendingTracks(res.tracks.slice(0, 24));
+      if (mood.id !== 'all' && res.tracks.length > 0 && onShuffleOnlineTracks) {
+        onShuffleOnlineTracks(res.tracks);
+        onNotify?.(`${mood.label} mix loaded`);
+      }
+    } finally {
+      setTrendingLoading(false);
+    }
+  };
+
+  const handleSurpriseMe = async () => {
+    const candidates = MOOD_CHIPS.filter((m) => m.id !== 'all');
+    const picked = candidates[Math.floor(Math.random() * candidates.length)];
+    if (!picked) return;
+    setSurpriseLoading(true);
+    setActiveMoodId(picked.id);
+    try {
+      const res = await searchOnlineCatalogPage(picked.query, 1);
+      if (res.tracks.length > 0) {
+        setTrendingTracks(res.tracks.slice(0, 24));
+        onShuffleOnlineTracks?.(res.tracks);
+        onNotify?.(`Surprise Mix: ${picked.label}`);
+      }
+    } finally {
+      setSurpriseLoading(false);
     }
   };
 
@@ -295,14 +426,75 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   }
 
   return (
-    <div className="space-y-7 srn-fade-in">
-      {/* Subtle Personal Welcome Subtitle on Desktop / Clean Spacing on Mobile */}
-      {userName && (
-        <div className="flex items-center justify-between text-xs opacity-60 -mb-4">
-          <span>Curated for {userName}</span>
-          <span>SRN Hi-Res</span>
+    <div className="space-y-6 srn-fade-in">
+      {/* Daily Streak, Listening Pulse & Surprise Me Strip */}
+      <section
+        className={`rounded-3xl border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5 ${
+          isLight
+            ? 'bg-white/90 border-black/10 shadow-sm'
+            : 'liquid-glass-pill'
+        }`}
+      >
+        <div className="space-y-1.5 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-primary)]">
+              {greeting}{userName ? `, ${userName}` : ''}
+            </span>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/20 text-amber-300 border border-amber-400/25">
+              <Flame className="w-3 h-3 text-amber-400 fill-amber-400" />
+              {streakDays}d Streak
+            </span>
+          </div>
+          <div className={`flex items-center gap-3 text-xs font-medium flex-wrap ${muted}`}>
+            <span>{totalPlays} plays</span>
+            <span className="opacity-40">•</span>
+            <span>{totalMinutes}m listened</span>
+            <span className="opacity-40">•</span>
+            <span>{favoriteIds.length} liked</span>
+          </div>
         </div>
-      )}
+
+        <button
+          onClick={() => void handleSurpriseMe()}
+          disabled={surpriseLoading}
+          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full text-xs font-extrabold shadow-lg transition active:scale-95 shrink-0 disabled:opacity-60"
+          style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
+        >
+          {surpriseLoading ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <Dice5 className="w-4 h-4" />
+          )}
+          <span>Surprise Me</span>
+        </button>
+      </section>
+
+      {/* Interactive One-Tap Mood Filter Strip */}
+      <section className="flex gap-2 overflow-x-auto pb-1">
+        {MOOD_CHIPS.map((mood) => {
+          const active = activeMoodId === mood.id;
+          return (
+            <button
+              key={mood.id}
+              onClick={() => void handleSelectMood(mood)}
+              className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold border transition active:scale-95 ${
+                active
+                  ? 'border-transparent shadow-md'
+                  : isLight
+                  ? 'border-black/10 bg-white/75 text-zinc-700 hover:bg-white'
+                  : 'border-white/12 bg-white/[0.05] text-white/80 hover:bg-white/[0.12]'
+              }`}
+              style={
+                active
+                  ? { background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }
+                  : undefined
+              }
+            >
+              {mood.label}
+            </button>
+          );
+        })}
+      </section>
 
       {/* Top Picks for You — Apple Music Style Gradient + Album Cards */}
       <section className="space-y-3">
@@ -456,11 +648,35 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                         }
                         className="flex items-center gap-3 min-w-0 flex-1 text-left active:scale-[0.98] transition-transform"
                       >
-                        <img
-                          src={t.coverUrl}
-                          alt={t.title}
-                          className="w-12 h-12 rounded-xl object-cover shrink-0 shadow bg-white/10"
-                        />
+                        <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 shadow bg-white/10">
+                          <img
+                            src={t.coverUrl}
+                            alt={t.title}
+                            className="w-full h-full object-cover"
+                          />
+                          {isCurrent && (
+                            <div className="absolute inset-0 bg-black/50 flex items-end justify-center gap-0.5 pb-2">
+                              <span
+                                className={`w-1 h-3.5 rounded-full bg-[var(--ink-primary)] ${
+                                  isPlaying ? 'srn-eq-bar' : 'scale-y-50'
+                                }`}
+                                style={{ animationDelay: '0ms' }}
+                              />
+                              <span
+                                className={`w-1 h-4 rounded-full bg-[var(--ink-primary)] ${
+                                  isPlaying ? 'srn-eq-bar' : 'scale-y-75'
+                                }`}
+                                style={{ animationDelay: '180ms' }}
+                              />
+                              <span
+                                className={`w-1 h-3 rounded-full bg-[var(--ink-primary)] ${
+                                  isPlaying ? 'srn-eq-bar' : 'scale-y-50'
+                                }`}
+                                style={{ animationDelay: '340ms' }}
+                              />
+                            </div>
+                          )}
+                        </div>
                         <div className="min-w-0 flex-1">
                           <div
                             className={`text-[14px] font-semibold truncate ${
@@ -514,7 +730,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           {VIBE_STATIONS.map((st) => (
             <button
               key={st.label}
-              onClick={() => void handleLoadStation(st.query)}
+              onClick={() => void handleLoadStation(st.query, st.label)}
               className={`relative overflow-hidden rounded-2xl p-3.5 text-left text-white shadow-lg transition hover:scale-[1.02] active:scale-95 bg-gradient-to-br ${st.gradient}`}
             >
               <div className="text-xs font-extrabold leading-tight drop-shadow">{st.label}</div>

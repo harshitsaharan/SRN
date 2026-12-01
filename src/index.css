@@ -136,6 +136,30 @@ input[type="range"].auris-slider:hover::-webkit-slider-thumb {
   }
 }
 
+@keyframes srnHeartBurst {
+  0% {
+    opacity: 0;
+    transform: scale(0.45);
+  }
+  28% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+  70% {
+    opacity: 0.95;
+    transform: scale(1) translateY(-10px);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.25) translateY(-22px);
+  }
+}
+
+.srn-heart-burst {
+  animation: srnHeartBurst 0.78s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
 .srn-slide-up {
   animation: srnSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
   will-change: transform, opacity;

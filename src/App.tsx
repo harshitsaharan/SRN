@@ -51,14 +51,12 @@ import {
   loadBanned,
   loadFavorites,
   loadFlowStats,
-  loadOfflineBuiltinOverrides,
   loadRecent,
   loadSearchHistory,
   loadSettings,
   saveBanned,
   saveFavorites,
   saveFlowStats,
-  saveOfflineBuiltinOverrides,
   saveRecent,
   saveSearchHistory,
   saveSettings,
@@ -276,11 +274,6 @@ export function App() {
     let mounted = true;
     (async () => {
       const demo = generateDemoTracks();
-      const offlineOverrides = loadOfflineBuiltinOverrides();
-      const demoWithOffline = demo.map((t) => ({
-        ...t,
-        cachedOffline: offlineOverrides[t.id] ?? t.cachedOffline,
-      }));
 
       let imported: Track[] = [];
       let savedPlaylists: Playlist[] = [];
@@ -297,14 +290,14 @@ export function App() {
       }
 
       if (!mounted) return;
-      const merged = [...demoWithOffline, ...imported];
+      const merged = [...demo, ...imported];
       setTracks(merged);
 
       if (savedPlaylists.length === 0) {
         const starterPlaylist: Playlist = {
           id: 'pl-audiophile-reference',
           name: 'Audiophile Reference',
-          trackIds: demoWithOffline.map((t) => t.id),
+          trackIds: demo.map((t) => t.id),
           createdAt: Date.now(),
           updatedAt: Date.now(),
         };
@@ -1351,23 +1344,6 @@ export function App() {
     [currentTrack?.id, showToast]
   );
 
-  const handleToggleOfflineCache = useCallback((trackId: string) => {
-    setTracks((prev) =>
-      prev.map((t) => {
-        if (t.id !== trackId) return t;
-        const nextVal = !t.cachedOffline;
-        if (t.isBuiltIn) {
-          const map = loadOfflineBuiltinOverrides();
-          map[t.id] = nextVal;
-          saveOfflineBuiltinOverrides(map);
-        } else {
-          void updateStoredTrackMeta(t.id, { cachedOffline: nextVal }).catch(() => {});
-        }
-        return { ...t, cachedOffline: nextVal };
-      })
-    );
-  }, []);
-
   const handleDeleteImportedTrack = useCallback(
     (trackId: string) => {
       setTracks((prev) => prev.filter((t) => t.id !== trackId));
@@ -1564,43 +1540,6 @@ export function App() {
       }
     },
     [showToast, updateSettings]
-  );
-
-  const handleDownloadTrackOffline = useCallback(
-    async (track: Track) => {
-      if (!track.audioUrl || !track.audioUrl.startsWith('http')) {
-        showToast('Offline saving is available for streamed songs');
-        return;
-      }
-      if (track.cachedOffline) {
-        showToast(`"${track.title}" is already saved offline`);
-        return;
-      }
-      showToast(`Saving "${track.title}" for offline playback...`);
-      try {
-        const res = await fetch(track.audioUrl);
-        if (!res.ok) throw new Error('Download failed');
-        const blob = await res.blob();
-        const savedTrack: Track = {
-          ...track,
-          cachedOffline: true,
-          isBuiltIn: false,
-          audioUrl: URL.createObjectURL(blob),
-          fileSizeBytes: blob.size || track.fileSizeBytes,
-          addedAt: Date.now(),
-        };
-        await saveImportedTrack(savedTrack, blob);
-        setTracks((prev) => {
-          const filtered = prev.filter((t) => t.id !== savedTrack.id);
-          return [savedTrack, ...filtered];
-        });
-        setOnlineTracksMap((prev) => ({ ...prev, [savedTrack.id]: savedTrack }));
-        showToast(`Saved "${track.title}" offline in Library`);
-      } catch {
-        showToast('Could not download track offline right now');
-      }
-    },
-    [showToast]
   );
 
   const handleShareTrack = useCallback(
@@ -2195,6 +2134,7 @@ export function App() {
               flowStats={flowStats}
               flowActive={flowActive}
               currentTrackId={currentTrack?.id ?? null}
+              isPlaying={isPlaying}
               settings={settings}
               onStartFlow={handleStartFlow}
               onPlayTrack={handlePlayTrack}
@@ -2208,6 +2148,7 @@ export function App() {
               onUpdateFlowTuner={handleUpdateFlowTuner}
               onOpenSearch={handleOpenSearchTab}
               registerBackHandler={registerSubViewBack}
+              onNotify={showToast}
               userName={userProfile?.name}
             />
           )}
@@ -2266,7 +2207,6 @@ export function App() {
               onPlayTrackList={handlePlayTrackList}
               onAddToQueue={handleAddToQueue}
               onToggleLike={handleToggleLike}
-              onToggleOfflineCache={handleToggleOfflineCache}
               onDeleteImportedTrack={handleDeleteImportedTrack}
               onCreatePlaylist={handleCreatePlaylist}
               onRenamePlaylist={handleRenamePlaylist}
@@ -2396,8 +2336,8 @@ export function App() {
         onRefreshSmartShuffle={handleRefreshSmartShuffle}
         onOpenSleepTimer={handleOpenSleepModal}
         sleepTimerActive={sleepDeadlineMs !== null || sleepAfterTrack}
-        onDownloadOffline={handleDownloadTrackOffline}
         onShareTrack={handleShareTrack}
+        onNotify={showToast}
         lyricsLoading={lyricsLoading}
         onRetryFetchLyrics={handleRetryFetchLyrics}
       />

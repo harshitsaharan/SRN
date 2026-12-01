@@ -1,12 +1,9 @@
 import React, { useRef, useState } from 'react';
 import {
   Check,
-  CloudOff,
-  Download,
   Edit3,
   Folder,
   FolderPlus,
-  HardDrive,
   Heart,
   ListPlus,
   Music,
@@ -31,7 +28,6 @@ interface LibraryViewProps {
   onPlayTrackList: (trackIds: string[], startIndex: number) => void;
   onAddToQueue: (trackId: string) => void;
   onToggleLike: (trackId: string) => void;
-  onToggleOfflineCache: (trackId: string) => void;
   onDeleteImportedTrack: (trackId: string) => void;
   onCreatePlaylist: (name: string) => void;
   onRenamePlaylist: (id: string, name: string) => void;
@@ -43,7 +39,7 @@ interface LibraryViewProps {
   onAddTrackToFolder: (folderId: string, trackId: string) => void;
 }
 
-type LibSubTab = 'songs' | 'playlists' | 'folders' | 'favorites' | 'offline';
+type LibSubTab = 'songs' | 'playlists' | 'folders' | 'favorites';
 
 export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   tracks,
@@ -58,7 +54,6 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   onPlayTrackList,
   onAddToQueue,
   onToggleLike,
-  onToggleOfflineCache,
   onDeleteImportedTrack,
   onCreatePlaylist,
   onRenamePlaylist,
@@ -91,11 +86,6 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     : 'bg-white/[0.05] border-white/10';
 
   const favoriteTracks = tracks.filter((t) => favoriteIds.includes(t.id));
-  const offlineTracks = tracks.filter((t) => t.cachedOffline);
-  const totalOfflineMb = (
-    offlineTracks.reduce((sum, t) => sum + t.fileSizeBytes, 0) /
-    (1024 * 1024)
-  ).toFixed(1);
 
   const activePlaylist =
     playlists.find((p) => p.id === selectedPlaylistId) ?? playlists[0] ?? null;
@@ -194,24 +184,6 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                     />
                   </button>
                   <button
-                    onClick={() => onToggleOfflineCache(track.id)}
-                    className={`p-1.5 rounded-lg hover:bg-zinc-500/15 ${
-                      track.cachedOffline ? 'text-emerald-400' : muted
-                    }`}
-                    title={
-                      track.cachedOffline
-                        ? 'Cached Offline (IndexedDB) — click to unmark'
-                        : 'Mark Cached Offline'
-                    }
-                    aria-label="Toggle offline cache"
-                  >
-                    {track.cachedOffline ? (
-                      <Download className="w-4 h-4" />
-                    ) : (
-                      <CloudOff className="w-4 h-4" />
-                    )}
-                  </button>
-                  <button
                     onClick={() => setPickerTrackId(pickerTrackId === track.id ? null : track.id)}
                     className="p-1.5 rounded-lg hover:bg-zinc-500/15"
                     title="Add to Playlist or Folder"
@@ -262,7 +234,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Library</h1>
           <p className={`text-sm ${muted}`}>
-            Local audio files, .LRC lyrics, playlists &amp; offline IndexedDB cache
+            Your playlists, liked songs, folders &amp; imported audio files
           </p>
         </div>
 
@@ -339,7 +311,6 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             { id: 'playlists', label: `Playlists (${playlists.length})`, icon: ListPlus },
             { id: 'folders', label: `Folders (${folders.length})`, icon: Folder },
             { id: 'favorites', label: `Favorites (${favoriteTracks.length})`, icon: Heart },
-            { id: 'offline', label: `Offline Cache (${offlineTracks.length})`, icon: HardDrive },
           ] as const
         ).map((tab) => {
           const Icon = tab.icon;
@@ -423,21 +394,6 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
       {subTab === 'songs' && renderTrackTable(tracks)}
 
       {subTab === 'favorites' && renderTrackTable(favoriteTracks)}
-
-      {subTab === 'offline' && (
-        <div className="space-y-4">
-          <div className={`rounded-2xl border p-4 flex items-center justify-between ${cardBg}`}>
-            <div>
-              <div className="text-sm font-semibold">IndexedDB Offline Audio Vault</div>
-              <div className={`text-xs ${muted}`}>
-                {offlineTracks.length} tracks cached locally • {totalOfflineMb} MB allocated
-              </div>
-            </div>
-            <HardDrive className="w-6 h-6 text-[var(--ink-primary)]" />
-          </div>
-          {renderTrackTable(offlineTracks)}
-        </div>
-      )}
 
       {subTab === 'playlists' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">

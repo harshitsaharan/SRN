@@ -1,13 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Ban,
-  Check,
   ChevronRight,
+  Copy,
   Cpu,
   Download,
   Gauge,
-  HardDriveDownload,
   Headphones,
   Heart,
   ListMusic,
@@ -70,8 +69,8 @@ interface NowPlayingOverlayProps {
   onRefreshSmartShuffle?: () => void;
   onOpenSleepTimer?: () => void;
   sleepTimerActive?: boolean;
-  onDownloadOffline?: (track: Track) => void;
   onShareTrack?: (track: Track) => void;
+  onNotify?: (message: string) => void;
   lyricsLoading?: boolean;
   onRetryFetchLyrics?: () => void;
 }
@@ -110,14 +109,22 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
   onRefreshSmartShuffle,
   onOpenSleepTimer,
   sleepTimerActive = false,
-  onDownloadOffline,
   onShareTrack,
+  onNotify,
   lyricsLoading = false,
   onRetryFetchLyrics,
 }) => {
   const [rightPane, setRightPane] = useState<'lyrics' | 'queue'>('lyrics');
   const [mobileSubPane, setMobileSubPane] = useState<'none' | 'lyrics' | 'queue'>('none');
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [heartBurstKey, setHeartBurstKey] = useState(0);
+  const lastArtTapRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (heartBurstKey === 0) return;
+    const tid = setTimeout(() => setHeartBurstKey(0), 820);
+    return () => clearTimeout(tid);
+  }, [heartBurstKey]);
 
   const activeLyricText = useMemo(() => {
     if (!track || track.lyrics.length === 0) return null;
@@ -142,6 +149,42 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
     const order: AppSettings['repeatMode'][] = ['off', 'all', 'one'];
     const next = order[(order.indexOf(settings.repeatMode) + 1) % order.length];
     onUpdateSettings({ repeatMode: next });
+  };
+
+  const handleArtworkTap = () => {
+    if (!track) return;
+    const now = Date.now();
+    if (now - lastArtTapRef.current < 320) {
+      lastArtTapRef.current = 0;
+      setHeartBurstKey((k) => k + 1);
+      if (!isLiked) {
+        onToggleLike(track.id);
+        onNotify?.(`Added "${track.title}" to Favorites ♥`);
+      } else {
+        onNotify?.(`♥ Feeling "${track.title}"`);
+      }
+    } else {
+      lastArtTapRef.current = now;
+    }
+  };
+
+  const handleCopyLyricQuote = async () => {
+    if (!track) return;
+    const line = activeLyricText || track.lyrics[0]?.text;
+    const quote = line
+      ? `"${line}" — ${track.title} (${track.artist})`
+      : `Listening to "${track.title}" by ${track.artist} on SRN`;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(quote);
+        onNotify?.('Copied lyric quote to clipboard');
+      } else {
+        onNotify?.(quote);
+      }
+    } catch {
+      onNotify?.(quote);
+    }
+    setMoreMenuOpen(false);
   };
 
   return (
@@ -272,11 +315,16 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
       >
         {/* Left: Framed Rounded-3xl Artwork + Spectrum + Transport */}
         <div className="lg:col-span-5 flex flex-col justify-center gap-3.5 sm:gap-4 min-h-0">
-          {/* Classic Rounded-3xl Framed Album Artwork */}
-          <div className="relative mx-auto w-full max-w-[270px] sm:max-w-[330px] aspect-square rounded-3xl overflow-hidden shadow-2xl border border-white/15">
+          {/* Classic Rounded-3xl Framed Album Artwork (Double-tap to Love) */}
+          <div
+            onClick={handleArtworkTap}
+            title="Double-tap artwork to favorite"
+            className="relative mx-auto w-full max-w-[270px] sm:max-w-[330px] aspect-square rounded-3xl overflow-hidden shadow-2xl border border-white/15 cursor-pointer select-none"
+          >
             <img
               src={track.coverUrl}
               alt={track.title}
+              draggable={false}
               className={`w-full h-full object-cover transition-transform duration-500 ${
                 isPlaying ? 'scale-100' : 'scale-[0.96]'
               }`}
@@ -286,6 +334,17 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 <Headphones className="w-3 h-3 text-[var(--ink-primary)]" />
                 SPATIAL
               </span>
+            )}
+            {heartBurstKey > 0 && (
+              <div
+                key={heartBurstKey}
+                className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/15"
+              >
+                <Heart
+                  className="w-24 h-24 srn-heart-burst drop-shadow-[0_0_24px_rgba(250,45,72,0.85)]"
+                  style={{ fill: 'var(--ink-primary)', color: 'var(--ink-primary)' }}
+                />
+              </div>
             )}
           </div>
 
@@ -593,22 +652,13 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             </div>
 
             <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
-              {onDownloadOffline && track.audioUrl.startsWith('http') && (
-                <button
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    onDownloadOffline(track);
-                  }}
-                  className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.07] hover:bg-white/15"
-                >
-                  {track.cachedOffline ? (
-                    <Check className="w-4 h-4 text-emerald-400" />
-                  ) : (
-                    <HardDriveDownload className="w-4 h-4 text-emerald-400" />
-                  )}
-                  <span>{track.cachedOffline ? 'Saved Offline' : 'Save Offline'}</span>
-                </button>
-              )}
+              <button
+                onClick={() => void handleCopyLyricQuote()}
+                className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.07] hover:bg-white/15"
+              >
+                <Copy className="w-4 h-4 text-[var(--ink-primary)]" />
+                <span>Copy Lyric Quote</span>
+              </button>
               {onShareTrack && (
                 <button
                   onClick={() => {
