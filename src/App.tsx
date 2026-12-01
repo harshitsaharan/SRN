@@ -1,0 +1,1933 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Cpu,
+  Disc,
+  Home,
+  Library,
+  Moon,
+  Palette,
+  Radio,
+  Search,
+  Sliders,
+  Sparkles,
+  X,
+  Youtube,
+} from 'lucide-react';
+import { dspPipeline } from './audio/dspPipeline';
+import { ensureDemoTrackAudioUrl, generateDemoTracks } from './audio/synthEngine';
+import { AudioPipelineDrawer } from './components/AudioPipelineDrawer';
+import { ClassipodView } from './components/ClassipodView';
+import { CustomisationDrawer } from './components/CustomisationDrawer';
+import { HomeView } from './components/HomeView';
+import { LibraryView } from './components/LibraryView';
+import { MiniPlayer } from './components/MiniPlayer';
+import { NowPlayingOverlay } from './components/NowPlayingOverlay';
+import { QueuePanel } from './components/QueueDrawer';
+import { SearchView } from './components/SearchView';
+import { SignalTelemetryModal } from './components/SignalTelemetryModal';
+import { SleepTimerModal } from './components/SleepTimerModal';
+import { YtMusicView } from './components/YtMusicView';
+import { submitListenBrainz } from './services/listenBrainz';
+import { fetchSmartShuffleRecommendations } from './services/ytMusicCatalog';
+import {
+  deleteStoredTrack,
+  loadFolders,
+  loadImportedTracks,
+  loadPlaylists,
+  saveAllFolders,
+  saveAllPlaylists,
+  saveImportedTrack,
+  updateStoredTrackMeta,
+} from './storage/indexedDb';
+import {
+  loadBanned,
+  loadFavorites,
+  loadFlowStats,
+  loadOfflineBuiltinOverrides,
+  loadRecent,
+  loadSearchHistory,
+  loadSettings,
+  saveBanned,
+  saveFavorites,
+  saveFlowStats,
+  saveOfflineBuiltinOverrides,
+  saveRecent,
+  saveSearchHistory,
+  saveSettings,
+} from './storage/localSettings';
+import {
+  AppSettings,
+  CustomFolder,
+  FlowTrackStats,
+  InkPalette,
+  NavTab,
+  Playlist,
+  SearchHistoryItem,
+  Track,
+} from './types/music';
+import { isLikelyAiTrack } from './utils/aiBadge';
+import { extractInkPaletteFromCover, generateProceduralCover } from './utils/artworkEngine';
+import { parseLocalAudioFile } from './utils/audioMetadata';
+import { parseLrc } from './utils/lrcParser';
+
+const DEFAULT_INK: InkPalette = {
+  primary: '#ff375f',
+  secondary: '#7b8cff',
+  bg: '#101218',
+  lyrics: '#ff7092',
+  glow: 'rgba(255, 55, 95, 0.35)',
+  onPrimary: '#ffffff',
+};
+
+function safeUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function App() {
+  const [tracks, setTracks] = useState<Track[]>([]);
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [folders, setFolders] = useState<CustomFolder[]>([]);
+  const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+
+  const [favoriteIds, setFavoriteIds] = useState<string[]>(() => loadFavorites());
+  const [bannedIds, setBannedIds] = useState<string[]>(() => loadBanned());
+  const [recentIds, setRecentIds] = useState<string[]>(() => loadRecent());
+  const [flowStats, setFlowStats] = useState<Record<string, FlowTrackStats>>(() => loadFlowStats());
+  const [flowActive, setFlowActive] = useState(false);
+
+  const [queueIds, setQueueIds] = useState<string[]>([]);
+  const [currentIndex, setCurrentIndex] = useState<number>(-1);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+
+  const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
+  const [dspDrawerOpen, setDspDrawerOpen] = useState(false);
+  const [customDrawerOpen, setCustomDrawerOpen] = useState(false);
+  const [queueDrawerOpen, setQueueDrawerOpen] = useState(false);
+  const [telemetryOpen, setTelemetryOpen] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [autoInkPalette, setAutoInkPalette] = useState<InkPalette>(DEFAULT_INK);
+
+  const [ytHubConnected, setYtHubConnected] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('auris_yt_connected') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [ytEmbedTarget, setYtEmbedTarget] = useState<{ videoId: string; title: string } | null>(null);
+  const [onlineTracksMap, setOnlineTracksMap] = useState<Record<string, Track>>({});
+  const [smartShuffleLoading, setSmartShuffleLoading] = useState(false);
+  const smartSeedRef = useRef<string | null>(null);
+  const scrobbledTrackRef = useRef<string | null>(null);
+
+  // Sleep Timer state (deadline-based like OreoMuncher45/Auris SleepTimer.kt)
+  const [sleepDeadlineMs, setSleepDeadlineMs] = useState<number | null>(null);
+  const [sleepAfterTrack, setSleepAfterTrack] = useState(false);
+  const [sleepRemainingSec, setSleepRemainingSec] = useState<number | null>(null);
+  const [sleepModalOpen, setSleepModalOpen] = useState(false);
+
+  // Entity Search History state (OreoMuncher45/Auris SearchHistory.kt)
+  const [searchHistory, setSearchHistory] = useState<SearchHistoryItem[]>(() => loadSearchHistory());
+
+  const tracksById = useMemo(() => {
+    const map: Record<string, Track> = { ...onlineTracksMap };
+    for (const t of tracks) map[t.id] = t;
+    return map;
+  }, [tracks, onlineTracksMap]);
+
+  const currentTrack: Track | null =
+    currentIndex >= 0 && queueIds[currentIndex] ? tracksById[queueIds[currentIndex]] ?? null : null;
+
+  // Refs to keep DSP callbacks fresh without rebinding audio listeners
+  const stateRef = useRef({
+    tracks,
+    tracksById,
+    queueIds,
+    currentIndex,
+    settings,
+    flowActive,
+    favoriteIds,
+    bannedIds,
+    flowStats,
+    isPlaying,
+  });
+  stateRef.current = {
+    tracks,
+    tracksById,
+    queueIds,
+    currentIndex,
+    settings,
+    flowActive,
+    favoriteIds,
+    bannedIds,
+    flowStats,
+    isPlaying,
+  };
+
+  const crossfadeTriggeredForIndexRef = useRef<number>(-1);
+  const lastTimeTickRef = useRef<number>(0);
+  const lastUiTimeRef = useRef<number>(0);
+  const pendingSecondsRef = useRef<Record<string, number>>({});
+  const lastStatsFlushRef = useRef<number>(Date.now());
+
+  const handleOpenCustomisation = useCallback(() => setCustomDrawerOpen(true), []);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toastMsg) return;
+    const timer = setTimeout(() => setToastMsg(null), 3200);
+    return () => clearTimeout(timer);
+  }, [toastMsg]);
+
+  // Apply initial DSP settings on mount
+  useEffect(() => {
+    dspPipeline.setEqGains(settings.eqGains);
+    dspPipeline.setSingMode(settings.singMode);
+    dspPipeline.setSingMethod(settings.singMethod);
+    dspPipeline.setAutomixStyle(settings.automixStyle);
+    dspPipeline.setLoudnessNormalization(settings.loudnessNormalization);
+    dspPipeline.setSpatialEnabled(settings.spatialEnabled);
+    dspPipeline.setVolume(settings.volume, settings.muted);
+    dspPipeline.setPlaybackRate(settings.playbackRate, settings.preservesPitch);
+  }, []);
+
+  // Sleep Timer deadline watcher
+  useEffect(() => {
+    if (sleepDeadlineMs === null) {
+      setSleepRemainingSec(null);
+      return;
+    }
+    const update = () => {
+      const remMs = sleepDeadlineMs - Date.now();
+      if (remMs <= 0) {
+        dspPipeline.pause();
+        setIsPlaying(false);
+        setSleepDeadlineMs(null);
+        setSleepRemainingSec(null);
+        showToast('Sleep timer expired — playback paused');
+      } else {
+        setSleepRemainingSec(Math.ceil(remMs / 1000));
+      }
+    };
+    update();
+    const tid = setInterval(update, 1000);
+    return () => clearInterval(tid);
+  }, [sleepDeadlineMs, showToast]);
+
+  // Initialize demo WAV tracks + persisted IndexedDB library
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      const demo = generateDemoTracks();
+      const offlineOverrides = loadOfflineBuiltinOverrides();
+      const demoWithOffline = demo.map((t) => ({
+        ...t,
+        cachedOffline: offlineOverrides[t.id] ?? t.cachedOffline,
+      }));
+
+      let imported: Track[] = [];
+      let savedPlaylists: Playlist[] = [];
+      let savedFolders: CustomFolder[] = [];
+
+      try {
+        [imported, savedPlaylists, savedFolders] = await Promise.all([
+          loadImportedTracks(),
+          loadPlaylists(),
+          loadFolders(),
+        ]);
+      } catch {
+        // IndexedDB unavailable fallback
+      }
+
+      if (!mounted) return;
+      const merged = [...demoWithOffline, ...imported];
+      setTracks(merged);
+
+      if (savedPlaylists.length === 0) {
+        const starterPlaylist: Playlist = {
+          id: 'pl-audiophile-reference',
+          name: 'Audiophile Reference',
+          trackIds: demoWithOffline.map((t) => t.id),
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        setPlaylists([starterPlaylist]);
+        void saveAllPlaylists([starterPlaylist]).catch(() => {});
+      } else {
+        setPlaylists(savedPlaylists);
+      }
+
+      setFolders(savedFolders);
+
+      if (merged.length > 0) {
+        setQueueIds(merged.map((t) => t.id));
+        setCurrentIndex(0);
+        setDuration(merged[0].duration);
+      }
+    })();
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  // Automatic Ink Color Engine + CSS custom properties sync
+  useEffect(() => {
+    let cancelled = false;
+    if (!currentTrack) return;
+
+    extractInkPaletteFromCover(currentTrack.coverUrl, settings.theme).then((palette) => {
+      if (cancelled) return;
+      setAutoInkPalette(palette);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack?.id, currentTrack?.coverUrl, settings.theme]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const isAuto = settings.inkMode === 'auto';
+    const primary = isAuto ? autoInkPalette.primary : settings.manualInk.accent;
+    const seekbar = isAuto ? autoInkPalette.primary : settings.manualInk.seekbar;
+    const lyrics = isAuto ? autoInkPalette.lyrics : settings.manualInk.lyrics;
+    const bg =
+      settings.theme === 'oled'
+        ? '#000000'
+        : settings.theme === 'light'
+        ? '#f4f5f8'
+        : isAuto
+        ? autoInkPalette.bg
+        : '#101218';
+
+    root.style.setProperty('--ink-primary', primary);
+    root.style.setProperty('--ink-secondary', autoInkPalette.secondary);
+    root.style.setProperty('--ink-bg', bg);
+    root.style.setProperty('--ink-lyrics', lyrics);
+    root.style.setProperty('--ink-seekbar', seekbar);
+    root.style.setProperty('--ink-glow', isAuto ? autoInkPalette.glow : `${primary}55`);
+    root.style.setProperty('--ink-on-primary', autoInkPalette.onPrimary);
+  }, [autoInkPalette, settings.inkMode, settings.manualInk, settings.theme]);
+
+  const updateSettings = useCallback((patch: Partial<AppSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      saveSettings(next);
+      if (patch.volume !== undefined || patch.muted !== undefined) {
+        dspPipeline.setVolume(next.volume, next.muted);
+      }
+      if (patch.playbackRate !== undefined || patch.preservesPitch !== undefined) {
+        dspPipeline.setPlaybackRate(next.playbackRate, next.preservesPitch);
+      }
+      return next;
+    });
+  }, []);
+
+  const recordPlaySession = useCallback((trackId: string, secondsDelta = 0, isNewPlay = false) => {
+    if (isNewPlay) {
+      setRecentIds((prev) => {
+        const next = [trackId, ...prev.filter((id) => id !== trackId)].slice(0, 30);
+        saveRecent(next);
+        return next;
+      });
+    }
+    setFlowStats((prev) => {
+      const existing = prev[trackId] ?? {
+        plays: 0,
+        skips: 0,
+        lastPlayedAt: 0,
+        totalSecondsListened: 0,
+      };
+      const next = {
+        ...prev,
+        [trackId]: {
+          plays: existing.plays + (isNewPlay ? 1 : 0),
+          skips: existing.skips,
+          lastPlayedAt: isNewPlay ? Date.now() : existing.lastPlayedAt,
+          totalSecondsListened: existing.totalSecondsListened + secondsDelta,
+        },
+      };
+      saveFlowStats(next);
+      return next;
+    });
+  }, []);
+
+  const buildFlowRanking = useCallback(
+    (excludeIds: string[] = []): string[] => {
+      const { tracks: allTracks, bannedIds: banned, favoriteIds: favs, flowStats: stats, settings: cfg } =
+        stateRef.current;
+
+      const favGenres = new Set(
+        allTracks.filter((t) => favs.includes(t.id)).map((t) => t.genre.toLowerCase())
+      );
+      const favArtists = new Set(
+        allTracks.filter((t) => favs.includes(t.id)).map((t) => t.artist.toLowerCase())
+      );
+      const excludedGenres = new Set(cfg.flowTuner.excludedGenres.map((g) => g.toLowerCase()));
+
+      const candidates = allTracks.filter(
+        (t) =>
+          !banned.includes(t.id) &&
+          !excludeIds.includes(t.id) &&
+          !excludedGenres.has(t.genre.toLowerCase()) &&
+          !(cfg.aiStrictMode && isLikelyAiTrack(t))
+      );
+
+      const discoveryRatio = cfg.flowTuner.discoveryLevel / 100; // 0 = familiar, 1 = discovery
+      const mood = cfg.flowTuner.mood;
+
+      const scored = candidates.map((t) => {
+        const st = stats[t.id];
+        let score = Math.random() * (14 + discoveryRatio * 24);
+        const famWeight = 1.4 - discoveryRatio;
+        if (favs.includes(t.id)) score += 32 * famWeight;
+        if (favGenres.has(t.genre.toLowerCase())) score += 14 * famWeight;
+        if (favArtists.has(t.artist.toLowerCase())) score += 14 * famWeight;
+
+        const g = t.genre.toLowerCase();
+        if (mood === 'chill' && (g.includes('lo-fi') || g.includes('ambient') || g.includes('chill'))) {
+          score += 22;
+        } else if (mood === 'energy' && (g.includes('synth') || g.includes('pop') || g.includes('dance'))) {
+          score += 22;
+        } else if (mood === 'focus' && (g.includes('classical') || g.includes('ambient') || g.includes('instrumental'))) {
+          score += 22;
+        } else if (mood === 'discovery' && (!st || st.plays === 0)) {
+          score += 26;
+        }
+
+        if (st) {
+          score += Math.min(20, st.plays * 3.5) * famWeight;
+          score -= st.skips * 12;
+        }
+        return { id: t.id, score };
+      });
+
+      scored.sort((a, b) => b.score - a.score);
+      return scored.map((s) => s.id);
+    },
+    []
+  );
+
+  const playAtQueueIndex = useCallback(
+    async (idx: number, useCrossfade = false, seekAfterLoad?: number) => {
+      const { queueIds: q, tracksById: map, settings: cfg } = stateRef.current;
+      if (idx < 0 || idx >= q.length) return;
+      const track = map[q[idx]];
+      if (!track) return;
+
+      // AI Upload Strict Mode (OreoMuncher45/Auris)
+      if (cfg.aiStrictMode && isLikelyAiTrack(track)) {
+        showToast(`Skipped AI-flagged track: "${track.title}"`);
+        if (idx + 1 < q.length) {
+          void playAtQueueIndex(idx + 1, false);
+        } else {
+          setIsPlaying(false);
+        }
+        return;
+      }
+
+      crossfadeTriggeredForIndexRef.current = -1;
+      lastTimeTickRef.current = 0;
+      scrobbledTrackRef.current = null;
+      setCurrentIndex(idx);
+      setCurrentTime(seekAfterLoad ?? 0);
+      setDuration(track.duration);
+      setIsPlaying(true);
+      recordPlaySession(track.id, 0, true);
+
+      if (cfg.listenBrainzToken.trim()) {
+        void submitListenBrainz(cfg.listenBrainzToken, track, 'playing_now');
+      }
+
+      if (track.ytVideoId) {
+        dspPipeline.stopAll();
+        setYtEmbedTarget({
+          videoId: track.ytVideoId,
+          title: `${track.title} — ${track.artist}`,
+        });
+        return;
+      }
+
+      setYtEmbedTarget(null);
+      let resolvedUrl = track.audioUrl;
+      if (!resolvedUrl && track.isBuiltIn) {
+        const synth = ensureDemoTrackAudioUrl(track.id);
+        if (synth) {
+          resolvedUrl = synth.audioUrl;
+          track.audioUrl = synth.audioUrl;
+          track.fileSizeBytes = synth.sizeBytes;
+          setTracks((prev) =>
+            prev.map((t) =>
+              t.id === track.id
+                ? { ...t, audioUrl: synth.audioUrl, fileSizeBytes: synth.sizeBytes }
+                : t
+            )
+          );
+        }
+      }
+
+      if (!resolvedUrl) {
+        setIsPlaying(false);
+        showToast('No playable audio stream available for this item');
+        return;
+      }
+
+      try {
+        if (useCrossfade && cfg.automixEnabled) {
+          await dspPipeline.crossfadeTo(resolvedUrl, cfg.automixDuration);
+        } else {
+          await dspPipeline.loadAndPlay(resolvedUrl, true);
+        }
+        if (seekAfterLoad !== undefined && seekAfterLoad > 0) {
+          dspPipeline.seek(seekAfterLoad);
+          setCurrentTime(seekAfterLoad);
+        }
+      } catch {
+        setIsPlaying(false);
+      }
+    },
+    [recordPlaySession]
+  );
+
+  const advanceNext = useCallback(
+    (useCrossfade = false, isManualSkip = false) => {
+      const {
+        queueIds: q,
+        currentIndex: idx,
+        settings: cfg,
+        flowActive: isFlow,
+        tracksById: map,
+      } = stateRef.current;
+
+      if (q.length === 0) return;
+
+      if (!isManualSkip && sleepAfterTrack) {
+        dspPipeline.pause();
+        setIsPlaying(false);
+        setSleepAfterTrack(false);
+        showToast('Paused after track as scheduled by Sleep Timer');
+        return;
+      }
+
+      // Record early skip if user skipped before 40% of track
+      const activeTrack = idx >= 0 ? map[q[idx]] : undefined;
+      if (isManualSkip && activeTrack && dspPipeline.getCurrentTime() < activeTrack.duration * 0.4) {
+        setFlowStats((prev) => {
+          const st = prev[activeTrack.id] ?? {
+            plays: 0,
+            skips: 0,
+            lastPlayedAt: Date.now(),
+            totalSecondsListened: 0,
+          };
+          const next = { ...prev, [activeTrack.id]: { ...st, skips: st.skips + 1 } };
+          saveFlowStats(next);
+          return next;
+        });
+      }
+
+      if (cfg.repeatMode === 'one' && !isManualSkip) {
+        void playAtQueueIndex(idx, false, 0);
+        return;
+      }
+
+      let nextIdx = idx + 1;
+
+      if (nextIdx >= q.length) {
+        if (isFlow) {
+          const fresh = buildFlowRanking(activeTrack ? [activeTrack.id] : []);
+          if (fresh.length > 0) {
+            const expanded = [...q, ...fresh];
+            setQueueIds(expanded);
+            stateRef.current.queueIds = expanded;
+            nextIdx = q.length;
+          } else if (cfg.repeatMode === 'all' || cfg.shuffleEnabled) {
+            nextIdx = 0;
+          } else {
+            setIsPlaying(false);
+            return;
+          }
+        } else if (cfg.shuffleEnabled && q.length > 1) {
+          // Reshuffle queue for endless auto-play without repeating the last song immediately
+          const reshuffled = [...q];
+          for (let i = reshuffled.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [reshuffled[i], reshuffled[j]] = [reshuffled[j], reshuffled[i]];
+          }
+          if (activeTrack && reshuffled[0] === activeTrack.id && reshuffled.length > 1) {
+            [reshuffled[0], reshuffled[reshuffled.length - 1]] = [
+              reshuffled[reshuffled.length - 1],
+              reshuffled[0],
+            ];
+          }
+          setQueueIds(reshuffled);
+          stateRef.current.queueIds = reshuffled;
+          nextIdx = 0;
+        } else if (cfg.repeatMode === 'all') {
+          nextIdx = 0;
+        } else {
+          setIsPlaying(false);
+          return;
+        }
+      }
+
+      void playAtQueueIndex(nextIdx, useCrossfade);
+    },
+    [buildFlowRanking, playAtQueueIndex]
+  );
+
+  const handlePrev = useCallback(() => {
+    const { currentIndex: idx, queueIds: q } = stateRef.current;
+    if (dspPipeline.getCurrentTime() > 3) {
+      dspPipeline.seek(0);
+      setCurrentTime(0);
+      return;
+    }
+    if (q.length === 0) return;
+    const prevIdx = idx > 0 ? idx - 1 : q.length - 1;
+    void playAtQueueIndex(prevIdx, false);
+  }, [playAtQueueIndex]);
+
+  // Bind DSP pipeline callbacks once
+  useEffect(() => {
+    dspPipeline.setCallbacks({
+      onTimeUpdate: (time, dur) => {
+        if (Math.abs(time - lastUiTimeRef.current) >= 0.25 || time === 0) {
+          lastUiTimeRef.current = time;
+          setCurrentTime(time);
+        }
+        if (dur > 0) setDuration(dur);
+
+        const {
+          settings: cfg,
+          currentIndex: idx,
+          queueIds: q,
+          isPlaying: playing,
+        } = stateRef.current;
+
+        // Accumulate listening seconds in memory and flush to React/localStorage every 10s
+        if (playing && idx >= 0 && q[idx]) {
+          const trackId = q[idx];
+          const delta = time - lastTimeTickRef.current;
+          if (delta > 0 && delta < 1.5) {
+            pendingSecondsRef.current[trackId] = (pendingSecondsRef.current[trackId] ?? 0) + delta;
+          }
+          lastTimeTickRef.current = time;
+
+          const nowMs = Date.now();
+          if (nowMs - lastStatsFlushRef.current >= 10000) {
+            lastStatsFlushRef.current = nowMs;
+            const pending = pendingSecondsRef.current;
+            pendingSecondsRef.current = {};
+            const entries = Object.entries(pending);
+            if (entries.length > 0) {
+              setFlowStats((prev) => {
+                const next = { ...prev };
+                for (const [id, secs] of entries) {
+                  const existing = next[id] ?? {
+                    plays: 0,
+                    skips: 0,
+                    lastPlayedAt: nowMs,
+                    totalSecondsListened: 0,
+                  };
+                  next[id] = {
+                    ...existing,
+                    totalSecondsListened: existing.totalSecondsListened + secs,
+                  };
+                }
+                saveFlowStats(next);
+                return next;
+              });
+            }
+          }
+        }
+
+        // ListenBrainz single scrobble at >= 40% or >= 30s
+        if (
+          playing &&
+          idx >= 0 &&
+          q[idx] &&
+          cfg.listenBrainzToken.trim() &&
+          scrobbledTrackRef.current !== q[idx] &&
+          dur > 10 &&
+          (time >= Math.min(dur * 0.4, 30))
+        ) {
+          const t = stateRef.current.tracksById[q[idx]];
+          if (t) {
+            scrobbledTrackRef.current = q[idx];
+            void submitListenBrainz(cfg.listenBrainzToken, t, 'single', Date.now());
+          }
+        }
+
+        // Dual-deck Automix trigger
+        if (
+          cfg.automixEnabled &&
+          playing &&
+          dur > cfg.automixDuration + 2 &&
+          dur - time <= cfg.automixDuration &&
+          crossfadeTriggeredForIndexRef.current !== idx &&
+          (idx + 1 < q.length || cfg.repeatMode === 'all' || stateRef.current.flowActive)
+        ) {
+          crossfadeTriggeredForIndexRef.current = idx;
+          advanceNext(true, false);
+        }
+      },
+      onEnded: () => {
+        advanceNext(false, false);
+      },
+      onError: (err) => {
+        showToast(err);
+        setIsPlaying(false);
+      },
+    });
+  }, [advanceNext, recordPlaySession, showToast]);
+
+  const handleTogglePlay = useCallback(async () => {
+    if (!currentTrack) {
+      if (queueIds.length > 0) await playAtQueueIndex(0);
+      return;
+    }
+    if (currentTrack.ytVideoId) {
+      setIsPlaying((p) => !p);
+      return;
+    }
+    if (isPlaying) {
+      dspPipeline.pause();
+      setIsPlaying(false);
+    } else {
+      // Ensure audio element has src loaded on first play after startup
+      if (!dspPipeline.getDuration()) {
+        await playAtQueueIndex(currentIndex >= 0 ? currentIndex : 0, false);
+      } else {
+        await dspPipeline.play();
+        setIsPlaying(true);
+      }
+    }
+  }, [currentIndex, currentTrack, isPlaying, playAtQueueIndex, queueIds.length]);
+
+  // Smooth progress ticker for embedded YouTube Music tracks
+  useEffect(() => {
+    if (!isPlaying || !currentTrack?.ytVideoId) return;
+    const timer = setInterval(() => {
+      setCurrentTime((prev) => {
+        if (prev + 0.5 >= duration) {
+          advanceNext(false, false);
+          return 0;
+        }
+        return prev + 0.5;
+      });
+    }, 500);
+    return () => clearInterval(timer);
+  }, [isPlaying, currentTrack?.ytVideoId, duration, advanceNext]);
+
+  const handleConnectYtMusic = useCallback(() => {
+    setYtHubConnected(true);
+    try {
+      localStorage.setItem('auris_yt_connected', 'true');
+    } catch {}
+    showToast('Connected to YouTube Music');
+  }, [showToast]);
+
+  const handleDisconnectYtMusic = useCallback(() => {
+    setYtHubConnected(false);
+    setYtEmbedTarget(null);
+    try {
+      localStorage.removeItem('auris_yt_connected');
+    } catch {}
+    showToast('Disconnected from YouTube Music');
+  }, [showToast]);
+
+  const handlePlayOnlineTrack = useCallback(
+    (track: Track, contextTracks?: Track[]) => {
+      setFlowActive(false);
+      const batch = contextTracks && contextTracks.length > 0 ? contextTracks : [track];
+      const newMapEntries: Record<string, Track> = { [track.id]: track };
+      for (const t of batch) newMapEntries[t.id] = t;
+
+      setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
+      stateRef.current.tracksById = { ...stateRef.current.tracksById, ...newMapEntries };
+
+      // Queue remaining context tracks right behind the clicked track (shuffled if Shuffle is enabled)
+      const restIds = batch.filter((t) => t.id !== track.id).map((t) => t.id);
+      if (stateRef.current.settings.shuffleEnabled) {
+        for (let i = restIds.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [restIds[i], restIds[j]] = [restIds[j], restIds[i]];
+        }
+      }
+
+      const fallbackIds = queueIds.filter((id) => id !== track.id && !restIds.includes(id));
+      const nextQ = [track.id, ...restIds, ...fallbackIds];
+      setQueueIds(nextQ);
+      stateRef.current.queueIds = nextQ;
+      void playAtQueueIndex(0, false);
+    },
+    [playAtQueueIndex, queueIds]
+  );
+
+  const handleShuffleOnlineTracks = useCallback(
+    (list: Track[]) => {
+      if (list.length === 0) return;
+      setFlowActive(false);
+      const newMapEntries: Record<string, Track> = {};
+      for (const t of list) newMapEntries[t.id] = t;
+      setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
+      stateRef.current.tracksById = { ...stateRef.current.tracksById, ...newMapEntries };
+
+      const shuffledIds = list.map((t) => t.id);
+      for (let i = shuffledIds.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [shuffledIds[i], shuffledIds[j]] = [shuffledIds[j], shuffledIds[i]];
+      }
+
+      updateSettings({ shuffleEnabled: true, repeatMode: 'all' });
+      setQueueIds(shuffledIds);
+      stateRef.current.queueIds = shuffledIds;
+      void playAtQueueIndex(0, false);
+      showToast(`Auto-Shuffling ${shuffledIds.length} songs`);
+    },
+    [playAtQueueIndex, showToast, updateSettings]
+  );
+
+  const weaveSmartShuffleForTrack = useCallback(
+    async (seedTrack: Track, force = false) => {
+      if (!force && smartSeedRef.current === seedTrack.id) return;
+      smartSeedRef.current = seedTrack.id;
+      setSmartShuffleLoading(true);
+      try {
+        const {
+          queueIds: curQ,
+          currentIndex: curIdx,
+          tracksById: map,
+          bannedIds: banned,
+        } = stateRef.current;
+
+        // Keep played history + current track + user's non-smart upcoming tracks
+        const safeIdx = Math.max(0, curIdx);
+        const head = curQ.slice(0, safeIdx + 1);
+        const upcomingUserIds = curQ
+          .slice(safeIdx + 1)
+          .filter((id) => !map[id]?.isSmartPick && !banned.includes(id));
+
+        const excludeIds = new Set<string>([...head, ...upcomingUserIds, ...banned]);
+        const excludeTitles = new Set<string>(
+          [...head, ...upcomingUserIds]
+            .map((id) => map[id]?.title?.toLowerCase().replace(/\(.*?\)/g, '').trim() || '')
+            .filter(Boolean)
+        );
+
+        const recs = await fetchSmartShuffleRecommendations(seedTrack, excludeIds, excludeTitles, 6);
+        if (recs.length === 0) return;
+
+        // Re-check current state after async fetch so we never clobber a manual queue change
+        const latest = stateRef.current;
+        if (!latest.settings.shuffleEnabled || !latest.settings.smartShuffleEnabled) return;
+
+        const newMapEntries: Record<string, Track> = {};
+        for (const r of recs) newMapEntries[r.id] = r;
+        setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
+        stateRef.current.tracksById = { ...stateRef.current.tracksById, ...newMapEntries };
+
+        const latestIdx = Math.max(0, latest.currentIndex);
+        const latestHead = latest.queueIds.slice(0, latestIdx + 1);
+        const latestUserTail = latest.queueIds
+          .slice(latestIdx + 1)
+          .filter((id) => !stateRef.current.tracksById[id]?.isSmartPick && !latest.bannedIds.includes(id));
+
+        // Weave Smart Shuffle recommendations right into Up Next (Spotify Smart Shuffle style)
+        const wovenTail: string[] = [];
+        const smartIds = recs.map((r) => r.id);
+        let u = 0;
+        let s = 0;
+        while (u < latestUserTail.length || s < smartIds.length) {
+          if (s < smartIds.length) wovenTail.push(smartIds[s++]);
+          if (u < latestUserTail.length) wovenTail.push(latestUserTail[u++]);
+          if (u < latestUserTail.length && s < smartIds.length) wovenTail.push(latestUserTail[u++]);
+        }
+
+        const nextQ = [...latestHead, ...wovenTail];
+        setQueueIds(nextQ);
+        stateRef.current.queueIds = nextQ;
+      } finally {
+        setSmartShuffleLoading(false);
+      }
+    },
+    []
+  );
+
+  // Auto-trigger Smart Shuffle recommendations whenever the active track changes while Smart Shuffle is ON
+  useEffect(() => {
+    if (!currentTrack || !settings.shuffleEnabled || !settings.smartShuffleEnabled) return;
+    if (smartSeedRef.current === currentTrack.id) return;
+    const timer = setTimeout(() => {
+      void weaveSmartShuffleForTrack(currentTrack, false);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [currentTrack?.id, settings.shuffleEnabled, settings.smartShuffleEnabled, weaveSmartShuffleForTrack]);
+
+  const handleToggleShuffle = useCallback(() => {
+    // 3-mode cycle like Spotify: Off -> Normal Shuffle -> Smart Shuffle -> Off
+    if (!settings.shuffleEnabled) {
+      updateSettings({
+        shuffleEnabled: true,
+        smartShuffleEnabled: false,
+        repeatMode: settings.repeatMode === 'off' ? 'all' : settings.repeatMode,
+      });
+      if (queueIds.length > 1) {
+        setQueueIds((prev) => {
+          if (currentIndex < 0 || currentIndex >= prev.length - 1) return prev;
+          const head = prev.slice(0, currentIndex + 1);
+          const tail = [...prev.slice(currentIndex + 1)];
+          for (let i = tail.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [tail[i], tail[j]] = [tail[j], tail[i]];
+          }
+          return [...head, ...tail];
+        });
+      }
+      showToast('Shuffle ON');
+    } else if (!settings.smartShuffleEnabled) {
+      updateSettings({
+        shuffleEnabled: true,
+        smartShuffleEnabled: true,
+        repeatMode: settings.repeatMode === 'off' ? 'all' : settings.repeatMode,
+      });
+      if (currentTrack) {
+        void weaveSmartShuffleForTrack(currentTrack, true);
+        showToast(`Smart Shuffle ✨ mixing songs like "${currentTrack.title}"`);
+      } else {
+        showToast('Smart Shuffle ✨ ON');
+      }
+    } else {
+      smartSeedRef.current = null;
+      updateSettings({ shuffleEnabled: false, smartShuffleEnabled: false });
+      // Remove unplayed Smart Picks when Smart Shuffle is turned off
+      setQueueIds((prev) => {
+        const safeIdx = Math.max(0, currentIndex);
+        const head = prev.slice(0, safeIdx + 1);
+        const tail = prev.slice(safeIdx + 1).filter((id) => !tracksById[id]?.isSmartPick);
+        return [...head, ...tail];
+      });
+      showToast('Shuffle OFF');
+    }
+  }, [
+    currentIndex,
+    currentTrack,
+    queueIds.length,
+    settings.repeatMode,
+    settings.shuffleEnabled,
+    settings.smartShuffleEnabled,
+    showToast,
+    tracksById,
+    updateSettings,
+    weaveSmartShuffleForTrack,
+  ]);
+
+  const handleAddOnlineTrackToQueue = useCallback(
+    (track: Track) => {
+      setOnlineTracksMap((prev) => ({ ...prev, [track.id]: track }));
+      stateRef.current.tracksById = { ...stateRef.current.tracksById, [track.id]: track };
+      setQueueIds((prev) => [...prev, track.id]);
+      showToast(`Added "${track.title}" to Up Next`);
+    },
+    [showToast]
+  );
+
+  const handlePlayTrack = useCallback(
+    (trackId: string, seekTo?: number) => {
+      setFlowActive(false);
+      const existingIdx = queueIds.indexOf(trackId);
+      if (existingIdx >= 0) {
+        void playAtQueueIndex(existingIdx, false, seekTo);
+      } else {
+        const nextQ = [trackId, ...tracks.filter((t) => t.id !== trackId).map((t) => t.id)];
+        setQueueIds(nextQ);
+        stateRef.current.queueIds = nextQ;
+        void playAtQueueIndex(0, false, seekTo);
+      }
+    },
+    [playAtQueueIndex, queueIds, tracks]
+  );
+
+  const handlePlayTrackList = useCallback(
+    (trackIds: string[], startIndex: number) => {
+      if (trackIds.length === 0) return;
+      setFlowActive(false);
+      setQueueIds(trackIds);
+      stateRef.current.queueIds = trackIds;
+      void playAtQueueIndex(Math.max(0, Math.min(trackIds.length - 1, startIndex)), false);
+    },
+    [playAtQueueIndex]
+  );
+
+  const handleStartFlow = useCallback(() => {
+    const ranked = buildFlowRanking();
+    if (ranked.length === 0) {
+      showToast('All tracks are banned — reset banned tracks to start Flow.');
+      return;
+    }
+    setFlowActive(true);
+    setQueueIds(ranked);
+    stateRef.current.queueIds = ranked;
+    void playAtQueueIndex(0, false);
+    showToast(`Flow Mix started with ${ranked.length} adaptive tracks`);
+  }, [buildFlowRanking, playAtQueueIndex, showToast]);
+
+  const handleToggleLike = useCallback((trackId: string) => {
+    setFavoriteIds((prev) => {
+      const exists = prev.includes(trackId);
+      const next = exists ? prev.filter((id) => id !== trackId) : [...prev, trackId];
+      saveFavorites(next);
+      return next;
+    });
+  }, []);
+
+  const handleBanTrack = useCallback(
+    (trackId: string) => {
+      setBannedIds((prev) => {
+        if (prev.includes(trackId)) return prev;
+        const next = [...prev, trackId];
+        saveBanned(next);
+        return next;
+      });
+      setFlowStats((prev) => {
+        const st = prev[trackId] ?? { plays: 0, skips: 0, lastPlayedAt: 0, totalSecondsListened: 0 };
+        const next = { ...prev, [trackId]: { ...st, skips: st.skips + 3 } };
+        saveFlowStats(next);
+        return next;
+      });
+
+      const isCurrent = currentTrack?.id === trackId;
+      setQueueIds((prev) => prev.filter((id, i) => id !== trackId || i === currentIndex));
+      showToast('Track banned & down-ranked in Flow');
+      if (isCurrent) {
+        advanceNext(false, true);
+      }
+    },
+    [advanceNext, currentIndex, currentTrack?.id, showToast]
+  );
+
+  const handleUnbanAll = useCallback(() => {
+    setBannedIds([]);
+    saveBanned([]);
+    showToast('Cleared all banned tracks');
+  }, [showToast]);
+
+  const handleAddToQueue = useCallback(
+    (trackId: string) => {
+      setQueueIds((prev) => [...prev, trackId]);
+      const t = tracksById[trackId];
+      if (t) showToast(`Added "${t.title}" to Up Next`);
+    },
+    [showToast, tracksById]
+  );
+
+  const handleReorderQueue = useCallback(
+    (fromIdx: number, toIdx: number) => {
+      setQueueIds((prev) => {
+        if (fromIdx < 0 || toIdx < 0 || fromIdx >= prev.length || toIdx >= prev.length) return prev;
+        const copy = [...prev];
+        const [moved] = copy.splice(fromIdx, 1);
+        copy.splice(toIdx, 0, moved);
+        return copy;
+      });
+      if (fromIdx === currentIndex) setCurrentIndex(toIdx);
+      else if (fromIdx < currentIndex && toIdx >= currentIndex) setCurrentIndex((i) => i - 1);
+      else if (fromIdx > currentIndex && toIdx <= currentIndex) setCurrentIndex((i) => i + 1);
+    },
+    [currentIndex]
+  );
+
+  const handleRemoveQueueIndex = useCallback(
+    (idx: number) => {
+      if (idx === currentIndex) return;
+      setQueueIds((prev) => prev.filter((_, i) => i !== idx));
+      if (idx < currentIndex) setCurrentIndex((i) => i - 1);
+    },
+    [currentIndex]
+  );
+
+  const handleClearUpcoming = useCallback(() => {
+    setQueueIds((prev) => (currentIndex >= 0 ? prev.slice(0, currentIndex + 1) : []));
+  }, [currentIndex]);
+
+  const handleShuffleUpcoming = useCallback(() => {
+    setQueueIds((prev) => {
+      if (currentIndex < 0 || currentIndex >= prev.length - 1) return prev;
+      const head = prev.slice(0, currentIndex + 1);
+      const tail = [...prev.slice(currentIndex + 1)];
+      for (let i = tail.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [tail[i], tail[j]] = [tail[j], tail[i]];
+      }
+      return [...head, ...tail];
+    });
+  }, [currentIndex]);
+
+  const handleCycleSing = useCallback(() => {
+    const order: AppSettings['singMode'][] = ['off', 'soft', 'instrumental'];
+    const next = order[(order.indexOf(settings.singMode) + 1) % order.length];
+    dspPipeline.setSingMode(next);
+    updateSettings({ singMode: next });
+  }, [settings.singMode, updateSettings]);
+
+  const handleAttachLrcFile = useCallback(
+    (trackId: string, rawLrc: string) => {
+      const parsed = parseLrc(rawLrc);
+      setTracks((prev) =>
+        prev.map((t) => (t.id === trackId ? { ...t, rawLrc, lyrics: parsed } : t))
+      );
+      void updateStoredTrackMeta(trackId, { rawLrc }).catch(() => {});
+      showToast(`Attached ${parsed.length} synced lyric lines`);
+    },
+    [showToast]
+  );
+
+  const handleImportFiles = useCallback(
+    async (fileList: FileList | File[]) => {
+      const files = Array.from(fileList);
+      if (files.length === 0) return;
+
+      setIsImporting(true);
+      try {
+        const lrcMap = new Map<string, string>();
+        const audioFiles: File[] = [];
+
+        for (const f of files) {
+          const ext = f.name.split('.').pop()?.toLowerCase() || '';
+          const base = f.name.replace(/\.[^/.]+$/, '').toLowerCase();
+          if (ext === 'lrc') {
+            lrcMap.set(base, await f.text());
+          } else if (
+            ['mp3', 'flac', 'wav', 'ogg', 'm4a', 'aac', 'opus'].includes(ext) ||
+            f.type.startsWith('audio/')
+          ) {
+            audioFiles.push(f);
+          }
+        }
+
+        // If user imported only .lrc files, try matching existing tracks by title/filename
+        if (audioFiles.length === 0 && lrcMap.size > 0) {
+          let matched = 0;
+          setTracks((prev) =>
+            prev.map((t) => {
+              const key = t.title.toLowerCase();
+              const raw = lrcMap.get(key) ?? Array.from(lrcMap.values())[0];
+              if (raw && (lrcMap.has(key) || t.id === currentTrack?.id)) {
+                matched++;
+                void updateStoredTrackMeta(t.id, { rawLrc: raw }).catch(() => {});
+                return { ...t, rawLrc: raw, lyrics: parseLrc(raw) };
+              }
+              return t;
+            })
+          );
+          showToast(matched > 0 ? `Loaded .LRC lyrics onto ${matched} track(s)` : 'No matching track for .LRC');
+          return;
+        }
+
+        const newTracks: Track[] = [];
+        const folderTrackMap = new Map<string, string[]>();
+
+        for (const file of audioFiles) {
+          const audioUrl = URL.createObjectURL(file);
+          const meta = await parseLocalAudioFile(file, audioUrl);
+          const base = file.name.replace(/\.[^/.]+$/, '').toLowerCase();
+          const rawLrc = lrcMap.get(base);
+          const relPath = (file as File & { webkitRelativePath?: string }).webkitRelativePath;
+          const folderName = relPath && relPath.includes('/') ? relPath.split('/')[0] : undefined;
+
+          const coverUrl = meta.coverUrl ?? generateProceduralCover(meta.title, meta.artist);
+          const track: Track = {
+            id: `local-${safeUuid()}`,
+            title: meta.title,
+            artist: meta.artist,
+            album: meta.album,
+            genre: meta.genre,
+            duration: meta.duration,
+            bitrateKbps: meta.bitrateKbps,
+            sampleRate: meta.sampleRate,
+            channels: meta.channels,
+            fileSizeBytes: file.size,
+            format: meta.format,
+            coverUrl,
+            audioUrl,
+            rawLrc,
+            lyrics: parseLrc(rawLrc),
+            isBuiltIn: false,
+            folderName,
+            cachedOffline: true,
+            addedAt: Date.now(),
+          };
+
+          await saveImportedTrack(track, file);
+          newTracks.push(track);
+
+          if (folderName) {
+            const list = folderTrackMap.get(folderName) ?? [];
+            list.push(track.id);
+            folderTrackMap.set(folderName, list);
+          }
+        }
+
+        if (newTracks.length > 0) {
+          setTracks((prev) => [...prev, ...newTracks]);
+          setQueueIds((prev) => [...prev, ...newTracks.map((t) => t.id)]);
+
+          if (folderTrackMap.size > 0) {
+            setFolders((prev) => {
+              const next = [...prev];
+              for (const [name, ids] of folderTrackMap.entries()) {
+                const existing = next.find((f) => f.name === name);
+                if (existing) {
+                  existing.trackIds = Array.from(new Set([...existing.trackIds, ...ids]));
+                } else {
+                  next.push({
+                    id: `folder-${safeUuid()}`,
+                    name,
+                    trackIds: ids,
+                    isAutoImported: true,
+                    createdAt: Date.now(),
+                  });
+                }
+              }
+              void saveAllFolders(next).catch(() => {});
+              return next;
+            });
+          }
+
+          showToast(`Imported ${newTracks.length} track(s) into IndexedDB`);
+        }
+      } finally {
+        setIsImporting(false);
+      }
+    },
+    [currentTrack?.id, showToast]
+  );
+
+  const handleToggleOfflineCache = useCallback((trackId: string) => {
+    setTracks((prev) =>
+      prev.map((t) => {
+        if (t.id !== trackId) return t;
+        const nextVal = !t.cachedOffline;
+        if (t.isBuiltIn) {
+          const map = loadOfflineBuiltinOverrides();
+          map[t.id] = nextVal;
+          saveOfflineBuiltinOverrides(map);
+        } else {
+          void updateStoredTrackMeta(t.id, { cachedOffline: nextVal }).catch(() => {});
+        }
+        return { ...t, cachedOffline: nextVal };
+      })
+    );
+  }, []);
+
+  const handleDeleteImportedTrack = useCallback(
+    (trackId: string) => {
+      setTracks((prev) => prev.filter((t) => t.id !== trackId));
+      setQueueIds((prev) => prev.filter((id) => id !== trackId));
+      void deleteStoredTrack(trackId).catch(() => {});
+      showToast('Removed track from IndexedDB');
+    },
+    [showToast]
+  );
+
+  // Playlists CRUD
+  const handleCreatePlaylist = useCallback((name: string) => {
+    const pl: Playlist = {
+      id: `pl-${safeUuid()}`,
+      name,
+      trackIds: [],
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    setPlaylists((prev) => {
+      const next = [...prev, pl];
+      void saveAllPlaylists(next).catch(() => {});
+      return next;
+    });
+  }, []);
+
+  const handleRenamePlaylist = useCallback((id: string, name: string) => {
+    setPlaylists((prev) => {
+      const next = prev.map((p) => (p.id === id ? { ...p, name, updatedAt: Date.now() } : p));
+      void saveAllPlaylists(next).catch(() => {});
+      return next;
+    });
+  }, []);
+
+  const handleDeletePlaylist = useCallback((id: string) => {
+    setPlaylists((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      void saveAllPlaylists(next).catch(() => {});
+      return next;
+    });
+  }, []);
+
+  const handleAddTrackToPlaylist = useCallback(
+    (playlistId: string, trackId: string) => {
+      setPlaylists((prev) => {
+        const next = prev.map((p) =>
+          p.id === playlistId && !p.trackIds.includes(trackId)
+            ? { ...p, trackIds: [...p.trackIds, trackId], updatedAt: Date.now() }
+            : p
+        );
+        void saveAllPlaylists(next).catch(() => {});
+        return next;
+      });
+      showToast('Added track to playlist');
+    },
+    [showToast]
+  );
+
+  const handleRemoveTrackFromPlaylist = useCallback((playlistId: string, trackId: string) => {
+    setPlaylists((prev) => {
+      const next = prev.map((p) =>
+        p.id === playlistId
+          ? { ...p, trackIds: p.trackIds.filter((id) => id !== trackId), updatedAt: Date.now() }
+          : p
+      );
+      void saveAllPlaylists(next).catch(() => {});
+      return next;
+    });
+  }, []);
+
+  // Custom Folders CRUD
+  const handleCreateFolder = useCallback((name: string) => {
+    const folder: CustomFolder = {
+      id: `folder-${safeUuid()}`,
+      name,
+      trackIds: [],
+      isAutoImported: false,
+      createdAt: Date.now(),
+    };
+    setFolders((prev) => {
+      const next = [...prev, folder];
+      void saveAllFolders(next).catch(() => {});
+      return next;
+    });
+  }, []);
+
+  const handleDeleteFolder = useCallback((id: string) => {
+    setFolders((prev) => {
+      const next = prev.filter((f) => f.id !== id);
+      void saveAllFolders(next).catch(() => {});
+      return next;
+    });
+  }, []);
+
+  const handleAddTrackToFolder = useCallback(
+    (folderId: string, trackId: string) => {
+      setFolders((prev) => {
+        const next = prev.map((f) =>
+          f.id === folderId && !f.trackIds.includes(trackId)
+            ? { ...f, trackIds: [...f.trackIds, trackId] }
+            : f
+        );
+        void saveAllFolders(next).catch(() => {});
+        return next;
+      });
+      showToast('Added track to folder');
+    },
+    [showToast]
+  );
+
+  const recordSearchHistory = useCallback((track: Track) => {
+    setSearchHistory((prev) => {
+      const entry: SearchHistoryItem = {
+        id: track.id,
+        title: track.title,
+        subtitle: `${track.artist} • ${track.album}`,
+        coverUrl: track.coverUrl,
+        timestamp: Date.now(),
+        track: track.isBuiltIn ? undefined : track,
+      };
+      const next = [entry, ...prev.filter((x) => x.id !== track.id)].slice(0, 20);
+      saveSearchHistory(next);
+      return next;
+    });
+  }, []);
+
+  const handleRemoveSearchHistory = useCallback((id: string) => {
+    setSearchHistory((prev) => {
+      const next = prev.filter((x) => x.id !== id);
+      saveSearchHistory(next);
+      return next;
+    });
+  }, []);
+
+  const handleClearSearchHistory = useCallback(() => {
+    setSearchHistory([]);
+    saveSearchHistory([]);
+  }, []);
+
+  const handleUpdateFlowTuner = useCallback(
+    (patch: Partial<AppSettings['flowTuner']>) => {
+      updateSettings({
+        flowTuner: { ...settings.flowTuner, ...patch },
+      });
+    },
+    [settings.flowTuner, updateSettings]
+  );
+
+  const handleExportBackup = useCallback(() => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      settings,
+      favoriteIds,
+      bannedIds,
+      playlists,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `auris-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    showToast('Exported Auris backup JSON');
+  }, [bannedIds, favoriteIds, playlists, settings, showToast]);
+
+  const handleImportBackup = useCallback(
+    (jsonText: string) => {
+      try {
+        const parsed = JSON.parse(jsonText) as {
+          settings?: Partial<AppSettings>;
+          favoriteIds?: string[];
+          bannedIds?: string[];
+          playlists?: Playlist[];
+        };
+        if (parsed.settings) updateSettings(parsed.settings);
+        if (Array.isArray(parsed.favoriteIds)) {
+          setFavoriteIds(parsed.favoriteIds);
+          saveFavorites(parsed.favoriteIds);
+        }
+        if (Array.isArray(parsed.bannedIds)) {
+          setBannedIds(parsed.bannedIds);
+          saveBanned(parsed.bannedIds);
+        }
+        if (Array.isArray(parsed.playlists)) {
+          setPlaylists(parsed.playlists);
+          void saveAllPlaylists(parsed.playlists).catch(() => {});
+        }
+        showToast('Imported Auris backup successfully');
+      } catch {
+        showToast('Invalid backup JSON file');
+      }
+    },
+    [showToast, updateSettings]
+  );
+
+  const isLight = settings.theme === 'light';
+  const shellBg = isLight
+    ? 'text-zinc-900'
+    : 'text-white';
+  const sidebarBg = isLight
+    ? 'bg-white/75 border-black/10'
+    : settings.theme === 'oled'
+    ? 'bg-black border-white/10'
+    : 'bg-zinc-950/60 border-white/10';
+
+  const navItems: { id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+    { id: 'home', label: 'Listen Now', icon: Home },
+    { id: 'ytmusic', label: 'YT Music', icon: Youtube },
+    { id: 'search', label: 'Search', icon: Search },
+    { id: 'library', label: 'Library', icon: Library },
+    { id: 'classipod', label: 'Classipod', icon: Disc },
+  ];
+
+  const hasNextTrack =
+    queueIds.length > 0 && (currentIndex + 1 < queueIds.length || settings.repeatMode === 'all' || flowActive);
+
+  return (
+    <div
+      className={`min-h-screen flex flex-col lg:flex-row ink-transition ${shellBg} ${
+        settings.reducedMotion ? 'reduced-motion' : ''
+      }`}
+      style={{ backgroundColor: 'var(--ink-bg)' }}
+    >
+      {/* Lightweight GPU-Free Ambient Gradient */}
+      {settings.theme !== 'oled' && (
+        <div
+          className="fixed inset-0 pointer-events-none z-0"
+          style={{
+            background:
+              'radial-gradient(600px circle at 12% 8%, var(--ink-glow), transparent 65%), radial-gradient(520px circle at 88% 92%, rgba(123,140,255,0.14), transparent 65%)',
+          }}
+        />
+      )}
+
+      {/* Left Sidebar (Desktop) */}
+      <aside
+        className={`relative z-20 lg:w-64 lg:h-screen lg:sticky lg:top-0 border-b lg:border-b-0 lg:border-r backdrop-blur-md flex flex-col justify-between p-4 shrink-0 ${sidebarBg}`}
+      >
+        <div className="space-y-5">
+          {/* Brand */}
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <div
+                className="w-9 h-9 rounded-xl flex items-center justify-center shadow-lg"
+                style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
+              >
+                <Sparkles className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-base font-bold tracking-tight">Auris</div>
+                <div className="text-[10px] uppercase tracking-widest opacity-55 flex items-center gap-1.5">
+                  <span>Audiophile DSP</span>
+                  {ytHubConnected && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="YouTube Music Connected" />
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Primary Nav */}
+          <nav className="grid grid-cols-5 lg:grid-cols-1 gap-1.5">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => setActiveTab(item.id)}
+                  className={`flex items-center justify-center lg:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition ${
+                    active ? 'shadow-sm' : 'opacity-70 hover:opacity-100 hover:bg-zinc-500/10'
+                  }`}
+                  style={
+                    active
+                      ? { background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }
+                      : undefined
+                  }
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="hidden sm:inline">{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Utility / DSP Quick Actions */}
+        <div className="hidden lg:flex flex-col gap-2 pt-4 border-t border-zinc-500/15">
+          <button
+            onClick={handleStartFlow}
+            className="flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold bg-zinc-500/10 hover:bg-zinc-500/15 transition"
+          >
+            <span className="flex items-center gap-2">
+              <Radio className="w-4 h-4 text-[var(--ink-primary)]" />
+              Start Flow Mix
+            </span>
+            {flowActive && (
+              <span className="w-2 h-2 rounded-full bg-emerald-400" title="Flow active" />
+            )}
+          </button>
+
+          <button
+            onClick={() => setDspDrawerOpen(true)}
+            className="flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold bg-zinc-500/10 hover:bg-zinc-500/15 transition"
+          >
+            <span className="flex items-center gap-2">
+              <Sliders className="w-4 h-4 text-[var(--ink-primary)]" />
+              Audio DSP &amp; EQ
+            </span>
+            {settings.singMode !== 'off' && (
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--ink-primary)] text-[var(--ink-on-primary)]">
+                SING
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => setTelemetryOpen(true)}
+            className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold bg-zinc-500/10 hover:bg-zinc-500/15 transition"
+          >
+            <Cpu className="w-4 h-4 text-[var(--ink-primary)]" />
+            Signal Telemetry
+          </button>
+
+          <button
+            onClick={() => setCustomDrawerOpen(true)}
+            className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold bg-zinc-500/10 hover:bg-zinc-500/15 transition"
+          >
+            <Palette className="w-4 h-4 text-[var(--ink-primary)]" />
+            Customisation Hub
+          </button>
+
+          <button
+            onClick={() => setSleepModalOpen(true)}
+            className="flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold bg-zinc-500/10 hover:bg-zinc-500/15 transition"
+          >
+            <span className="flex items-center gap-2">
+              <Moon className="w-4 h-4 text-[var(--ink-primary)]" />
+              Sleep Timer
+            </span>
+            {(sleepRemainingSec !== null || sleepAfterTrack) && (
+              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--ink-primary)] text-[var(--ink-on-primary)]">
+                {sleepAfterTrack
+                  ? '1 Track'
+                  : `${Math.floor((sleepRemainingSec ?? 0) / 60)}m`}
+              </span>
+            )}
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <main className="relative z-10 flex-1 min-w-0 px-4 sm:px-8 pt-5 pb-28">
+        {/* Mobile Quick Utility Strip */}
+        <div className="flex lg:hidden items-center justify-end gap-2 mb-4">
+          <button
+            onClick={() => setDspDrawerOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border border-zinc-500/20 bg-zinc-500/10"
+          >
+            <Sliders className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
+            DSP
+          </button>
+          <button
+            onClick={() => setTelemetryOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border border-zinc-500/20 bg-zinc-500/10"
+          >
+            <Cpu className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
+            Signal
+          </button>
+          <button
+            onClick={() => setCustomDrawerOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border border-zinc-500/20 bg-zinc-500/10"
+          >
+            <Palette className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
+            Ink
+          </button>
+          <button
+            onClick={() => setSleepModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border border-zinc-500/20 bg-zinc-500/10"
+          >
+            <Moon className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
+            {sleepRemainingSec !== null
+              ? `${Math.floor(sleepRemainingSec / 60)}m`
+              : sleepAfterTrack
+              ? '1 Track'
+              : 'Sleep'}
+          </button>
+        </div>
+
+        <div className="max-w-6xl mx-auto space-y-6">
+          {ytEmbedTarget && (
+            <div className="rounded-2xl overflow-hidden border border-rose-500/30 bg-black/85 shadow-xl text-white">
+              <div className="px-4 py-2 bg-rose-600/20 border-b border-white/10 flex items-center justify-between text-xs">
+                <div className="flex items-center gap-2 font-bold text-rose-200 truncate">
+                  <Youtube className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span className="truncate">Streaming Full Track: {ytEmbedTarget.title}</span>
+                </div>
+                <button
+                  onClick={() => setYtEmbedTarget(null)}
+                  className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-semibold"
+                >
+                  Hide Video
+                </button>
+              </div>
+              <iframe
+                key={ytEmbedTarget.videoId}
+                title="YouTube Music Full Stream"
+                className="w-full h-48 sm:h-56"
+                src={
+                  ytEmbedTarget.videoId.startsWith('SEARCH:')
+                    ? `https://www.youtube.com/embed?listType=search&list=${encodeURIComponent(
+                        ytEmbedTarget.videoId.replace('SEARCH:', '') + ' official audio'
+                      )}&autoplay=1`
+                    : `https://www.youtube.com/embed/${ytEmbedTarget.videoId}?autoplay=1&rel=0`
+                }
+                allow="autoplay; encrypted-media"
+                allowFullScreen
+              />
+            </div>
+          )}
+
+          {activeTab === 'home' && (
+            <HomeView
+              tracks={tracks}
+              tracksById={tracksById}
+              recentIds={recentIds}
+              favoriteIds={favoriteIds}
+              bannedIds={bannedIds}
+              flowStats={flowStats}
+              flowActive={flowActive}
+              currentTrackId={currentTrack?.id ?? null}
+              settings={settings}
+              onStartFlow={handleStartFlow}
+              onPlayTrack={handlePlayTrack}
+              onAddToQueue={handleAddToQueue}
+              onToggleLike={handleToggleLike}
+              onUnbanAll={handleUnbanAll}
+              onOpenCustomisation={handleOpenCustomisation}
+              onUpdateFlowTuner={handleUpdateFlowTuner}
+            />
+          )}
+
+          {activeTab === 'ytmusic' && (
+            <YtMusicView
+              ytHubConnected={ytHubConnected}
+              currentTrackId={currentTrack?.id ?? null}
+              favoriteIds={favoriteIds}
+              settings={settings}
+              onConnect={handleConnectYtMusic}
+              onDisconnect={handleDisconnectYtMusic}
+              onPlayOnlineTrack={handlePlayOnlineTrack}
+              onShuffleOnlineTracks={handleShuffleOnlineTracks}
+              onAddOnlineTrackToQueue={handleAddOnlineTrackToQueue}
+              onToggleLike={handleToggleLike}
+            />
+          )}
+
+          {activeTab === 'search' && (
+            <SearchView
+              tracks={tracks}
+              settings={settings}
+              ytHubConnected={ytHubConnected}
+              searchHistory={searchHistory}
+              onPlayTrack={(id, seekTo) => {
+                const t = tracksById[id];
+                if (t) recordSearchHistory(t);
+                handlePlayTrack(id, seekTo);
+              }}
+              onAddToQueue={handleAddToQueue}
+              onPlayOnlineTrack={(track, ctx) => {
+                recordSearchHistory(track);
+                handlePlayOnlineTrack(track, ctx);
+              }}
+              onAddOnlineTrackToQueue={handleAddOnlineTrackToQueue}
+              onRemoveSearchHistory={handleRemoveSearchHistory}
+              onClearSearchHistory={handleClearSearchHistory}
+            />
+          )}
+
+          {activeTab === 'library' && (
+            <LibraryView
+              tracks={tracks}
+              tracksById={tracksById}
+              playlists={playlists}
+              folders={folders}
+              favoriteIds={favoriteIds}
+              currentTrackId={currentTrack?.id ?? null}
+              settings={settings}
+              isImporting={isImporting}
+              onImportFiles={handleImportFiles}
+              onPlayTrackList={handlePlayTrackList}
+              onAddToQueue={handleAddToQueue}
+              onToggleLike={handleToggleLike}
+              onToggleOfflineCache={handleToggleOfflineCache}
+              onDeleteImportedTrack={handleDeleteImportedTrack}
+              onCreatePlaylist={handleCreatePlaylist}
+              onRenamePlaylist={handleRenamePlaylist}
+              onDeletePlaylist={handleDeletePlaylist}
+              onAddTrackToPlaylist={handleAddTrackToPlaylist}
+              onRemoveTrackFromPlaylist={handleRemoveTrackFromPlaylist}
+              onCreateFolder={handleCreateFolder}
+              onDeleteFolder={handleDeleteFolder}
+              onAddTrackToFolder={handleAddTrackToFolder}
+            />
+          )}
+
+          {activeTab === 'classipod' && (
+            <ClassipodView
+              tracks={tracks}
+              playlists={playlists}
+              favoriteIds={favoriteIds}
+              currentTrack={currentTrack}
+              isPlaying={isPlaying}
+              currentTime={currentTime}
+              duration={duration}
+              settings={settings}
+              onPlayTrackList={handlePlayTrackList}
+              onStartFlow={handleStartFlow}
+              onTogglePlay={handleTogglePlay}
+              onPrev={handlePrev}
+              onNext={() => advanceNext(settings.automixEnabled, true)}
+              onSeek={(t) => {
+                dspPipeline.seek(t);
+                setCurrentTime(t);
+              }}
+              onUpdateSettings={updateSettings}
+            />
+          )}
+        </div>
+      </main>
+
+      {/* Persistent Liquid Glass Mini Player */}
+      <MiniPlayer
+        track={currentTrack}
+        isPlaying={isPlaying}
+        currentTime={currentTime}
+        duration={duration}
+        isLiked={currentTrack ? favoriteIds.includes(currentTrack.id) : false}
+        settings={settings}
+        onTogglePlay={handleTogglePlay}
+        onPrev={handlePrev}
+        onNext={() => advanceNext(settings.automixEnabled, true)}
+        onToggleLike={handleToggleLike}
+        onExpand={() => setNowPlayingOpen(true)}
+        onToggleQueue={() => setQueueDrawerOpen((v) => !v)}
+        onCycleSing={handleCycleSing}
+        onToggleShuffle={handleToggleShuffle}
+      />
+
+      {/* Full-Bleed Morphing Now Playing Overlay */}
+      <NowPlayingOverlay
+        isOpen={nowPlayingOpen}
+        onClose={() => setNowPlayingOpen(false)}
+        track={currentTrack}
+        tracksById={tracksById}
+        queueIds={queueIds}
+        currentIndex={currentIndex}
+        flowActive={flowActive}
+        isPlaying={isPlaying}
+        currentTime={currentTime}
+        duration={duration}
+        isLiked={currentTrack ? favoriteIds.includes(currentTrack.id) : false}
+        settings={settings}
+        onTogglePlay={handleTogglePlay}
+        onPrev={handlePrev}
+        onNext={() => advanceNext(settings.automixEnabled, true)}
+        onSeek={(t) => {
+          dspPipeline.seek(t);
+          setCurrentTime(t);
+        }}
+        onToggleLike={handleToggleLike}
+        onBanTrack={handleBanTrack}
+        onUpdateSettings={updateSettings}
+        onCycleSing={handleCycleSing}
+        onOpenDsp={() => setDspDrawerOpen(true)}
+        onOpenTelemetry={() => setTelemetryOpen(true)}
+        onAttachLrcFile={handleAttachLrcFile}
+        onPlayAtIndex={(idx) => void playAtQueueIndex(idx, false)}
+        onReorderQueue={handleReorderQueue}
+        onRemoveAtIndex={handleRemoveQueueIndex}
+        onClearUpcoming={handleClearUpcoming}
+        onShuffleUpcoming={handleShuffleUpcoming}
+        onToggleShuffle={handleToggleShuffle}
+        smartShuffleLoading={smartShuffleLoading}
+        onRefreshSmartShuffle={() => {
+          if (currentTrack) void weaveSmartShuffleForTrack(currentTrack, true);
+        }}
+        onOpenSleepTimer={() => setSleepModalOpen(true)}
+        sleepTimerActive={sleepDeadlineMs !== null || sleepAfterTrack}
+      />
+
+      {/* Up Next Queue Slide-Over Drawer */}
+      {queueDrawerOpen && (
+        <div
+          className="fixed inset-0 z-40 flex justify-end bg-black/50 backdrop-blur-sm"
+          onClick={() => setQueueDrawerOpen(false)}
+        >
+          <div
+            className={`w-full max-w-md h-full border-l p-5 backdrop-blur-2xl shadow-2xl ${
+              isLight
+                ? 'bg-white/95 text-zinc-900 border-zinc-200'
+                : 'bg-zinc-950/95 text-white border-white/15'
+            }`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <QueuePanel
+              tracksById={tracksById}
+              queueIds={queueIds}
+              currentIndex={currentIndex}
+              flowActive={flowActive}
+              smartShuffleEnabled={settings.shuffleEnabled && settings.smartShuffleEnabled}
+              smartShuffleLoading={smartShuffleLoading}
+              onRefreshSmartShuffle={() => {
+                if (currentTrack) void weaveSmartShuffleForTrack(currentTrack, true);
+              }}
+              onPlayAtIndex={(idx) => void playAtQueueIndex(idx, false)}
+              onReorderQueue={handleReorderQueue}
+              onRemoveAtIndex={handleRemoveQueueIndex}
+              onClearUpcoming={handleClearUpcoming}
+              onShuffleUpcoming={handleShuffleUpcoming}
+              onClose={() => setQueueDrawerOpen(false)}
+              isLight={isLight}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Audio DSP Pipeline Drawer */}
+      <AudioPipelineDrawer
+        isOpen={dspDrawerOpen}
+        onClose={() => setDspDrawerOpen(false)}
+        settings={settings}
+        isPlaying={isPlaying}
+        onUpdateSettings={updateSettings}
+        onOpenTelemetry={() => setTelemetryOpen(true)}
+        onTestCrossfadeNow={() => advanceNext(true, true)}
+        hasNextTrack={hasNextTrack}
+      />
+
+      {/* Customisation Hub Drawer */}
+      <CustomisationDrawer
+        isOpen={customDrawerOpen}
+        onClose={() => setCustomDrawerOpen(false)}
+        settings={settings}
+        autoInkPalette={autoInkPalette}
+        onUpdateSettings={updateSettings}
+        onExportBackup={handleExportBackup}
+        onImportBackup={handleImportBackup}
+      />
+
+      {/* Sleep Timer Modal */}
+      <SleepTimerModal
+        isOpen={sleepModalOpen}
+        onClose={() => setSleepModalOpen(false)}
+        deadlineMs={sleepDeadlineMs}
+        remainingSeconds={sleepRemainingSec}
+        afterCurrentTrack={sleepAfterTrack}
+        onStartMinutes={(mins) => {
+          setSleepAfterTrack(false);
+          setSleepDeadlineMs(Date.now() + mins * 60_000);
+          showToast(`Sleep timer set for ${mins} minutes`);
+        }}
+        onStartAfterTrack={() => {
+          setSleepDeadlineMs(null);
+          setSleepAfterTrack(true);
+          showToast('Playback will pause after the current track ends');
+        }}
+        onCancel={() => {
+          setSleepDeadlineMs(null);
+          setSleepAfterTrack(false);
+          showToast('Sleep timer cancelled');
+        }}
+      />
+
+      {/* Signal Path & Bitrate Telemetry Modal */}
+      <SignalTelemetryModal
+        isOpen={telemetryOpen}
+        onClose={() => setTelemetryOpen(false)}
+        currentTrack={currentTrack}
+        automixEnabled={settings.automixEnabled}
+        automixDuration={settings.automixDuration}
+      />
+
+      {/* Toast Notification */}
+      {toastMsg && (
+        <div className="fixed top-5 right-5 z-50 flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-zinc-900/95 text-white border border-white/15 shadow-2xl backdrop-blur-xl text-xs font-medium">
+          <span>{toastMsg}</span>
+          <button onClick={() => setToastMsg(null)} className="opacity-60 hover:opacity-100">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;

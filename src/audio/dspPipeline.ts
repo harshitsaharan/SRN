@@ -1,0 +1,738 @@
+import { AutomixStyle, EqBand, EqPresetName, SignalTelemetry, SingMethod, SingMode } from '../types/music';
+
+export const EQ_FREQUENCIES = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
+export const EQ_LABELS = ['32', '64', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'] as const;
+
+export const EQ_PRESETS: Record<Exclude<EqPresetName, 'Custom'>, number[]> = {
+  Flat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  'Bass Boost': [6.5, 5.5, 4, 2, 0.5, 0, 0, 0, 0, 0],
+  'Vocal Clarity': [-2, -1.5, -1, 0, 2.5, 4.5, 5, 3, 1.5, 0.5],
+  Treble: [0, 0, 0, 0, 0, 1, 2.5, 4, 5.5, 6.5],
+  Club: [5, 4.5, 2.5, 0.5, -1, 0, 2, 3.5, 4.5, 3],
+};
+
+function createImpulseResponse(ctx: AudioContext, durationSec = 1.6, decay = 3.2): AudioBuffer {
+  const rate = ctx.sampleRate;
+  const length = Math.floor(rate * durationSec);
+  const impulse = ctx.createBuffer(2, length, rate);
+  for (let ch = 0; ch < 2; ch++) {
+    const channelData = impulse.getChannelData(ch);
+    for (let i = 0; i < length; i++) {
+      // Exponentially decaying stereo diffuse noise with gentle pre-delay
+      const env = Math.pow(1 - i / length, decay);
+      const preDelay = i < Math.floor(rate * 0.015) ? i / (rate * 0.015) : 1;
+      channelData[i] = (Math.random() * 2 - 1) * env * preDelay;
+    }
+  }
+  return impulse;
+}
+
+export class AurisDspPipeline {
+  private ctx: AudioContext | null = null;
+  private deckA: HTMLAudioElement;
+  private deckB: HTMLAudioElement;
+  private fallbackDeck: HTMLAudioElement;
+  private usingFallback = false;
+  private activeDeck: 'A' | 'B' = 'A';
+
+  private sourceA: MediaElementAudioSourceNode | null = null;
+  private sourceB: MediaElementAudioSourceNode | null = null;
+  private deckFilterA: BiquadFilterNode | null = null;
+  private deckFilterB: BiquadFilterNode | null = null;
+  private deckGainA: GainNode | null = null;
+  private deckGainB: GainNode | null = null;
+
+  private eqNodes: BiquadFilterNode[] = [];
+  private eqGains: number[] = [...EQ_PRESETS.Flat];
+
+  // Sing Vocal Canceller Mid-Side Matrix (Original & Band-Limited 150Hz-10kHz)
+  private singDryGain: GainNode | null = null;
+  private singCancelGain: GainNode | null = null;
+  private singBassKeepGain: GainNode | null = null;
+  private singBandPassGain: GainNode | null = null;
+  private singFullPassGain: GainNode | null = null;
+  private singMode: SingMode = 'off';
+  private singMethod: SingMethod = 'bandLimited';
+
+  private automixStyle: AutomixStyle = 'filterSweep';
+  private loudnessNormalization = true;
+
+  // Spatial / Atmos Haas + Convolver Reverb
+  private spatialDryGain: GainNode | null = null;
+  private spatialHaasGain: GainNode | null = null;
+  private spatialReverbGain: GainNode | null = null;
+  private spatialEnabled = false;
+
+  private analyser: AnalyserNode | null = null;
+  private masterGain: GainNode | null = null;
+  private compressor: DynamicsCompressorNode | null = null;
+
+  private crossfadeRafId: number | null = null;
+  private isCrossfadingState = false;
+  private currentDeckAGain = 1;
+  private currentDeckBGain = 0;
+
+  private volume = 0.85;
+  private muted = false;
+  private playbackRate = 1;
+  private preservesPitch = true;
+
+  private onDeckTimeUpdate?: (time: number, duration: number) => void;
+  private onDeckEnded?: () => void;
+  private onDeckError?: (err: string) => void;
+
+  constructor() {
+    this.deckA = new Audio();
+    this.deckB = new Audio();
+    this.fallbackDeck = new Audio();
+    this.deckA.crossOrigin = 'anonymous';
+    this.deckB.crossOrigin = 'anonymous';
+    this.deckA.preload = 'auto';
+    this.deckB.preload = 'auto';
+    this.fallbackDeck.preload = 'auto';
+
+    const bindEvents = (deck: HTMLAudioElement, id: 'A' | 'B') => {
+      deck.addEventListener('timeupdate', () => {
+        if (!this.usingFallback && this.activeDeck === id) {
+          this.onDeckTimeUpdate?.(deck.currentTime, Number.isFinite(deck.duration) ? deck.duration : 0);
+        }
+      });
+      deck.addEventListener('ended', () => {
+        if (!this.usingFallback && this.activeDeck === id && !this.isCrossfadingState) {
+          this.onDeckEnded?.();
+        }
+      });
+      deck.addEventListener('error', () => {
+        if (!this.usingFallback && this.activeDeck === id && deck.src) {
+          if (deck.src.startsWith('http://') || deck.src.startsWith('https://')) {
+            // Remote CDN without CORS headers: seamlessly fall back to non-CORS direct audio playback
+            this.usingFallback = true;
+            this.fallbackDeck.src = deck.src;
+            this.fallbackDeck.volume = this.muted ? 0 : this.volume;
+            this.applyPlaybackProperties(this.fallbackDeck);
+            this.fallbackDeck.play().catch(() => {
+              this.onDeckError?.('Unable to play remote audio stream');
+            });
+          } else {
+            this.onDeckError?.('Unable to decode audio stream');
+          }
+        }
+      });
+    };
+
+    this.fallbackDeck.addEventListener('timeupdate', () => {
+      if (this.usingFallback) {
+        this.onDeckTimeUpdate?.(
+          this.fallbackDeck.currentTime,
+          Number.isFinite(this.fallbackDeck.duration) ? this.fallbackDeck.duration : 0
+        );
+      }
+    });
+    this.fallbackDeck.addEventListener('ended', () => {
+      if (this.usingFallback) {
+        this.onDeckEnded?.();
+      }
+    });
+    this.fallbackDeck.addEventListener('error', () => {
+      if (this.usingFallback && this.fallbackDeck.src) {
+        this.onDeckError?.('Unable to play remote audio stream');
+      }
+    });
+
+    bindEvents(this.deckA, 'A');
+    bindEvents(this.deckB, 'B');
+  }
+
+  public setCallbacks(callbacks: {
+    onTimeUpdate?: (time: number, duration: number) => void;
+    onEnded?: () => void;
+    onError?: (err: string) => void;
+  }) {
+    this.onDeckTimeUpdate = callbacks.onTimeUpdate;
+    this.onDeckEnded = callbacks.onEnded;
+    this.onDeckError = callbacks.onError;
+  }
+
+  private async ensureContext(): Promise<AudioContext> {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') {
+        await this.ctx.resume().catch(() => {});
+      }
+      return this.ctx;
+    }
+
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new AudioCtx();
+    this.ctx = ctx;
+
+    // 1. Dual-Deck Sources, Transition Filters (Automix V2) & Crossfade Gains
+    this.sourceA = ctx.createMediaElementSource(this.deckA);
+    this.sourceB = ctx.createMediaElementSource(this.deckB);
+    this.deckFilterA = ctx.createBiquadFilter();
+    this.deckFilterB = ctx.createBiquadFilter();
+    this.deckFilterA.type = 'lowpass';
+    this.deckFilterA.frequency.value = 20000;
+    this.deckFilterB.type = 'lowpass';
+    this.deckFilterB.frequency.value = 20000;
+
+    this.deckGainA = ctx.createGain();
+    this.deckGainB = ctx.createGain();
+    const normGain = this.loudnessNormalization ? 0.88 : 1;
+    this.deckGainA.gain.value = this.activeDeck === 'A' ? normGain : 0;
+    this.deckGainB.gain.value = this.activeDeck === 'B' ? normGain : 0;
+    this.currentDeckAGain = this.deckGainA.gain.value;
+    this.currentDeckBGain = this.deckGainB.gain.value;
+
+    const preEqBus = ctx.createGain();
+    this.sourceA.connect(this.deckFilterA);
+    this.sourceB.connect(this.deckFilterB);
+    this.deckFilterA.connect(this.deckGainA);
+    this.deckFilterB.connect(this.deckGainB);
+    this.deckGainA.connect(preEqBus);
+    this.deckGainB.connect(preEqBus);
+
+    // 2. 10-Band Parametric Equalizer (BiquadFilterNode chain)
+    this.eqNodes = EQ_FREQUENCIES.map((freq, idx) => {
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'peaking';
+      filter.frequency.value = freq;
+      filter.Q.value = 1.41;
+      filter.gain.value = this.eqGains[idx] ?? 0;
+      return filter;
+    });
+
+    let eqTail: AudioNode = preEqBus;
+    for (const node of this.eqNodes) {
+      eqTail.connect(node);
+      eqTail = node;
+    }
+
+    // 3. "Sing" Karaoke Mid-Side Vocal Canceller (Original & Band-Limited 150Hz–10kHz)
+    const singSumNode = ctx.createGain();
+    this.singDryGain = ctx.createGain();
+    this.singCancelGain = ctx.createGain();
+    this.singBassKeepGain = ctx.createGain();
+    this.singBandPassGain = ctx.createGain();
+    this.singFullPassGain = ctx.createGain();
+
+    eqTail.connect(this.singDryGain);
+    this.singDryGain.connect(singSumNode);
+
+    // Band-limited vocal splitter feed (150 Hz .. 10 kHz) vs full-spectrum feed
+    const vocalBandBus = ctx.createGain();
+    const vocalHp = ctx.createBiquadFilter();
+    vocalHp.type = 'highpass';
+    vocalHp.frequency.value = 150;
+    vocalHp.Q.value = 0.7071;
+    const vocalLp = ctx.createBiquadFilter();
+    vocalLp.type = 'lowpass';
+    vocalLp.frequency.value = 10000;
+    vocalLp.Q.value = 0.7071;
+
+    eqTail.connect(vocalHp);
+    vocalHp.connect(vocalLp);
+    vocalLp.connect(this.singBandPassGain);
+    this.singBandPassGain.connect(vocalBandBus);
+
+    eqTail.connect(this.singFullPassGain);
+    this.singFullPassGain.connect(vocalBandBus);
+
+    const singSplitter = ctx.createChannelSplitter(2);
+    const singMerger = ctx.createChannelMerger(2);
+    const invertR = ctx.createGain();
+    invertR.gain.value = -1;
+    const invertL = ctx.createGain();
+    invertL.gain.value = -1;
+
+    vocalBandBus.connect(singSplitter);
+    // Left output = L - R
+    singSplitter.connect(singMerger, 0, 0);
+    singSplitter.connect(invertR, 1);
+    invertR.connect(singMerger, 0, 0);
+    // Right output = R - L
+    singSplitter.connect(singMerger, 1, 1);
+    singSplitter.connect(invertL, 0);
+    invertL.connect(singMerger, 0, 1);
+
+    singMerger.connect(this.singCancelGain);
+    this.singCancelGain.connect(singSumNode);
+
+    // Sub (<150Hz) and Air (>10kHz) preservation paths for Band-Limited mode
+    const bassFilter = ctx.createBiquadFilter();
+    bassFilter.type = 'lowpass';
+    bassFilter.frequency.value = 150;
+    bassFilter.Q.value = 0.7071;
+    const airFilter = ctx.createBiquadFilter();
+    airFilter.type = 'highpass';
+    airFilter.frequency.value = 10000;
+    airFilter.Q.value = 0.7071;
+
+    eqTail.connect(bassFilter);
+    bassFilter.connect(this.singBassKeepGain);
+    eqTail.connect(airFilter);
+    airFilter.connect(this.singBassKeepGain);
+    this.singBassKeepGain.connect(singSumNode);
+
+    this.applySingGains(this.singMode);
+
+    // 4. Spatial / Atmos Wide Mode (Haas 12ms Delay + Algorithmic Convolver Reverb)
+    const spatialSum = ctx.createGain();
+    this.spatialDryGain = ctx.createGain();
+    this.spatialHaasGain = ctx.createGain();
+    this.spatialReverbGain = ctx.createGain();
+
+    singSumNode.connect(this.spatialDryGain);
+    this.spatialDryGain.connect(spatialSum);
+
+    // Haas 12ms delay on side/right channel
+    const haasSplitter = ctx.createChannelSplitter(2);
+    const haasMerger = ctx.createChannelMerger(2);
+    const haasDelay = ctx.createDelay(0.05);
+    haasDelay.delayTime.value = 0.012; // 12ms Haas stereo expansion
+
+    singSumNode.connect(haasSplitter);
+    haasSplitter.connect(haasMerger, 0, 0);
+    haasSplitter.connect(haasDelay, 1);
+    haasDelay.connect(haasMerger, 0, 1);
+    haasMerger.connect(this.spatialHaasGain);
+    this.spatialHaasGain.connect(spatialSum);
+
+    // Convolver stereo reverb tail
+    const convolver = ctx.createConvolver();
+    convolver.buffer = createImpulseResponse(ctx, 1.6, 3.2);
+    singSumNode.connect(convolver);
+    convolver.connect(this.spatialReverbGain);
+    this.spatialReverbGain.connect(spatialSum);
+
+    this.applySpatialGains(this.spatialEnabled);
+
+    // 5. AnalyserNode -> Master Gain -> DynamicsCompressorNode -> Destination
+    this.analyser = ctx.createAnalyser();
+    this.analyser.fftSize = 2048;
+    this.analyser.smoothingTimeConstant = 0.82;
+
+    this.masterGain = ctx.createGain();
+    this.masterGain.gain.value = this.muted ? 0 : this.volume;
+
+    this.compressor = ctx.createDynamicsCompressor();
+    this.compressor.threshold.value = -10;
+    this.compressor.knee.value = 12;
+    this.compressor.ratio.value = 4;
+    this.compressor.attack.value = 0.005;
+    this.compressor.release.value = 0.15;
+
+    spatialSum.connect(this.analyser);
+    this.analyser.connect(this.masterGain);
+    this.masterGain.connect(this.compressor);
+    this.compressor.connect(ctx.destination);
+
+    if (ctx.state === 'suspended') {
+      await ctx.resume().catch(() => {});
+    }
+
+    return ctx;
+  }
+
+  private getDeck(which: 'A' | 'B'): HTMLAudioElement {
+    return which === 'A' ? this.deckA : this.deckB;
+  }
+
+  private getActiveElement(): HTMLAudioElement {
+    return this.getDeck(this.activeDeck);
+  }
+
+  private applyPlaybackProperties(el: HTMLAudioElement) {
+    el.playbackRate = this.playbackRate;
+    const withPitch = el as HTMLAudioElement & {
+      preservesPitch?: boolean;
+      webkitPreservesPitch?: boolean;
+      mozPreservesPitch?: boolean;
+    };
+    withPitch.preservesPitch = this.preservesPitch;
+    withPitch.webkitPreservesPitch = this.preservesPitch;
+    withPitch.mozPreservesPitch = this.preservesPitch;
+  }
+
+  public async loadAndPlay(audioUrl: string, autoplay = true): Promise<void> {
+    this.cancelCrossfade();
+    this.usingFallback = false;
+    this.fallbackDeck.pause();
+    this.fallbackDeck.src = '';
+    await this.ensureContext();
+
+    const active = this.getActiveElement();
+    const inactive = this.getDeck(this.activeDeck === 'A' ? 'B' : 'A');
+
+    inactive.pause();
+    inactive.currentTime = 0;
+
+    if (this.deckGainA && this.deckGainB && this.ctx) {
+      const now = this.ctx.currentTime;
+      const norm = this.loudnessNormalization ? 0.88 : 1;
+      const gA = this.activeDeck === 'A' ? norm : 0;
+      const gB = this.activeDeck === 'B' ? norm : 0;
+      this.deckGainA.gain.setValueAtTime(gA, now);
+      this.deckGainB.gain.setValueAtTime(gB, now);
+      this.currentDeckAGain = gA;
+      this.currentDeckBGain = gB;
+    }
+
+    if (this.deckFilterA && this.deckFilterB && this.ctx) {
+      this.deckFilterA.type = 'lowpass';
+      this.deckFilterA.frequency.setValueAtTime(20000, this.ctx.currentTime);
+      this.deckFilterB.type = 'lowpass';
+      this.deckFilterB.frequency.setValueAtTime(20000, this.ctx.currentTime);
+    }
+
+    active.src = audioUrl;
+    active.currentTime = 0;
+    this.applyPlaybackProperties(active);
+
+    if (autoplay) {
+      await active.play();
+    }
+  }
+
+  public async crossfadeTo(nextAudioUrl: string, durationSeconds: number): Promise<void> {
+    this.cancelCrossfade();
+    const ctx = await this.ensureContext();
+
+    const outgoingId = this.activeDeck;
+    const incomingId: 'A' | 'B' = outgoingId === 'A' ? 'B' : 'A';
+    const outgoingEl = this.getDeck(outgoingId);
+    const incomingEl = this.getDeck(incomingId);
+    const outgoingGain = outgoingId === 'A' ? this.deckGainA : this.deckGainB;
+    const incomingGain = incomingId === 'A' ? this.deckGainA : this.deckGainB;
+    const outgoingFilter = outgoingId === 'A' ? this.deckFilterA : this.deckFilterB;
+    const incomingFilter = incomingId === 'A' ? this.deckFilterA : this.deckFilterB;
+
+    if (!outgoingGain || !incomingGain) {
+      await this.loadAndPlay(nextAudioUrl, true);
+      return;
+    }
+
+    this.activeDeck = incomingId;
+    this.isCrossfadingState = true;
+
+    incomingEl.src = nextAudioUrl;
+    incomingEl.currentTime = 0;
+    this.applyPlaybackProperties(incomingEl);
+    incomingGain.gain.setValueAtTime(0, ctx.currentTime);
+
+    // Configure Automix V2 transition filters per style
+    if (outgoingFilter && incomingFilter) {
+      if (this.automixStyle === 'filterSweep') {
+        outgoingFilter.type = 'lowpass';
+        outgoingFilter.frequency.setValueAtTime(20000, ctx.currentTime);
+        incomingFilter.type = 'highpass';
+        incomingFilter.frequency.setValueAtTime(340, ctx.currentTime);
+      } else if (this.automixStyle === 'bassSwap') {
+        outgoingFilter.type = 'highpass';
+        outgoingFilter.frequency.setValueAtTime(20, ctx.currentTime);
+        incomingFilter.type = 'highpass';
+        incomingFilter.frequency.setValueAtTime(220, ctx.currentTime);
+      } else {
+        outgoingFilter.type = 'lowpass';
+        outgoingFilter.frequency.setValueAtTime(20000, ctx.currentTime);
+        incomingFilter.type = 'lowpass';
+        incomingFilter.frequency.setValueAtTime(20000, ctx.currentTime);
+      }
+    }
+
+    try {
+      await incomingEl.play();
+    } catch {
+      this.isCrossfadingState = false;
+      return;
+    }
+
+    const totalMs = Math.max(1000, durationSeconds * 1000);
+    const startTime = performance.now();
+    const norm = this.loudnessNormalization ? 0.88 : 1;
+
+    const tick = (nowPerf: number) => {
+      const elapsed = nowPerf - startTime;
+      const t = Math.min(1, elapsed / totalMs);
+
+      // Equal-power crossfade curve + LoudnessProcessor blend trim (1 / sqrt(inGain + outGain))
+      const rawOut = Math.cos(t * 0.5 * Math.PI);
+      const rawIn = Math.sin(t * 0.5 * Math.PI);
+      const blendTrim = 1 / Math.sqrt(Math.max(1, rawOut + rawIn));
+      const outVol = rawOut * blendTrim * norm;
+      const inVol = rawIn * blendTrim * norm;
+
+      const audioNow = ctx.currentTime;
+      outgoingGain.gain.setValueAtTime(outVol, audioNow);
+      incomingGain.gain.setValueAtTime(inVol, audioNow);
+
+      if (outgoingFilter && incomingFilter) {
+        if (this.automixStyle === 'filterSweep') {
+          // Smooth logarithmic low-pass sweep down on outgoing & high-pass open on incoming
+          const lpFreq = 20000 * Math.pow(420 / 20000, t);
+          const hpFreq = 340 * Math.pow(20 / 340, t);
+          outgoingFilter.frequency.setValueAtTime(lpFreq, audioNow);
+          incomingFilter.frequency.setValueAtTime(hpFreq, audioNow);
+        } else if (this.automixStyle === 'bassSwap') {
+          // Swap low end around midpoint (t = 0.5)
+          outgoingFilter.frequency.setValueAtTime(t >= 0.45 ? 190 : 20, audioNow);
+          incomingFilter.frequency.setValueAtTime(t >= 0.5 ? 20 : 220, audioNow);
+        }
+      }
+
+      this.currentDeckAGain = incomingId === 'A' ? inVol : outVol;
+      this.currentDeckBGain = incomingId === 'B' ? inVol : outVol;
+
+      if (t < 1 && this.isCrossfadingState) {
+        this.crossfadeRafId = requestAnimationFrame(tick);
+      } else {
+        outgoingEl.pause();
+        outgoingEl.currentTime = 0;
+        outgoingGain.gain.setValueAtTime(0, ctx.currentTime);
+        incomingGain.gain.setValueAtTime(norm, ctx.currentTime);
+        if (outgoingFilter && incomingFilter) {
+          outgoingFilter.type = 'lowpass';
+          outgoingFilter.frequency.setValueAtTime(20000, ctx.currentTime);
+          incomingFilter.type = 'lowpass';
+          incomingFilter.frequency.setValueAtTime(20000, ctx.currentTime);
+        }
+        this.currentDeckAGain = incomingId === 'A' ? norm : 0;
+        this.currentDeckBGain = incomingId === 'B' ? norm : 0;
+        this.isCrossfadingState = false;
+        this.crossfadeRafId = null;
+      }
+    };
+
+    this.crossfadeRafId = requestAnimationFrame(tick);
+  }
+
+  public cancelCrossfade() {
+    if (this.crossfadeRafId !== null) {
+      cancelAnimationFrame(this.crossfadeRafId);
+      this.crossfadeRafId = null;
+    }
+    this.isCrossfadingState = false;
+  }
+
+  public async play(): Promise<void> {
+    if (this.usingFallback) {
+      if (this.fallbackDeck.src) await this.fallbackDeck.play();
+      return;
+    }
+    await this.ensureContext();
+    const el = this.getActiveElement();
+    if (el.src) {
+      await el.play();
+    }
+  }
+
+  public pause(): void {
+    this.deckA.pause();
+    this.deckB.pause();
+    this.fallbackDeck.pause();
+  }
+
+  public stopAll(): void {
+    this.cancelCrossfade();
+    this.usingFallback = false;
+    this.deckA.pause();
+    this.deckB.pause();
+    this.fallbackDeck.pause();
+    this.fallbackDeck.src = '';
+  }
+
+  public seek(seconds: number): void {
+    const el = this.usingFallback ? this.fallbackDeck : this.getActiveElement();
+    if (el.src && Number.isFinite(seconds)) {
+      const max = Number.isFinite(el.duration) ? el.duration : seconds;
+      el.currentTime = Math.max(0, Math.min(max, seconds));
+    }
+  }
+
+  public getCurrentTime(): number {
+    const el = this.usingFallback ? this.fallbackDeck : this.getActiveElement();
+    return el.currentTime || 0;
+  }
+
+  public getDuration(): number {
+    const el = this.usingFallback ? this.fallbackDeck : this.getActiveElement();
+    const d = el.duration;
+    return Number.isFinite(d) ? d : 0;
+  }
+
+  public setVolume(vol: number, muted: boolean): void {
+    this.volume = Math.max(0, Math.min(1, vol));
+    this.muted = muted;
+    this.fallbackDeck.volume = muted ? 0 : this.volume;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(muted ? 0 : this.volume, this.ctx.currentTime, 0.02);
+    }
+  }
+
+  public setPlaybackRate(rate: number, preservesPitch: boolean): void {
+    this.playbackRate = Math.max(0.5, Math.min(2.0, rate));
+    this.preservesPitch = preservesPitch;
+    this.applyPlaybackProperties(this.deckA);
+    this.applyPlaybackProperties(this.deckB);
+    this.applyPlaybackProperties(this.fallbackDeck);
+  }
+
+  public setEqGains(gains: number[]): void {
+    this.eqGains = gains.slice(0, 10);
+    if (this.ctx) {
+      const now = this.ctx.currentTime;
+      this.eqNodes.forEach((node, i) => {
+        const g = Math.max(-12, Math.min(12, this.eqGains[i] ?? 0));
+        node.gain.setTargetAtTime(g, now, 0.02);
+      });
+    }
+  }
+
+  public getEqBands(): EqBand[] {
+    return EQ_FREQUENCIES.map((freq, idx) => ({
+      frequency: freq,
+      label: EQ_LABELS[idx],
+      gain: this.eqGains[idx] ?? 0,
+    }));
+  }
+
+  private applySingGains(mode: SingMode) {
+    if (
+      !this.ctx ||
+      !this.singDryGain ||
+      !this.singCancelGain ||
+      !this.singBassKeepGain ||
+      !this.singBandPassGain ||
+      !this.singFullPassGain
+    ) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const isBandLimited = this.singMethod === 'bandLimited';
+    this.singBandPassGain.gain.setTargetAtTime(isBandLimited ? 1.0 : 0.0, now, 0.02);
+    this.singFullPassGain.gain.setTargetAtTime(isBandLimited ? 0.0 : 1.0, now, 0.02);
+
+    if (mode === 'off') {
+      this.singDryGain.gain.setTargetAtTime(1.0, now, 0.025);
+      this.singCancelGain.gain.setTargetAtTime(0.0, now, 0.025);
+      this.singBassKeepGain.gain.setTargetAtTime(0.0, now, 0.025);
+    } else if (mode === 'soft') {
+      this.singDryGain.gain.setTargetAtTime(0.32, now, 0.025);
+      this.singCancelGain.gain.setTargetAtTime(0.68, now, 0.025);
+      this.singBassKeepGain.gain.setTargetAtTime(isBandLimited ? 0.68 : 0.25, now, 0.025);
+    } else {
+      // Pure center cancellation (L - R, R - L) — band-limited keeps <150Hz kick/bass & >10kHz air
+      this.singDryGain.gain.setTargetAtTime(0.0, now, 0.025);
+      this.singCancelGain.gain.setTargetAtTime(1.0, now, 0.025);
+      this.singBassKeepGain.gain.setTargetAtTime(isBandLimited ? 0.92 : 0.0, now, 0.025);
+    }
+  }
+
+  public setSingMode(mode: SingMode): void {
+    this.singMode = mode;
+    this.applySingGains(mode);
+  }
+
+  public setSingMethod(method: SingMethod): void {
+    this.singMethod = method;
+    this.applySingGains(this.singMode);
+  }
+
+  public setAutomixStyle(style: AutomixStyle): void {
+    this.automixStyle = style;
+  }
+
+  public setLoudnessNormalization(enabled: boolean): void {
+    this.loudnessNormalization = enabled;
+    if (this.ctx && this.deckGainA && this.deckGainB && !this.isCrossfadingState) {
+      const norm = enabled ? 0.88 : 1.0;
+      const now = this.ctx.currentTime;
+      const gA = this.activeDeck === 'A' ? norm : 0;
+      const gB = this.activeDeck === 'B' ? norm : 0;
+      this.deckGainA.gain.setTargetAtTime(gA, now, 0.03);
+      this.deckGainB.gain.setTargetAtTime(gB, now, 0.03);
+      this.currentDeckAGain = gA;
+      this.currentDeckBGain = gB;
+    }
+  }
+
+  private applySpatialGains(enabled: boolean) {
+    if (!this.ctx || !this.spatialDryGain || !this.spatialHaasGain || !this.spatialReverbGain) return;
+    const now = this.ctx.currentTime;
+    if (enabled) {
+      this.spatialDryGain.gain.setTargetAtTime(0.68, now, 0.03);
+      this.spatialHaasGain.gain.setTargetAtTime(0.45, now, 0.03);
+      this.spatialReverbGain.gain.setTargetAtTime(0.24, now, 0.03);
+    } else {
+      this.spatialDryGain.gain.setTargetAtTime(1.0, now, 0.03);
+      this.spatialHaasGain.gain.setTargetAtTime(0.0, now, 0.03);
+      this.spatialReverbGain.gain.setTargetAtTime(0.0, now, 0.03);
+    }
+  }
+
+  public setSpatialEnabled(enabled: boolean): void {
+    this.spatialEnabled = enabled;
+    this.applySpatialGains(enabled);
+  }
+
+  public getAnalyser(): AnalyserNode | null {
+    return this.analyser;
+  }
+
+  public isCrossfading(): boolean {
+    return this.isCrossfadingState;
+  }
+
+  /**
+   * Subtle tactile click sound for the Classipod click wheel using Web Audio oscillator burst.
+   */
+  public playWheelClick(): void {
+    void this.ensureContext()
+      .then((ctx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(1150, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(320, ctx.currentTime + 0.015);
+        gain.gain.setValueAtTime(0.045, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.018);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.02);
+      })
+      .catch(() => {});
+  }
+
+  public getTelemetry(track?: {
+    bitrateKbps: number;
+    format: string;
+    sampleRate: number;
+  }): SignalTelemetry {
+    const eqActive = this.eqGains.some((g) => Math.abs(g) > 0.05);
+    return {
+      sampleRate: this.ctx?.sampleRate ?? 48000,
+      channelCount: this.ctx?.destination.channelCount ?? 2,
+      baseLatencyMs: this.ctx?.baseLatency ? Math.round(this.ctx.baseLatency * 10000) / 10 : 5.3,
+      activeDeck: this.activeDeck,
+      deckAGain: this.currentDeckAGain,
+      deckBGain: this.currentDeckBGain,
+      isCrossfading: this.isCrossfadingState,
+      compressorReductionDb: this.compressor ? Math.round(this.compressor.reduction * 10) / 10 : 0,
+      eqActive,
+      eqGains: [...this.eqGains],
+      singMode: this.singMode,
+      singMethod: this.singMethod,
+      automixStyle: this.automixStyle,
+      loudnessNormalization: this.loudnessNormalization,
+      spatialEnabled: this.spatialEnabled,
+      playbackRate: this.playbackRate,
+      preservesPitch: this.preservesPitch,
+      trackBitrateKbps: track?.bitrateKbps ?? 0,
+      trackFormat: track?.format ?? '—',
+      trackSampleRate: track?.sampleRate ?? 44100,
+      contextState: this.ctx?.state ?? 'uninitialized',
+    };
+  }
+}
+
+export const dspPipeline = new AurisDspPipeline();

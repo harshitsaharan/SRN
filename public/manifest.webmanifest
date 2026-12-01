@@ -1,0 +1,18 @@
+{
+  "name": "Auris — Audiophile Music Player",
+  "short_name": "Auris",
+  "description": "Lossless-first audiophile music player with 10-band EQ, Band-Limited Sing, Automix V2, Smart Shuffle, and Classipod.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0b0b10",
+  "theme_color": "#ff375f",
+  "icons": [
+    {
+      "src": "/auris-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
