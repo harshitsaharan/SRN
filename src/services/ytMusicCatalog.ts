@@ -1,7 +1,6 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { Track } from '../types/music';
 import { generateProceduralCover } from '../utils/artworkEngine';
-import { parseLrc } from '../utils/lrcParser';
 import { decryptSaavnMediaUrl } from '../utils/saavnCrypto';
 
 export interface ArtistMatch {
@@ -23,30 +22,6 @@ const artistTokenById = new Map<string, string>();
 
 const MOBILE_UA =
   'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
-
-function buildFallbackLrc(title: string, artist: string, durationSec: number): string {
-  const stanzas: Array<[string, string]> = [
-    [`${title} — Intro`, `${title} — शुरुआत की धुन`],
-    ['Drifting through the midnight resonance', 'रात की खामोशी में गूंजती है यह सदा'],
-    ['Every frequency carries a new horizon', 'हर एक सुर में छुपा है एक नया सफर'],
-    [`${artist} — Studio Session`, `${artist} — स्टूडियो सेशन`],
-    ['Hold the rhythm in the evening light', 'दिल की धड़कन के साथ चलती है यह लय'],
-    ['Waves of sound dissolving into glass', 'संगीत की लहरों में खो जाने दो आज'],
-    ['Echoes rising through the late night air', 'आसमान के तारों से रोशन है हर पल'],
-    ['Outro — Smooth Fade', 'समापन — स्मूथ फेड'],
-  ];
-  const step = Math.max(10, Math.floor(durationSec / stanzas.length));
-  return stanzas
-    .map(([en, tr], idx) => {
-      const t = idx * step;
-      const mins = Math.floor(t / 60)
-        .toString()
-        .padStart(2, '0');
-      const secs = (t % 60).toString().padStart(2, '0');
-      return `[${mins}:${secs}.00]${en} || ${tr}`;
-    })
-    .join('\n');
-}
 
 function decodeHtmlEntities(str: string): string {
   return str
@@ -149,7 +124,6 @@ function mapDirectSaavnSongToTrack(
   const rawImg = upgradeArtworkUrl(String(song.image || ''));
   const coverUrl =
     rawImg || generateProceduralCover(title, artist, { label: decrypted ? '320 KBPS' : 'PREVIEW' });
-  const rawLrc = buildFallbackLrc(title, artist, dur);
 
   return {
     id: `saavn-${String(song.id || `${idx}-${tagHint}`)}`,
@@ -165,8 +139,8 @@ function mapDirectSaavnSongToTrack(
     format: decrypted ? (has320 ? 'AAC / MP4 320k' : 'AAC / MP4 160k') : 'AAC Preview',
     coverUrl,
     audioUrl,
-    rawLrc,
-    lyrics: parseLrc(rawLrc),
+    rawLrc: '',
+    lyrics: [],
     isBuiltIn: false,
     cachedOffline: false,
     addedAt: Date.now(),
@@ -201,7 +175,6 @@ function mapLegacySaavnSongToTrack(
   const coverUrl =
     upgradeArtworkUrl(imgs[imgs.length - 1]?.url || imgs[imgs.length - 1]?.link || '') ||
     generateProceduralCover(title, artist, { label: '320 KBPS' });
-  const rawLrc = buildFallbackLrc(title, artist, dur);
 
   return {
     id: `saavn-${String(song.id || `${idx}-${tagHint}`)}`,
@@ -217,8 +190,8 @@ function mapLegacySaavnSongToTrack(
     format: 'AAC / MP4 320k',
     coverUrl,
     audioUrl: audioUrl.replace(/^http:\/\//i, 'https://'),
-    rawLrc,
-    lyrics: parseLrc(rawLrc),
+    rawLrc: '',
+    lyrics: [],
     isBuiltIn: false,
     cachedOffline: false,
     addedAt: Date.now(),
@@ -468,7 +441,6 @@ async function searchAudiusCatalog(cleanQuery: string, limit = 15): Promise<Trac
         const artist = String(user?.name || 'Audius Artist');
         const artwork = item.artwork as { '480x480'?: string; '150x150'?: string } | undefined;
         const dur = Number(item.duration) || 200;
-        const rawLrc = buildFallbackLrc(title, artist, dur);
         return {
           id: `audius-${id}`,
           title,
@@ -486,8 +458,8 @@ async function searchAudiusCatalog(cleanQuery: string, limit = 15): Promise<Trac
             artwork?.['150x150'] ||
             generateProceduralCover(title, artist, { label: 'AUDIUS' }),
           audioUrl: `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(id)}/stream?app_name=Auris`,
-          rawLrc,
-          lyrics: parseLrc(rawLrc),
+          rawLrc: '',
+          lyrics: [],
           isBuiltIn: false,
           cachedOffline: false,
           addedAt: Date.now(),
@@ -546,7 +518,6 @@ async function searchNativeOrProxyYt(cleanQuery: string, limit: number): Promise
           const thumbs = v.thumbnail?.thumbnails || [];
           const thumbnail =
             thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`;
-          const rawLrc = buildFallbackLrc(title, artist, duration);
           tracks.push({
             id: `yt-${v.videoId}`,
             title,
@@ -562,8 +533,8 @@ async function searchNativeOrProxyYt(cleanQuery: string, limit: number): Promise
             coverUrl: thumbnail,
             audioUrl: '',
             ytVideoId: v.videoId,
-            rawLrc,
-            lyrics: parseLrc(rawLrc),
+            rawLrc: '',
+            lyrics: [],
             isBuiltIn: false,
             cachedOffline: false,
             addedAt: Date.now(),
@@ -595,7 +566,6 @@ async function searchNativeOrProxyYt(cleanQuery: string, limit: number): Promise
       thumbnail: string;
     }): Track => {
       const dur = Number(item.duration) > 45 ? Number(item.duration) : 225;
-      const rawLrc = buildFallbackLrc(item.title, item.artist, dur);
       return {
         id: `yt-${item.videoId}`,
         title: item.title,
@@ -613,8 +583,8 @@ async function searchNativeOrProxyYt(cleanQuery: string, limit: number): Promise
           generateProceduralCover(item.title, item.artist, { label: 'YT MUSIC' }),
         audioUrl: '',
         ytVideoId: item.videoId,
-        rawLrc,
-        lyrics: parseLrc(rawLrc),
+        rawLrc: '',
+        lyrics: [],
         isBuiltIn: false,
         cachedOffline: false,
         addedAt: Date.now(),

@@ -182,7 +182,7 @@ export const YtMusicView: React.FC<YtMusicViewProps> = React.memo(({
 
           <div className="space-y-2">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-500/15 border border-rose-500/25 text-[11px] font-bold tracking-wider uppercase text-rose-400">
-              <span>Auris Studio · Lossless &amp; YT Music</span>
+              <span>SRN Studio · Online &amp; Lossless Music</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight">Connect YouTube Music</h1>
             <p className={`text-sm ${muted}`}>

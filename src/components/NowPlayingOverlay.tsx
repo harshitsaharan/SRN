@@ -70,6 +70,8 @@ interface NowPlayingOverlayProps {
   sleepTimerActive?: boolean;
   onDownloadOffline?: (track: Track) => void;
   onShareTrack?: (track: Track) => void;
+  lyricsLoading?: boolean;
+  onRetryFetchLyrics?: () => void;
 }
 
 export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = ({
@@ -108,6 +110,8 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = ({
   sleepTimerActive = false,
   onDownloadOffline,
   onShareTrack,
+  lyricsLoading = false,
+  onRetryFetchLyrics,
 }) => {
   const [rightPane, setRightPane] = useState<'none' | 'lyrics' | 'queue'>('lyrics');
 
@@ -539,6 +543,8 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = ({
                 currentTime={currentTime}
                 lyricOffset={settings.lyricOffset}
                 bilingualEnabled={settings.bilingualLyrics}
+                isLoading={lyricsLoading}
+                onRetryFetchLyrics={onRetryFetchLyrics}
                 onSeek={onSeek}
                 onChangeOffset={(next) => onUpdateSettings({ lyricOffset: next })}
                 onToggleBilingual={() =>

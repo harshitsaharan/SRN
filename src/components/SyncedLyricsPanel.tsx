@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { FileText, Languages, Minus, Plus, RotateCcw } from 'lucide-react';
+import { FileText, Languages, Loader2, Minus, Plus, RefreshCw, RotateCcw } from 'lucide-react';
 import { Track } from '../types/music';
 import { formatTime } from '../utils/lrcParser';
 
@@ -8,6 +8,8 @@ interface SyncedLyricsPanelProps {
   currentTime: number;
   lyricOffset: number;
   bilingualEnabled: boolean;
+  isLoading?: boolean;
+  onRetryFetchLyrics?: () => void;
   onSeek: (time: number) => void;
   onChangeOffset: (nextOffset: number) => void;
   onToggleBilingual: () => void;
@@ -20,6 +22,8 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = ({
   currentTime,
   lyricOffset,
   bilingualEnabled,
+  isLoading = false,
+  onRetryFetchLyrics,
   onSeek,
   onChangeOffset,
   onToggleBilingual,
@@ -143,18 +147,35 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = ({
       </div>
 
       {/* Scrollable Lyric Lines */}
-      {lyrics.length === 0 ? (
-        <div className="flex-1 flex flex-col items-center justify-center text-center px-6 gap-3 opacity-75">
-          <FileText className="w-10 h-10 opacity-50" />
-          <div className="text-sm font-medium">No synced LRC lyrics attached to this track</div>
-          <p className="text-xs opacity-70 max-w-xs">
-            Import an <code className="font-mono">.lrc</code> file using the button above or drop one alongside your audio files.
+      {isLoading ? (
+        <div className="flex-1 flex flex-col items-center justify-center text-center px-6 gap-3 opacity-85">
+          <Loader2 className="w-8 h-8 animate-spin text-[var(--ink-primary)]" />
+          <div className="text-sm font-semibold">Fetching live synced lyrics...</div>
+          <p className="text-xs opacity-65 max-w-xs">
+            Matching "{track.title}" by {track.artist}
           </p>
+        </div>
+      ) : lyrics.length === 0 ? (
+        <div className="flex-1 flex flex-col items-center justify-center text-center px-6 gap-3 opacity-80">
+          <FileText className="w-10 h-10 opacity-45" />
+          <div className="text-sm font-semibold">Lyrics not found automatically</div>
+          <p className="text-xs opacity-65 max-w-xs">
+            Tap Retry to search again or load an <code className="font-mono">.lrc</code> file manually.
+          </p>
+          {onRetryFetchLyrics && (
+            <button
+              onClick={onRetryFetchLyrics}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold bg-white/10 hover:bg-white/20 transition"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Search Lyrics Again
+            </button>
+          )}
         </div>
       ) : (
         <div
           ref={containerRef}
-          className="flex-1 overflow-y-auto pr-2 py-10 space-y-4 scroll-smooth"
+          className="flex-1 overflow-y-auto pr-2 py-8 space-y-3 scroll-smooth"
         >
           {lyrics.map((line, i) => {
             const isActive = i === activeIdx;
@@ -166,24 +187,24 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = ({
                   lineRefs.current[i] = el;
                 }}
                 onClick={() => onSeek(Math.max(0, line.time - lyricOffset))}
-                className={`w-full text-left rounded-2xl px-3 py-2 transition-all duration-300 group cursor-pointer ${
+                className={`w-full text-left rounded-2xl px-3.5 py-2.5 transition-all duration-300 group cursor-pointer ${
                   isActive
-                    ? 'scale-[1.02] bg-white/10'
+                    ? 'scale-[1.02] bg-white/12 shadow-lg border border-white/15'
                     : isPast
-                    ? 'opacity-45 hover:opacity-85 hover:bg-white/5'
+                    ? 'opacity-40 hover:opacity-85 hover:bg-white/5'
                     : 'opacity-65 hover:opacity-95 hover:bg-white/5'
                 }`}
               >
                 <div className="flex items-baseline justify-between gap-3">
                   <span
-                    className={`font-bold leading-snug transition-all ${
-                      isActive ? 'text-xl sm:text-2xl' : 'text-base sm:text-lg'
+                    className={`font-extrabold leading-snug transition-all ${
+                      isActive ? 'text-xl sm:text-2xl drop-shadow' : 'text-base sm:text-lg'
                     }`}
                     style={isActive ? { color: 'var(--ink-lyrics)' } : undefined}
                   >
                     {line.text}
                   </span>
-                  <span className="text-[11px] font-mono opacity-0 group-hover:opacity-60 shrink-0">
+                  <span className="text-[11px] font-mono opacity-45 group-hover:opacity-80 shrink-0">
                     {formatTime(line.time)}
                   </span>
                 </div>

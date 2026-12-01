@@ -10,6 +10,7 @@ import {
   Play,
   Plus,
   Radio,
+  Search,
   Shuffle,
   Sparkles,
   TrendingUp,
@@ -73,6 +74,7 @@ interface HomeViewProps {
   onUpdateFlowTuner?: (patch: Partial<AppSettings['flowTuner']>) => void;
   onOpenSearch?: () => void;
   registerBackHandler?: (fn: (() => boolean) | null) => void;
+  userName?: string;
 }
 
 export const HomeView: React.FC<HomeViewProps> = React.memo(({
@@ -97,6 +99,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   onUpdateFlowTuner,
   onOpenSearch,
   registerBackHandler,
+  userName,
 }) => {
   const [trendingTracks, setTrendingTracks] = useState<Track[]>([]);
   const [trendingLoading, setTrendingLoading] = useState(true);
@@ -603,24 +606,17 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
 
   return (
     <div className="space-y-7">
-      {/* Greeting + Search Trigger */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-black tracking-tight">{greeting}</h1>
-          <p className={`text-xs sm:text-sm ${muted}`}>
-            SRN Pro Stream — 320kbps Online + Audiophile DSP
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {onOpenSearch && (
-            <button
-              onClick={onOpenSearch}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold shadow transition hover:scale-[1.02]"
-              style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
-            >
-              Search Songs
-            </button>
-          )}
+      {/* Personalized Greeting + Clean Search Bar */}
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-black tracking-tight">
+              {userName ? `${greeting}, ${userName}` : greeting}
+            </h1>
+            <p className={`text-xs sm:text-sm ${muted}`}>
+              SRN Studio — 320kbps Online + Live Lyrics + Audiophile DSP
+            </p>
+          </div>
           <button
             onClick={onOpenCustomisation}
             className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-medium border transition ${
@@ -631,6 +627,18 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
             <span className="hidden sm:inline">Customize</span>
           </button>
         </div>
+
+        {onOpenSearch && (
+          <button
+            onClick={onOpenSearch}
+            className={`w-full flex items-center gap-3 px-4 py-3.5 rounded-2xl border text-left transition ${cardBg}`}
+          >
+            <Search className="w-4 h-4 text-[var(--ink-primary)] shrink-0" />
+            <span className={`text-sm truncate ${muted}`}>
+              Search songs, artists, albums or lyrics...
+            </span>
+          </button>
+        )}
       </div>
 
       {/* Instant Mood & Vibe Radio Stations */}

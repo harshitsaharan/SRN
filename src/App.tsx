@@ -27,7 +27,10 @@ import { QueuePanel } from './components/QueueDrawer';
 import { SearchView } from './components/SearchView';
 import { SignalTelemetryModal } from './components/SignalTelemetryModal';
 import { SleepTimerModal } from './components/SleepTimerModal';
+import { SrnLogo } from './components/SrnLogo';
+import { UserProfile, WelcomeLoginPage } from './components/WelcomeLoginPage';
 import { YtMusicView } from './components/YtMusicView';
+import { fetchRealLyricsForTrack } from './services/lyricsService';
 import { submitListenBrainz } from './services/listenBrainz';
 import { fetchSmartShuffleRecommendations } from './services/ytMusicCatalog';
 import {
@@ -142,6 +145,21 @@ export function App() {
   const subViewBackRef = useRef<(() => boolean) | null>(null);
   const [hasSubViewBack, setHasSubViewBack] = useState(false);
 
+  // User profile / Login screen (first launch asks user's name)
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(() => {
+    try {
+      const raw = localStorage.getItem('srn_user_profile_v1');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as UserProfile;
+      return parsed?.name ? parsed : null;
+    } catch {
+      return null;
+    }
+  });
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [lyricsLoading, setLyricsLoading] = useState(false);
+  const lyricsFetchedForRef = useRef<Set<string>>(new Set());
+
   const registerSubViewBack = useCallback((fn: (() => boolean) | null) => {
     subViewBackRef.current = fn;
     setHasSubViewBack(Boolean(fn));
@@ -150,7 +168,11 @@ export function App() {
   const navigateTab = useCallback(
     (nextTab: NavTab) => {
       if (nextTab === activeTab) return;
-      setNavHistory((prev) => [...prev.slice(-15), activeTab]);
+      if (nextTab === 'home') {
+        setNavHistory([]);
+      } else {
+        setNavHistory((prev) => [...prev.slice(-15), activeTab]);
+      }
       setActiveTab(nextTab);
     },
     [activeTab]
@@ -1602,6 +1624,10 @@ export function App() {
   );
 
   const handleGoBack = useCallback((): boolean => {
+    if (profileModalOpen && userProfile) {
+      setProfileModalOpen(false);
+      return true;
+    }
     if (telemetryOpen) {
       setTelemetryOpen(false);
       return true;
@@ -1646,9 +1672,11 @@ export function App() {
     dspDrawerOpen,
     navHistory,
     nowPlayingOpen,
+    profileModalOpen,
     queueDrawerOpen,
     sleepModalOpen,
     telemetryOpen,
+    userProfile,
   ]);
 
   // Register global Android hardware Back handler for MainActivity.java
@@ -1659,6 +1687,59 @@ export function App() {
       delete win.__srnHandleBack;
     };
   }, [handleGoBack]);
+
+  // Automatically fetch real time-synced lyrics (LRCLIB / JioSaavn) when playing a track without lyrics
+  const loadLyricsForTrack = useCallback(async (track: Track, force = false) => {
+    if (track.isBuiltIn) return;
+    if (!force && (track.lyrics.length > 0 || lyricsFetchedForRef.current.has(track.id))) return;
+    lyricsFetchedForRef.current.add(track.id);
+    setLyricsLoading(true);
+    try {
+      const resolved = await fetchRealLyricsForTrack(track, force);
+      if (resolved && resolved.lyrics.length > 0) {
+        setOnlineTracksMap((prev) => {
+          const existing = prev[track.id] || stateRef.current.tracksById[track.id];
+          if (!existing) return prev;
+          return {
+            ...prev,
+            [track.id]: { ...existing, rawLrc: resolved.rawLrc, lyrics: resolved.lyrics },
+          };
+        });
+        setTracks((prev) =>
+          prev.map((t) =>
+            t.id === track.id ? { ...t, rawLrc: resolved.rawLrc, lyrics: resolved.lyrics } : t
+          )
+        );
+      }
+    } finally {
+      setLyricsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!currentTrack || currentTrack.isBuiltIn || currentTrack.lyrics.length > 0) return;
+    void loadLyricsForTrack(currentTrack, false);
+  }, [currentTrack?.id, currentTrack?.lyrics.length, loadLyricsForTrack]);
+
+  const handleSaveUserProfile = useCallback(
+    (profile: UserProfile) => {
+      setUserProfile(profile);
+      try {
+        localStorage.setItem('srn_user_profile_v1', JSON.stringify(profile));
+      } catch {}
+      updateSettings({
+        inkMode: 'manual',
+        manualInk: {
+          accent: profile.accentColor,
+          seekbar: profile.accentColor,
+          lyrics: profile.accentColor,
+        },
+      });
+      setProfileModalOpen(false);
+      showToast(`Welcome to SRN, ${profile.name}!`);
+    },
+    [showToast, updateSettings]
+  );
 
   // Android / browser lockscreen & notification MediaSession controls
   useEffect(() => {
@@ -1712,8 +1793,7 @@ export function App() {
     sleepModalOpen ||
     telemetryOpen ||
     hasSubViewBack ||
-    navHistory.length > 0 ||
-    activeTab !== 'home';
+    navHistory.length > 0;
 
   const isLight = settings.theme === 'light';
   const shellBg = isLight
@@ -1762,16 +1842,11 @@ export function App() {
           {/* Brand + Back */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
-              <div
-                className="w-9 h-9 rounded-xl flex items-center justify-center shadow-lg font-black text-xs tracking-tighter"
-                style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
-              >
-                SRN
-              </div>
+              <SrnLogo size={38} className="shrink-0 drop-shadow-lg" />
               <div>
                 <div className="text-base font-black tracking-tight">SRN</div>
                 <div className="text-[10px] uppercase tracking-widest opacity-55 flex items-center gap-1.5">
-                  <span>Pro Stream DSP</span>
+                  <span>{userProfile ? userProfile.name : 'Pro Stream'}</span>
                   {ytHubConnected && (
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="Online Music Connected" />
                   )}
@@ -1881,11 +1956,17 @@ export function App() {
         </div>
       </aside>
 
-      {/* Mobile & Tablet Sticky Pro Header Bar */}
+      {/* Mobile & Tablet Sticky Pro Header Bar (z-30 prevents scroll/search bar overlap) */}
       <header
-        className={`lg:hidden sticky top-0 z-25 border-b backdrop-blur-2xl px-3.5 pt-[max(0.65rem,env(safe-area-inset-top))] pb-2.5 flex items-center justify-between gap-2 ${sidebarBg}`}
+        className={`lg:hidden sticky top-0 z-30 border-b backdrop-blur-2xl px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 flex items-center justify-between gap-3 ${
+          isLight
+            ? 'bg-white/90 border-black/10'
+            : settings.theme === 'oled'
+            ? 'bg-black/95 border-white/10'
+            : 'bg-zinc-950/90 border-white/10'
+        }`}
       >
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0">
           {canGoBack && (
             <button
               onClick={handleGoBack}
@@ -1893,44 +1974,28 @@ export function App() {
               aria-label="Back"
             >
               <ArrowLeft className="w-4 h-4" />
-              <span>Back</span>
             </button>
           )}
           <button
-            onClick={() => setActiveTab('home')}
-            className="flex items-center gap-2 min-w-0"
+            onClick={() => navigateTab('home')}
+            className="flex items-center gap-2.5 min-w-0"
           >
-            <div
-              className="w-8 h-8 rounded-xl flex items-center justify-center shadow font-black text-[11px] tracking-tighter shrink-0"
-              style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
-            >
-              SRN
-            </div>
-            <div className="text-left leading-tight">
+            <SrnLogo size={34} className="shrink-0 drop-shadow" />
+            <div className="text-left leading-tight min-w-0">
               <div className="text-sm font-black tracking-tight flex items-center gap-1.5">
                 SRN
                 {ytHubConnected && (
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                 )}
               </div>
-              <div className="text-[9px] uppercase tracking-widest opacity-55">
-                {navItems.find((n) => n.id === activeTab)?.label ?? 'Music'}
+              <div className="text-[10px] font-medium opacity-60 truncate">
+                {userProfile ? `Hi, ${userProfile.name}` : navItems.find((n) => n.id === activeTab)?.label}
               </div>
             </div>
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {activeTab !== 'search' && (
-            <button
-              onClick={() => navigateTab('search')}
-              className="p-2 rounded-full bg-zinc-500/10 border border-zinc-500/15"
-              title="Search Songs"
-              aria-label="Search Songs"
-            >
-              <Search className="w-3.5 h-3.5" />
-            </button>
-          )}
+        <div className="flex items-center gap-2 shrink-0">
           <button
             onClick={() => setDspDrawerOpen(true)}
             className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-semibold border transition ${
@@ -1942,14 +2007,6 @@ export function App() {
           >
             <Sliders className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
             <span>EQ</span>
-          </button>
-          <button
-            onClick={() => setCustomDrawerOpen(true)}
-            className="p-2 rounded-full border border-zinc-500/20 bg-zinc-500/10"
-            title="Theme & Customisation"
-            aria-label="Theme"
-          >
-            <Palette className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
           </button>
           <button
             onClick={() => setSleepModalOpen(true)}
@@ -1964,12 +2021,13 @@ export function App() {
             <Moon className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
           </button>
           <button
-            onClick={() => setTelemetryOpen(true)}
-            className="p-2 rounded-full border border-zinc-500/20 bg-zinc-500/10"
-            title="Signal Telemetry"
-            aria-label="Signal Telemetry"
+            onClick={() => setProfileModalOpen(true)}
+            className="w-8 h-8 rounded-full font-black text-xs flex items-center justify-center shadow border border-white/20 shrink-0"
+            style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
+            title="Edit Profile & Name"
+            aria-label="User Profile"
           >
-            <Cpu className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
+            {userProfile?.name?.[0]?.toUpperCase() || 'S'}
           </button>
         </div>
       </header>
@@ -2031,6 +2089,7 @@ export function App() {
               onUpdateFlowTuner={handleUpdateFlowTuner}
               onOpenSearch={() => navigateTab('search')}
               registerBackHandler={registerSubViewBack}
+              userName={userProfile?.name}
             />
           )}
 
@@ -2214,7 +2273,21 @@ export function App() {
         sleepTimerActive={sleepDeadlineMs !== null || sleepAfterTrack}
         onDownloadOffline={(t) => void handleDownloadTrackOffline(t)}
         onShareTrack={(t) => void handleShareTrack(t)}
+        lyricsLoading={lyricsLoading}
+        onRetryFetchLyrics={() => {
+          if (currentTrack) void loadLyricsForTrack(currentTrack, true);
+        }}
       />
+
+      {/* Welcome / Name Login Screen (first open or when editing profile) */}
+      {(!userProfile || profileModalOpen) && (
+        <WelcomeLoginPage
+          initialName={userProfile?.name ?? ''}
+          initialAccent={userProfile?.accentColor ?? settings.manualInk.accent}
+          onComplete={handleSaveUserProfile}
+          onCancel={userProfile ? () => setProfileModalOpen(false) : undefined}
+        />
+      )}
 
       {/* Up Next Queue Slide-Over Drawer */}
       {queueDrawerOpen && (
