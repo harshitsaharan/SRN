@@ -1,16 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Check,
   Cpu,
   Disc,
+  Disc3,
   Home,
   Library,
   Moon,
   Palette,
   Radio,
   Search,
+  Settings,
   Sliders,
   Sparkles,
+  UserPlus,
   X,
   Youtube,
 } from 'lucide-react';
@@ -157,6 +161,7 @@ export function App() {
     }
   });
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const lyricsFetchedForRef = useRef<Set<string>>(new Set());
 
@@ -1624,6 +1629,10 @@ export function App() {
   );
 
   const handleGoBack = useCallback((): boolean => {
+    if (accountMenuOpen) {
+      setAccountMenuOpen(false);
+      return true;
+    }
     if (profileModalOpen && userProfile) {
       setProfileModalOpen(false);
       return true;
@@ -1667,6 +1676,7 @@ export function App() {
     }
     return false;
   }, [
+    accountMenuOpen,
     activeTab,
     customDrawerOpen,
     dspDrawerOpen,
@@ -1988,81 +1998,158 @@ export function App() {
         </div>
       </aside>
 
-      {/* Mobile & Tablet Sticky Pro Header Bar (z-30 prevents scroll/search bar overlap) */}
+      {/* Mobile & Tablet Clean Apple Music Header (Zero Search Bar Clash) */}
       <header
-        className={`lg:hidden sticky top-0 z-30 border-b backdrop-blur-md srn-gpu px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 flex items-center justify-between gap-3 ${
+        className={`lg:hidden sticky top-0 z-30 backdrop-blur-md srn-gpu px-4 pt-[max(0.85rem,env(safe-area-inset-top))] pb-2.5 flex items-center justify-between gap-3 ${
           isLight
-            ? 'bg-white/95 border-black/10'
+            ? 'bg-white/95'
             : settings.theme === 'oled'
-            ? 'bg-black/95 border-white/10'
-            : 'bg-zinc-950/92 border-white/10'
+            ? 'bg-black/90'
+            : 'bg-zinc-950/90'
         }`}
       >
         <div className="flex items-center gap-2.5 min-w-0">
-          {canGoBack && (
+          {(hasSubViewBack || navHistory.length > 0) && (
             <button
               onClick={handleGoBack}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-semibold bg-zinc-500/15 hover:bg-zinc-500/25 active:scale-95 transition shrink-0"
+              className="p-2 -ml-1 rounded-full bg-white/[0.08] hover:bg-white/15 active:scale-90 transition shrink-0"
               aria-label="Back"
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
           )}
-          <button
-            onClick={() => navigateTab('home')}
-            className="flex items-center gap-2.5 min-w-0"
-          >
-            <SrnLogo size={34} className="shrink-0 drop-shadow" />
-            <div className="text-left leading-tight min-w-0">
-              <div className="text-sm font-black tracking-tight flex items-center gap-1.5">
-                SRN
-                {ytHubConnected && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                )}
-              </div>
-              <div className="text-[10px] font-medium opacity-60 truncate">
-                {userProfile ? `Hi, ${userProfile.name}` : navItems.find((n) => n.id === activeTab)?.label}
-              </div>
-            </div>
-          </button>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <SrnLogo size={28} className="shrink-0" />
+            <h1 className="text-2xl font-black tracking-tight truncate">
+              {navItems.find((n) => n.id === activeTab)?.label ?? 'Home'}
+            </h1>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            onClick={() => setDspDrawerOpen(true)}
-            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-semibold border transition ${
-              settings.singMode !== 'off' || settings.spatialEnabled
-                ? 'border-[var(--ink-primary)] bg-[var(--ink-primary)]/15'
-                : 'border-zinc-500/20 bg-zinc-500/10'
-            }`}
-            title="Audio DSP & Equalizer"
-          >
-            <Sliders className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
-            <span>EQ</span>
-          </button>
-          <button
-            onClick={() => setSleepModalOpen(true)}
-            className={`p-2 rounded-full border transition ${
-              sleepRemainingSec !== null || sleepAfterTrack
-                ? 'border-[var(--ink-primary)] bg-[var(--ink-primary)]/20'
-                : 'border-zinc-500/20 bg-zinc-500/10'
-            }`}
-            title="Sleep Timer"
-            aria-label="Sleep Timer"
-          >
-            <Moon className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
-          </button>
-          <button
-            onClick={() => setProfileModalOpen(true)}
-            className="w-8 h-8 rounded-full font-black text-xs flex items-center justify-center shadow border border-white/20 shrink-0"
-            style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
-            title="Edit Profile & Name"
-            aria-label="User Profile"
-          >
-            {userProfile?.name?.[0]?.toUpperCase() || 'S'}
-          </button>
-        </div>
+        <button
+          onClick={() => setAccountMenuOpen((v) => !v)}
+          className="w-9 h-9 rounded-full font-black text-xs flex items-center justify-center shadow-lg border border-white/25 shrink-0 active:scale-95 transition"
+          style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
+          title="Account & Settings"
+          aria-label="Account and Settings"
+        >
+          {userProfile?.name?.[0]?.toUpperCase() || 'S'}
+        </button>
       </header>
+
+      {/* Floating Liquid Glass Switch Account & Quick Settings Popover (Reference Screenshot #2) */}
+      {accountMenuOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/45"
+          onClick={() => setAccountMenuOpen(false)}
+        >
+          <div
+            className="absolute top-[max(3.75rem,calc(env(safe-area-inset-top)+3.25rem))] right-3.5 w-72 rounded-3xl liquid-glass-sheet p-4 text-white space-y-3 srn-fade-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="text-sm font-extrabold px-1">Switch account</div>
+            <div className="text-[11px] text-white/50 px-1 -mt-2">
+              @{(userProfile?.name || 'listener').toLowerCase().replace(/\s+/g, '')}
+            </div>
+
+            <div className="flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-2xl bg-white/[0.08]">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className="w-8 h-8 rounded-full flex items-center justify-center font-black text-xs shrink-0"
+                  style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
+                >
+                  {userProfile?.name?.[0]?.toUpperCase() || 'S'}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold truncate">
+                    {userProfile?.name || 'SRN Listener'}
+                  </div>
+                  <div className="text-[10px] text-white/55">SRN Studio Member</div>
+                </div>
+              </div>
+              <Check className="w-4 h-4 text-white shrink-0" />
+            </div>
+
+            <div className="space-y-0.5 pt-1 border-t border-white/10 text-xs font-semibold">
+              <button
+                onClick={() => {
+                  setAccountMenuOpen(false);
+                  setProfileModalOpen(true);
+                }}
+                className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
+              >
+                <UserPlus className="w-4 h-4 opacity-80" />
+                <span>Edit / Switch profile name</span>
+              </button>
+              <button
+                onClick={() => {
+                  setAccountMenuOpen(false);
+                  setDspDrawerOpen(true);
+                }}
+                className="w-full flex items-center justify-between gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
+              >
+                <span className="flex items-center gap-3">
+                  <Sliders className="w-4 h-4 opacity-80" />
+                  <span>Audio DSP &amp; 10-Band EQ</span>
+                </span>
+                {settings.singMode !== 'off' && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--ink-primary)]">SING</span>
+                )}
+              </button>
+              <button
+                onClick={() => {
+                  setAccountMenuOpen(false);
+                  navigateTab('ytmusic');
+                }}
+                className="w-full flex items-center justify-between gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
+              >
+                <span className="flex items-center gap-3">
+                  <Disc3 className="w-4 h-4 opacity-80" />
+                  <span>Music catalogue</span>
+                </span>
+                <span className="text-[11px] text-white/55">320k Online</span>
+              </button>
+              <button
+                onClick={() => {
+                  setAccountMenuOpen(false);
+                  setSleepModalOpen(true);
+                }}
+                className="w-full flex items-center justify-between gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
+              >
+                <span className="flex items-center gap-3">
+                  <Moon className="w-4 h-4 opacity-80" />
+                  <span>Sleep Timer</span>
+                </span>
+                {(sleepRemainingSec !== null || sleepAfterTrack) && (
+                  <span className="text-[10px] font-mono text-[var(--ink-primary)]">
+                    {sleepAfterTrack ? '1 Track' : `${Math.floor((sleepRemainingSec ?? 0) / 60)}m`}
+                  </span>
+                )}
+              </button>
+              <button
+                onClick={() => {
+                  setAccountMenuOpen(false);
+                  setCustomDrawerOpen(true);
+                }}
+                className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
+              >
+                <Settings className="w-4 h-4 opacity-80" />
+                <span>Settings &amp; Appearance</span>
+              </button>
+              <button
+                onClick={() => {
+                  setAccountMenuOpen(false);
+                  setTelemetryOpen(true);
+                }}
+                className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
+              >
+                <Cpu className="w-4 h-4 opacity-80" />
+                <span>Signal Telemetry</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Main Content Area */}
       <main className="relative z-10 flex-1 min-w-0 px-3.5 sm:px-8 pt-4 lg:pt-6 pb-40 lg:pb-28">
@@ -2161,6 +2248,7 @@ export function App() {
               onRemoveSearchHistory={handleRemoveSearchHistory}
               onClearSearchHistory={handleClearSearchHistory}
               registerBackHandler={registerSubViewBack}
+              onBackToHome={() => navigateTab('home')}
             />
           )}
 
@@ -2234,34 +2322,44 @@ export function App() {
         onToggleShuffle={handleToggleShuffle}
       />
 
-      {/* Pro Mobile & Tablet Bottom Navigation Dock */}
-      <nav
-        className={`lg:hidden fixed bottom-0 inset-x-0 z-30 border-t backdrop-blur-md srn-gpu px-2 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 ${sidebarBg}`}
-        aria-label="Mobile Navigation"
-      >
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const active = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              onClick={() => navigateTab(item.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10px] font-semibold transition active:scale-95 ${
-                active ? 'text-[var(--ink-primary)]' : 'opacity-65 hover:opacity-100'
-              }`}
-            >
-              <div
-                className={`px-3 py-1 rounded-full transition ${
-                  active ? 'bg-[var(--ink-primary)]/18' : ''
-                }`}
-              >
-                <Icon className="w-4 h-4" />
-              </div>
-              <span className="truncate max-w-full">{item.shortLabel}</span>
-            </button>
-          );
-        })}
-      </nav>
+      {/* Floating Liquid Glass Capsule Bottom Dock (matches Reference Screenshots #2 & #5; Search tab uses its own bottom search pill) */}
+      {activeTab !== 'search' && (
+        <div className="lg:hidden fixed bottom-[12px] left-3 right-3 z-30 flex items-center gap-2 pb-[env(safe-area-inset-bottom)] srn-gpu">
+          <nav
+            className="flex-1 h-14 rounded-full liquid-glass-pill backdrop-blur-md px-1.5 grid grid-cols-4 items-center gap-1"
+            aria-label="Mobile Navigation"
+          >
+            {navItems
+              .filter((item) => item.id !== 'search')
+              .map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => navigateTab(item.id)}
+                    className={`h-11 rounded-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition active:scale-95 ${
+                      active
+                        ? 'bg-white/[0.12] text-[var(--ink-primary)]'
+                        : 'text-white/75 hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" />
+                    <span className="truncate max-w-full">{item.shortLabel}</span>
+                  </button>
+                );
+              })}
+          </nav>
+
+          <button
+            onClick={() => navigateTab('search')}
+            className="w-14 h-14 rounded-full liquid-glass-pill backdrop-blur-md flex items-center justify-center text-white active:scale-95 transition shrink-0"
+            aria-label="Search"
+          >
+            <Search className="w-5 h-5" />
+          </button>
+        </div>
+      )}
 
       {/* Full-Bleed Morphing Now Playing Overlay */}
       <NowPlayingOverlay

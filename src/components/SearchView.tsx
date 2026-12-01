@@ -1,18 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  Bot,
   ChevronDown,
-  Clock,
+  Globe,
   Loader2,
-  MessageSquareQuote,
   Play,
   Plus,
   Search as SearchIcon,
-  Trash2,
   User,
   X,
-  Youtube,
 } from 'lucide-react';
 import {
   ArtistMatch,
@@ -20,7 +16,6 @@ import {
   searchOnlineCatalogPage,
 } from '../services/ytMusicCatalog';
 import { AppSettings, SearchHistoryItem, Track } from '../types/music';
-import { isLikelyAiTrack } from '../utils/aiBadge';
 import { formatTime } from '../utils/lrcParser';
 
 interface SearchViewProps {
@@ -35,7 +30,10 @@ interface SearchViewProps {
   onRemoveSearchHistory?: (id: string) => void;
   onClearSearchHistory?: () => void;
   registerBackHandler?: (fn: (() => boolean) | null) => void;
+  onBackToHome?: () => void;
 }
+
+type SearchScope = 'online' | 'ytmusic' | 'library';
 
 export const SearchView: React.FC<SearchViewProps> = React.memo(({
   tracks,
@@ -49,7 +47,9 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
   onRemoveSearchHistory,
   onClearSearchHistory,
   registerBackHandler,
+  onBackToHome,
 }) => {
+  const [scope, setScope] = useState<SearchScope>('online');
   const [query, setQuery] = useState('');
   const [onlineResults, setOnlineResults] = useState<Track[]>([]);
   const [onlineArtists, setOnlineArtists] = useState<ArtistMatch[]>([]);
@@ -60,6 +60,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [selectedArtist, setSelectedArtist] = useState<ArtistMatch | null>(null);
   const reqIdRef = useRef(0);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!registerBackHandler) return;
@@ -76,14 +77,10 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
 
   const isLight = settings.theme === 'light';
   const muted = isLight ? 'text-zinc-500' : 'text-zinc-400';
-  const cardBg = isLight
-    ? 'bg-white/85 border-black/10 hover:bg-white'
-    : 'bg-white/[0.05] border-white/10 hover:bg-white/[0.09]';
-
   const trimmed = query.trim().toLowerCase();
 
   useEffect(() => {
-    if (!ytHubConnected || !trimmed || selectedArtist) {
+    if (!ytHubConnected || !trimmed || selectedArtist || scope === 'library') {
       if (!selectedArtist) {
         setOnlineResults([]);
         setOnlineArtists([]);
@@ -107,10 +104,8 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         if (reqIdRef.current === reqId) setIsSearchingOnline(false);
       }
     }, 300);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [ytHubConnected, trimmed, query, selectedArtist]);
+    return () => clearTimeout(timer);
+  }, [ytHubConnected, trimmed, query, selectedArtist, scope]);
 
   const handleOpenArtist = async (ar: ArtistMatch) => {
     const reqId = ++reqIdRef.current;
@@ -118,7 +113,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
     setIsSearchingOnline(true);
     setOnlineResults([]);
     try {
-      const batch = await fetchArtistDiscographyBatch(ar.id, ar.name, 0, 5);
+      const batch = await fetchArtistDiscographyBatch(ar.id, ar.name, 0, 5, ar.token);
       if (reqIdRef.current !== reqId) return;
       setOnlineResults(batch.tracks);
       setOnlineTotal(batch.totalAvailable || batch.tracks.length);
@@ -139,7 +134,8 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
           selectedArtist.id,
           selectedArtist.name,
           onlineNextPage,
-          5
+          5,
+          selectedArtist.token
         );
         if (reqIdRef.current !== reqId) return;
         setOnlineResults((prev) => {
@@ -163,56 +159,69 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
     }
   };
 
-  const results = useMemo(() => {
-    if (!trimmed) {
-      return {
-        tracks,
-        lyricMatches: [] as { track: Track; lineTime: number; lineText: string }[],
-      };
-    }
-
+  const localResults = useMemo(() => {
+    if (!trimmed) return { tracks, lyricMatches: [] as { track: Track; lineTime: number; lineText: string }[] };
     const matchedTracks = tracks.filter(
       (t) =>
         t.title.toLowerCase().includes(trimmed) ||
         t.artist.toLowerCase().includes(trimmed) ||
-        t.album.toLowerCase().includes(trimmed) ||
-        t.genre.toLowerCase().includes(trimmed)
+        t.album.toLowerCase().includes(trimmed)
     );
-
     const lyricMatches: { track: Track; lineTime: number; lineText: string }[] = [];
     for (const t of tracks) {
       for (const line of t.lyrics) {
-        if (
-          line.text.toLowerCase().includes(trimmed) ||
-          line.translation?.toLowerCase().includes(trimmed)
-        ) {
-          lyricMatches.push({
-            track: t,
-            lineTime: line.time,
-            lineText: line.text,
-          });
-          if (lyricMatches.length >= 24) break;
+        if (line.text.toLowerCase().includes(trimmed)) {
+          lyricMatches.push({ track: t, lineTime: line.time, lineText: line.text });
+          if (lyricMatches.length >= 16) break;
         }
       }
     }
-
     return { tracks: matchedTracks, lyricMatches };
   }, [tracks, trimmed]);
 
-  const genres = useMemo(() => Array.from(new Set(tracks.map((t) => t.genre))), [tracks]);
+  const handleBottomBack = () => {
+    if (selectedArtist) {
+      setSelectedArtist(null);
+      return;
+    }
+    if (query) {
+      setQuery('');
+      return;
+    }
+    onBackToHome?.();
+  };
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Search</h1>
-        <p className={`text-sm ${muted}`}>
-          Instant filter across titles, artists, albums, genres, and synced LRC lyrics
-        </p>
+    <div className="space-y-5 srn-fade-in pb-16 lg:pb-6">
+      {/* Apple-style Segmented Scope Switcher (Online | YT Music | Library) */}
+      <div className="flex items-center p-1 rounded-full bg-white/[0.08] border border-white/10">
+        {(
+          [
+            { id: 'online', label: 'YouTube' },
+            { id: 'ytmusic', label: 'JioSaavn 320k' },
+            { id: 'library', label: 'Library' },
+          ] as { id: SearchScope; label: string }[]
+        ).map((tab) => {
+          const active = scope === tab.id;
+          return (
+            <button
+              key={tab.id}
+              onClick={() => setScope(tab.id)}
+              className={`flex-1 py-2 rounded-full text-xs font-bold transition ${
+                active
+                  ? 'bg-white text-black shadow'
+                  : 'text-white/70 hover:text-white'
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
-      {/* Search Input */}
-      <div className="relative">
-        <SearchIcon className={`w-5 h-5 absolute left-4 top-1/2 -translate-y-1/2 ${muted}`} />
+      {/* Desktop inline Search Bar (Mobile gets Floating Bottom Liquid Glass Search Pill below!) */}
+      <div className="hidden lg:block relative">
+        <SearchIcon className={`w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 ${muted}`} />
         <input
           type="text"
           value={query}
@@ -220,12 +229,8 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
             setSelectedArtist(null);
             setQuery(e.target.value);
           }}
-          placeholder="Search songs, artists, albums, or lyric lines (e.g. Arijit Singh, midnight)..."
-          className={`w-full pl-12 pr-10 py-3.5 rounded-2xl border text-sm outline-none transition focus:ring-2 focus:ring-[var(--ink-primary)] ${
-            isLight
-              ? 'bg-white border-black/10 text-zinc-900 placeholder:text-zinc-400'
-              : 'bg-white/[0.07] border-white/15 text-white placeholder:text-zinc-500'
-          }`}
+          placeholder="Artists, Songs, Lyrics and more..."
+          className="w-full pl-11 pr-10 py-3 rounded-full bg-white/[0.08] border border-white/15 text-sm text-white placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-[var(--ink-primary)]"
         />
         {query && (
           <button
@@ -233,309 +238,278 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
               setSelectedArtist(null);
               setQuery('');
             }}
-            className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 rounded-full hover:bg-zinc-500/15"
-            aria-label="Clear search"
+            className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 rounded-full hover:bg-white/10"
           >
             <X className="w-4 h-4" />
           </button>
         )}
       </div>
 
-      {/* Recent Search History (Entity Search History from OreoMuncher45/Auris) */}
-      {!trimmed && searchHistory.length > 0 && (
-        <section className="space-y-2.5">
+      {/* Recent Searches (matching Reference Screenshot #3) */}
+      {!trimmed && !selectedArtist && (
+        <section className="space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold uppercase tracking-wider opacity-70 flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
-              Recent Searches
-            </h2>
-            {onClearSearchHistory && (
+            <h2 className="text-xl font-black tracking-tight">Recent searches</h2>
+            {searchHistory.length > 0 && onClearSearchHistory && (
               <button
                 onClick={onClearSearchHistory}
-                className={`text-xs font-medium flex items-center gap-1 hover:text-rose-400 transition ${muted}`}
+                className="text-sm font-semibold text-white/80 hover:text-white transition"
               >
-                <Trash2 className="w-3 h-3" />
                 Clear
               </button>
             )}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-            {searchHistory.slice(0, 9).map((item) => (
-              <div
-                key={item.id}
-                className={`group flex items-center gap-2.5 p-2 rounded-2xl border transition ${cardBg}`}
-              >
-                <button
-                  onClick={() => {
-                    if (item.track) onPlayOnlineTrack(item.track);
-                    else onPlayTrack(item.id);
-                  }}
-                  className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
-                >
-                  <img
-                    src={item.coverUrl}
-                    alt={item.title}
-                    className="w-10 h-10 rounded-xl object-cover shrink-0"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-semibold truncate">{item.title}</div>
-                    <div className={`text-[11px] truncate ${muted}`}>{item.subtitle}</div>
-                  </div>
-                </button>
-                {onRemoveSearchHistory && (
-                  <button
-                    onClick={() => onRemoveSearchHistory(item.id)}
-                    className="p-1.5 rounded-lg opacity-50 hover:opacity-100 hover:bg-zinc-500/15"
-                    aria-label="Remove search history item"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
+
+          {searchHistory.length === 0 ? (
+            <div className="space-y-2 pt-2">
+              <p className={`text-xs ${muted}`}>
+                Tap any trending query below or type in the bottom search bar:
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {['Arijit Singh', 'Diljit Dosanjh', 'Cheema Y', 'Karan Aujla', 'The Weeknd', 'Atif Aslam'].map(
+                  (chip) => (
+                    <button
+                      key={chip}
+                      onClick={() => setQuery(chip)}
+                      className="px-3.5 py-2 rounded-full text-xs font-semibold bg-white/[0.08] hover:bg-white/15 border border-white/10 transition"
+                    >
+                      {chip}
+                    </button>
+                  )
                 )}
               </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Quick Genre Chips */}
-      <div className="flex flex-wrap gap-2">
-        {genres.map((g) => (
-          <button
-            key={g}
-            onClick={() => setQuery(g)}
-            className={`px-3 py-1 rounded-full text-xs font-medium border transition ${
-              query.toLowerCase() === g.toLowerCase()
-                ? 'border-[var(--ink-primary)] bg-[var(--ink-primary)] text-[var(--ink-on-primary)]'
-                : isLight
-                ? 'border-black/15 hover:bg-black/5'
-                : 'border-white/15 hover:bg-white/10'
-            }`}
-          >
-            {g}
-          </button>
-        ))}
-      </div>
-
-      {/* Matching Tracks */}
-      <section className="space-y-3">
-        <h2 className="text-sm font-semibold uppercase tracking-wider opacity-70">
-          Tracks ({results.tracks.length})
-        </h2>
-        {results.tracks.length === 0 ? (
-          <div className={`text-sm py-4 ${muted}`}>No matching track metadata found.</div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {results.tracks.map((track) => (
-              <div
-                key={track.id}
-                className={`group flex items-center gap-3 p-3 rounded-2xl border transition ${cardBg}`}
-              >
-                <button
-                  onClick={() => onPlayTrack(track.id)}
-                  className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0"
-                >
-                  <img src={track.coverUrl} alt={track.title} className="w-full h-full object-cover" />
-                  <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
-                    <Play className="w-4 h-4 text-white fill-white" />
-                  </div>
-                </button>
-                <div className="min-w-0 flex-1">
-                  <button
-                    onClick={() => onPlayTrack(track.id)}
-                    className="text-sm font-semibold truncate block w-full text-left hover:text-[var(--ink-primary)]"
-                  >
-                    {track.title}
-                  </button>
-                  <div className={`text-xs truncate ${muted}`}>
-                    {track.artist} • {track.album}
-                  </div>
-                </div>
-                <span className={`text-xs font-mono ${muted}`}>{formatTime(track.duration)}</span>
-                <button
-                  onClick={() => onAddToQueue(track.id)}
-                  className="p-2 rounded-xl hover:bg-zinc-500/15"
-                  title="Add to Queue"
-                >
-                  <Plus className="w-4 h-4" />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Matching Synced Lyrics */}
-      {trimmed && results.lyricMatches.length > 0 && (
-        <section className="space-y-3">
-          <h2 className="text-sm font-semibold uppercase tracking-wider opacity-70 flex items-center gap-2">
-            <MessageSquareQuote className="w-4 h-4 text-[var(--ink-primary)]" />
-            Matching Lyrics ({results.lyricMatches.length}) — Click to jump to timestamp
-          </h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {results.lyricMatches.map((m, idx) => (
-              <button
-                key={`${m.track.id}-${m.lineTime}-${idx}`}
-                onClick={() => onPlayTrack(m.track.id, m.lineTime)}
-                className={`flex items-center gap-3 p-3 rounded-2xl border text-left transition ${cardBg}`}
-              >
-                <img
-                  src={m.track.coverUrl}
-                  alt={m.track.title}
-                  className="w-10 h-10 rounded-lg object-cover shrink-0"
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-semibold truncate" style={{ color: 'var(--ink-lyrics)' }}>
-                    &ldquo;{m.lineText}&rdquo;
-                  </div>
-                  <div className={`text-[11px] truncate ${muted}`}>
-                    {m.track.title} — {m.track.artist}
-                  </div>
-                </div>
-                <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[var(--ink-primary)]/15 text-[var(--ink-primary)] shrink-0">
-                  {formatTime(m.lineTime)}
-                </span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Online & YouTube Music Catalog Results */}
-      {ytHubConnected && (trimmed || selectedArtist) && (
-        <section className="space-y-4">
-          {selectedArtist ? (
-            <div className={`rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 ${cardBg}`}>
-              <div className="flex items-center gap-3">
-                <img
-                  src={selectedArtist.imageUrl}
-                  alt={selectedArtist.name}
-                  className="w-14 h-14 rounded-full object-cover shadow"
-                />
-                <div>
-                  <div className={`text-[11px] uppercase font-semibold ${muted}`}>
-                    Artist Full Discography
-                  </div>
-                  <div className="text-lg font-bold">{selectedArtist.name}</div>
-                  <div className={`text-xs ${muted}`}>
-                    Showing {onlineResults.length} of {onlineTotal.toLocaleString()} songs
-                  </div>
-                </div>
-              </div>
-              <button
-                onClick={() => setSelectedArtist(null)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-500/15 hover:bg-zinc-500/25 text-xs font-semibold"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                Back to Search
-              </button>
             </div>
           ) : (
-            onlineArtists.length > 0 && (
-              <div className="space-y-2">
-                <div className="text-xs font-semibold uppercase tracking-wider opacity-70 flex items-center gap-1.5">
-                  <User className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
-                  Artists — View All Songs
+            <div className="space-y-1.5">
+              {searchHistory.slice(0, 12).map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-center justify-between gap-3 py-1.5 rounded-xl hover:bg-white/[0.04] transition"
+                >
+                  <button
+                    onClick={() => {
+                      if (item.track) onPlayOnlineTrack(item.track);
+                      else onPlayTrack(item.id);
+                    }}
+                    className="flex items-center gap-3 min-w-0 flex-1 text-left"
+                  >
+                    <img
+                      src={item.coverUrl}
+                      alt={item.title}
+                      className="w-12 h-12 rounded-xl object-cover shrink-0 shadow"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[14px] font-bold truncate">{item.title}</div>
+                      <div className={`text-xs truncate ${muted}`}>{item.subtitle}</div>
+                    </div>
+                  </button>
+                  {onRemoveSearchHistory && (
+                    <button
+                      onClick={() => onRemoveSearchHistory(item.id)}
+                      className="p-2 rounded-full opacity-55 hover:opacity-100 hover:bg-white/10"
+                      aria-label="Remove search item"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Selected Artist Header */}
+      {selectedArtist && (
+        <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-white/[0.06] border border-white/10">
+          <button
+            onClick={() => setSelectedArtist(null)}
+            className="p-2 rounded-full bg-white/10 hover:bg-white/20"
+            aria-label="Back to search results"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+          <img
+            src={selectedArtist.imageUrl}
+            alt={selectedArtist.name}
+            className="w-11 h-11 rounded-full object-cover"
+          />
+          <div className="min-w-0">
+            <div className="text-sm font-black truncate">{selectedArtist.name}</div>
+            <div className={`text-xs ${muted}`}>{onlineResults.length} tracks</div>
+          </div>
+        </div>
+      )}
+
+      {/* Online Search Results */}
+      {scope !== 'library' && (trimmed || selectedArtist) && (
+        <section className="space-y-4">
+          {isSearchingOnline ? (
+            <div className="flex items-center justify-center py-10 gap-2 text-sm opacity-75">
+              <Loader2 className="w-5 h-5 animate-spin text-[var(--ink-primary)]" />
+              Searching 320kbps catalog...
+            </div>
+          ) : (
+            <>
+              {!selectedArtist && onlineArtists.length > 0 && (
+                <div className="flex gap-2.5 overflow-x-auto pb-1">
                   {onlineArtists.map((ar) => (
                     <button
                       key={ar.id}
                       onClick={() => void handleOpenArtist(ar)}
-                      className={`flex items-center gap-3 p-2.5 rounded-2xl border text-left transition ${cardBg}`}
+                      className="shrink-0 flex items-center gap-2.5 px-3 py-2 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/10 transition"
                     >
-                      <img
-                        src={ar.imageUrl}
-                        alt={ar.name}
-                        className="w-11 h-11 rounded-full object-cover shrink-0"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-bold truncate">{ar.name}</div>
-                        <div className="text-[11px] text-[var(--ink-primary)] font-semibold">
-                          Load All Songs →
+                      <img src={ar.imageUrl} alt={ar.name} className="w-8 h-8 rounded-full object-cover" />
+                      <div className="text-left">
+                        <div className="text-xs font-bold">{ar.name}</div>
+                        <div className="text-[10px] opacity-60 flex items-center gap-1">
+                          <User className="w-2.5 h-2.5" /> Artist
                         </div>
                       </div>
                     </button>
                   ))}
                 </div>
-              </div>
-            )
-          )}
+              )}
 
-          <h2 className="text-sm font-semibold uppercase tracking-wider opacity-70 flex items-center gap-2">
-            <Youtube className="w-4 h-4 text-rose-500" />
-            {isSearchingOnline
-              ? 'Searching Full Catalog...'
-              : `Online Catalog (${onlineResults.length}${
-                  onlineTotal > onlineResults.length ? ` of ${onlineTotal.toLocaleString()}` : ''
-                })`}
-          </h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {onlineResults.map((track) => (
+              <div className="space-y-1.5">
+                {onlineResults.map((track) => (
+                  <div
+                    key={track.id}
+                    className="flex items-center justify-between gap-3 py-1.5 px-1 rounded-xl hover:bg-white/[0.05] transition"
+                  >
+                    <button
+                      onClick={() => onPlayOnlineTrack(track, onlineResults)}
+                      className="flex items-center gap-3 min-w-0 flex-1 text-left"
+                    >
+                      <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0">
+                        <img src={track.coverUrl} alt={track.title} className="w-full h-full object-cover" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[14px] font-bold truncate">{track.title}</div>
+                        <div className={`text-xs truncate ${muted}`}>
+                          {track.artist} • {formatTime(track.duration)}
+                        </div>
+                      </div>
+                    </button>
+                    <button
+                      onClick={() => onAddOnlineTrackToQueue(track)}
+                      className="p-2 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10 shrink-0"
+                      title="Add to Queue"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+
+                {onlineHasMore && (
+                  <button
+                    onClick={() => void handleLoadMoreOnline()}
+                    disabled={isLoadingMore}
+                    className="w-full py-3 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] text-xs font-bold flex items-center justify-center gap-2 transition"
+                  >
+                    {isLoadingMore ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4" />
+                    )}
+                    Load More ({onlineTotal}+ available)
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </section>
+      )}
+
+      {/* Local Library Search Results */}
+      {(scope === 'library' || trimmed) && (
+        <section className="space-y-2.5">
+          {scope === 'library' && (
+            <h2 className="text-sm font-bold uppercase tracking-wider opacity-65">
+              Offline &amp; Library ({localResults.tracks.length})
+            </h2>
+          )}
+          <div className="space-y-1.5">
+            {localResults.tracks.slice(0, scope === 'library' ? 50 : 6).map((track) => (
               <div
                 key={track.id}
-                className={`group flex items-center gap-3 p-3 rounded-2xl border transition ${cardBg}`}
+                className="flex items-center justify-between gap-3 py-1.5 px-1 rounded-xl hover:bg-white/[0.05] transition"
               >
                 <button
-                  onClick={() => onPlayOnlineTrack(track, onlineResults)}
-                  className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0"
+                  onClick={() => onPlayTrack(track.id)}
+                  className="flex items-center gap-3 min-w-0 flex-1 text-left"
                 >
-                  <img src={track.coverUrl} alt={track.title} className="w-full h-full object-cover" />
-                  <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
-                    <Play className="w-4 h-4 text-white fill-white" />
+                  <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0">
+                    <img src={track.coverUrl} alt={track.title} className="w-full h-full object-cover" />
+                    <div className="absolute inset-0 bg-black/30 opacity-0 hover:opacity-100 flex items-center justify-center">
+                      <Play className="w-4 h-4 text-white fill-white" />
+                    </div>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[14px] font-bold truncate">{track.title}</div>
+                    <div className={`text-xs truncate ${muted}`}>{track.artist}</div>
                   </div>
                 </button>
-                <div className="min-w-0 flex-1">
-                  <button
-                    onClick={() => onPlayOnlineTrack(track, onlineResults)}
-                    className="text-sm font-semibold truncate block w-full text-left hover:text-[var(--ink-primary)]"
-                  >
-                    {track.title}
-                  </button>
-                  <div className={`text-xs truncate flex items-center gap-1.5 ${muted}`}>
-                    <span className="truncate">{track.artist} • {track.sourceLabel || track.album}</span>
-                    {isLikelyAiTrack(track) && (
-                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold shrink-0">
-                        <Bot className="w-2.5 h-2.5" />
-                        AI
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <span className={`text-xs font-mono ${muted}`}>{formatTime(track.duration)}</span>
                 <button
-                  onClick={() => onAddOnlineTrackToQueue(track)}
-                  className="p-2 rounded-xl hover:bg-zinc-500/15"
-                  title="Add to Queue"
+                  onClick={() => onAddToQueue(track.id)}
+                  className="p-2 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10"
                 >
                   <Plus className="w-4 h-4" />
                 </button>
               </div>
             ))}
           </div>
-
-          {onlineHasMore && (
-            <div className="pt-2 flex justify-center">
-              <button
-                onClick={() => void handleLoadMoreOnline()}
-                disabled={isLoadingMore}
-                className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full text-xs font-bold border border-zinc-500/25 bg-zinc-500/10 hover:bg-zinc-500/20 transition disabled:opacity-50"
-              >
-                {isLoadingMore ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Loading More Songs...
-                  </>
-                ) : (
-                  <>
-                    <ChevronDown className="w-4 h-4" />
-                    Load More Songs ({selectedArtist ? '+50' : '+80'})
-                  </>
-                )}
-              </button>
-            </div>
-          )}
         </section>
       )}
+
+      {/* Mobile Floating Bottom Liquid Glass Search Pill (matches Reference Screenshot #3) */}
+      <div className="lg:hidden fixed bottom-[12px] left-3 right-3 z-[33] flex items-center gap-2.5 pb-[env(safe-area-inset-bottom)]">
+        <button
+          onClick={() => inputRef.current?.focus()}
+          className="w-12 h-12 rounded-full liquid-glass-pill flex items-center justify-center shrink-0 active:scale-95 transition"
+          aria-label="Focus search"
+        >
+          <SearchIcon className="w-5 h-5 text-[var(--ink-primary)]" />
+        </button>
+
+        <div className="flex-1 flex items-center gap-2 h-12 px-3 rounded-full liquid-glass-pill">
+          <button
+            onClick={handleBottomBack}
+            className="p-1.5 rounded-full hover:bg-white/10 active:scale-90 transition shrink-0"
+            aria-label="Back"
+          >
+            <ArrowLeft className="w-4 h-4 text-white" />
+          </button>
+          <input
+            ref={inputRef}
+            type="text"
+            value={query}
+            onChange={(e) => {
+              setSelectedArtist(null);
+              setQuery(e.target.value);
+            }}
+            placeholder="Artists, Songs, Lyrics an..."
+            className="flex-1 min-w-0 bg-transparent text-sm text-white placeholder:text-zinc-400 outline-none"
+          />
+          {query ? (
+            <button
+              onClick={() => setQuery('')}
+              className="p-1.5 rounded-full hover:bg-white/10 shrink-0"
+              aria-label="Clear search"
+            >
+              <X className="w-4 h-4 text-white/75" />
+            </button>
+          ) : (
+            <button
+              onClick={() => setScope(scope === 'online' ? 'library' : 'online')}
+              className="p-1.5 rounded-full hover:bg-white/10 shrink-0"
+              title="Switch Search Source"
+            >
+              <Globe className="w-4 h-4 text-white/75" />
+            </button>
+          )}
+        </div>
+      </div>
     </div>
   );
 });

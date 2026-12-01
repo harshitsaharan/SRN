@@ -1,37 +1,41 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Ban,
-  Bot,
   Check,
+  ChevronDown,
+  ChevronRight,
   Cpu,
   Download,
+  FastForward,
   Gauge,
   HardDriveDownload,
   Headphones,
-  Heart,
   ListMusic,
   MessageSquareQuote,
   Mic2,
   Moon,
+  MoreHorizontal,
   Pause,
   Play,
+  Radio,
   Repeat,
   Repeat1,
+  Rewind,
   Share2,
   Shuffle,
-  SkipBack,
-  SkipForward,
   Sliders,
   Sparkles,
+  Star,
+  Volume1,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { AppSettings, Track } from '../types/music';
-import { isLikelyAiTrack, saveCoverArtwork } from '../utils/aiBadge';
+import { saveCoverArtwork } from '../utils/aiBadge';
 import { formatTime } from '../utils/lrcParser';
 import { QueuePanel } from './QueueDrawer';
-import { SpectrumVisualizer } from './SpectrumVisualizer';
 import { SyncedLyricsPanel } from './SyncedLyricsPanel';
 
 interface NowPlayingOverlayProps {
@@ -74,7 +78,7 @@ interface NowPlayingOverlayProps {
   onRetryFetchLyrics?: () => void;
 }
 
-export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = ({
+export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
   isOpen,
   onClose,
   track,
@@ -113,7 +117,23 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = ({
   lyricsLoading = false,
   onRetryFetchLyrics,
 }) => {
-  const [rightPane, setRightPane] = useState<'none' | 'lyrics' | 'queue'>('lyrics');
+  const [mobilePane, setMobilePane] = useState<'player' | 'lyrics' | 'queue'>('player');
+  const [desktopRightPane, setDesktopRightPane] = useState<'lyrics' | 'queue'>('lyrics');
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+
+  const activeLyricText = useMemo(() => {
+    if (!track || track.lyrics.length === 0) return null;
+    const effective = currentTime + settings.lyricOffset;
+    let found: string | null = null;
+    for (let i = 0; i < track.lyrics.length; i++) {
+      if (effective >= track.lyrics[i].time) {
+        found = track.lyrics[i].text;
+      } else {
+        break;
+      }
+    }
+    return found ?? track.lyrics[0]?.text ?? null;
+  }, [track, currentTime, settings.lyricOffset]);
 
   if (!isOpen || !track) return null;
 
@@ -127,316 +147,602 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[35] flex flex-col bg-[#080910] text-white overflow-y-auto lg:overflow-hidden srn-slide-up srn-gpu">
-      {/* Lightweight GPU-friendly ambient artwork backdrop (no heavy CSS blur filter lag) */}
-      <div className="fixed inset-0 pointer-events-none overflow-hidden">
-        <img
-          src={track.coverUrl}
-          alt=""
-          className="w-full h-full object-cover scale-105 opacity-[0.18]"
-        />
-        <div
-          className="absolute inset-0"
-          style={{
-            background:
-              'radial-gradient(circle at 25% 22%, var(--ink-glow), transparent 58%), linear-gradient(180deg, rgba(8,9,16,0.55) 0%, rgba(7,8,14,0.94) 72%, #07080e 100%)',
-          }}
-        />
+    <div className="fixed inset-0 z-[35] flex flex-col bg-[#0b0a0c] text-white overflow-hidden srn-slide-up srn-gpu">
+      {/* Ambient Warm Tint Gradient Backdrop */}
+      <div
+        className="fixed inset-0 pointer-events-none"
+        style={{
+          background:
+            'radial-gradient(620px circle at 50% 85%, var(--ink-glow), transparent 65%), linear-gradient(180deg, #16141a 0%, #09080b 100%)',
+        }}
+      />
+
+      {/* MOBILE FULL-BLEED PLAYER VIEW (Screenshots #1, #4, #6) */}
+      <div className="lg:hidden relative z-10 flex-1 flex flex-col min-h-0">
+        {mobilePane !== 'player' ? (
+          <div className="flex-1 flex flex-col min-h-0 px-4 pt-[max(0.85rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
+            <div className="flex items-center justify-between gap-3 pb-3">
+              <button
+                onClick={() => setMobilePane('player')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 text-xs font-semibold"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                Back
+              </button>
+              <div className="text-center min-w-0 flex-1">
+                <div className="text-xs font-bold truncate">{track.title}</div>
+                <div className="text-[11px] opacity-60 truncate">{track.artist}</div>
+              </div>
+              <button
+                onClick={() => setMobilePane(mobilePane === 'lyrics' ? 'queue' : 'lyrics')}
+                className="px-3 py-1.5 rounded-full bg-white/10 text-xs font-semibold"
+              >
+                {mobilePane === 'lyrics' ? 'Queue' : 'Lyrics'}
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 rounded-3xl bg-white/[0.06] border border-white/12 p-4">
+              {mobilePane === 'lyrics' ? (
+                <SyncedLyricsPanel
+                  track={track}
+                  currentTime={currentTime}
+                  lyricOffset={settings.lyricOffset}
+                  bilingualEnabled={settings.bilingualLyrics}
+                  isLoading={lyricsLoading}
+                  onRetryFetchLyrics={onRetryFetchLyrics}
+                  onSeek={onSeek}
+                  onChangeOffset={(next) => onUpdateSettings({ lyricOffset: next })}
+                  onToggleBilingual={() =>
+                    onUpdateSettings({ bilingualLyrics: !settings.bilingualLyrics })
+                  }
+                  onAttachLrcFile={onAttachLrcFile}
+                />
+              ) : (
+                <QueuePanel
+                  tracksById={tracksById}
+                  queueIds={queueIds}
+                  currentIndex={currentIndex}
+                  flowActive={flowActive}
+                  smartShuffleEnabled={settings.shuffleEnabled && settings.smartShuffleEnabled}
+                  smartShuffleLoading={smartShuffleLoading}
+                  onRefreshSmartShuffle={onRefreshSmartShuffle}
+                  onPlayAtIndex={onPlayAtIndex}
+                  onReorderQueue={onReorderQueue}
+                  onRemoveAtIndex={onRemoveAtIndex}
+                  onClearUpcoming={onClearUpcoming}
+                  onShuffleUpcoming={onShuffleUpcoming}
+                />
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="flex-1 flex flex-col justify-between min-h-0">
+            {/* Full-Bleed Upper Artwork fading into dark lower controls */}
+            <div className="relative w-full h-[50vh] min-h-[280px] shrink-0 overflow-hidden">
+              <img
+                src={track.coverUrl}
+                alt={track.title}
+                className="w-full h-full object-cover"
+              />
+              {/* Top & Bottom Soft Vignettes */}
+              <div
+                className="absolute inset-0 pointer-events-none"
+                style={{
+                  background:
+                    'linear-gradient(180deg, rgba(0,0,0,0.52) 0%, rgba(0,0,0,0) 28%, rgba(11,10,12,0.35) 70%, #0b0a0c 100%)',
+                }}
+              />
+
+              {/* Floating Top Header over Artwork */}
+              <div className="absolute top-0 inset-x-0 px-4 pt-[max(0.85rem,env(safe-area-inset-top))] flex items-center justify-between">
+                <button
+                  onClick={onClose}
+                  className="p-2 rounded-full bg-black/35 backdrop-blur-sm text-white active:scale-90 transition"
+                  aria-label="Back"
+                >
+                  <ChevronDown className="w-6 h-6" />
+                </button>
+                <div className="text-center px-3">
+                  <div className="text-[10px] font-bold tracking-[0.2em] uppercase text-white/70">
+                    {flowActive ? 'Playing From Flow' : 'Playing From'}
+                  </div>
+                  <div className="text-xs font-bold text-white truncate max-w-[200px]">
+                    {track.album || 'SRN Studio'}
+                  </div>
+                </div>
+                <div className="w-10" />
+              </div>
+            </div>
+
+            {/* Lower Apple Music Controls Block */}
+            <div className="flex-1 flex flex-col justify-between px-6 pb-[max(1.2rem,env(safe-area-inset-bottom))] -mt-4 relative z-10">
+              {/* Title + Artist + Star + More (...) */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {!track.isBuiltIn && (
+                        <span className="inline-flex items-center justify-center px-1 py-0.5 rounded bg-white/20 text-[9px] font-black shrink-0">
+                          HQ
+                        </span>
+                      )}
+                      <h1 className="text-xl font-black tracking-tight truncate">{track.title}</h1>
+                    </div>
+                    <p className="text-sm text-white/65 truncate font-medium">{track.artist}</p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      onClick={() => onToggleLike(track.id)}
+                      className="p-2 rounded-full hover:bg-white/10 active:scale-90 transition"
+                      aria-label="Favorite track"
+                    >
+                      <Star
+                        className="w-5 h-5"
+                        style={isLiked ? { fill: 'var(--ink-primary)', color: 'var(--ink-primary)' } : undefined}
+                      />
+                    </button>
+                    <button
+                      onClick={() => setMoreMenuOpen(true)}
+                      className="p-2 rounded-full bg-white/10 hover:bg-white/20 active:scale-90 transition"
+                      aria-label="More options"
+                    >
+                      <MoreHorizontal className="w-5 h-5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Live Lyric Preview Strip */}
+                <button
+                  onClick={() => setMobilePane('lyrics')}
+                  className="w-full flex items-center justify-between gap-2 text-left py-1 text-xs font-medium text-white/80 hover:text-white transition"
+                >
+                  <span className="truncate">
+                    {lyricsLoading
+                      ? 'Loading synced lyrics...'
+                      : activeLyricText || 'Tap to view synced lyrics'}
+                  </span>
+                  <ChevronRight className="w-4 h-4 shrink-0 opacity-70" />
+                </button>
+              </div>
+
+              {/* Clean Pill Seekbar */}
+              <div className="space-y-1.5">
+                <input
+                  type="range"
+                  min={0}
+                  max={duration || 1}
+                  step={0.05}
+                  value={currentTime}
+                  onChange={(e) => onSeek(parseFloat(e.target.value))}
+                  aria-label="Seek track position"
+                  className="auris-slider w-full"
+                  style={{
+                    background: `linear-gradient(to right, #ffffff ${progressPct}%, rgba(255,255,255,0.22) ${progressPct}%)`,
+                  }}
+                />
+                <div className="flex justify-between text-[11px] font-mono text-white/55">
+                  <span>{formatTime(currentTime)}</span>
+                  <span>-{formatTime(remaining)}</span>
+                </div>
+              </div>
+
+              {/* Big Centered Transport Controls (Rewind - Play/Pause - FastForward) */}
+              <div className="flex items-center justify-center gap-10 py-1">
+                <button
+                  onClick={onPrev}
+                  className="p-2.5 text-white hover:opacity-80 active:scale-90 transition"
+                  aria-label="Previous track"
+                >
+                  <Rewind className="w-8 h-8 fill-white" />
+                </button>
+                <button
+                  onClick={onTogglePlay}
+                  className="p-3 text-white hover:scale-105 active:scale-90 transition"
+                  aria-label={isPlaying ? 'Pause' : 'Play'}
+                >
+                  {isPlaying ? (
+                    <Pause className="w-11 h-11 fill-white" />
+                  ) : (
+                    <Play className="w-11 h-11 fill-white ml-1" />
+                  )}
+                </button>
+                <button
+                  onClick={onNext}
+                  className="p-2.5 text-white hover:opacity-80 active:scale-90 transition"
+                  aria-label="Next track"
+                >
+                  <FastForward className="w-8 h-8 fill-white" />
+                </button>
+              </div>
+
+              {/* Slim Volume Slider */}
+              <div className="flex items-center gap-2.5">
+                <button
+                  onClick={() => onUpdateSettings({ muted: !settings.muted })}
+                  className="text-white/55 hover:text-white"
+                  aria-label="Mute"
+                >
+                  {settings.muted || settings.volume === 0 ? (
+                    <VolumeX className="w-3.5 h-3.5" />
+                  ) : (
+                    <Volume1 className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={settings.muted ? 0 : settings.volume}
+                  onChange={(e) =>
+                    onUpdateSettings({ volume: parseFloat(e.target.value), muted: false })
+                  }
+                  aria-label="Master volume"
+                  className="auris-slider flex-1"
+                  style={{
+                    background: `linear-gradient(to right, rgba(255,255,255,0.8) ${
+                      (settings.muted ? 0 : settings.volume) * 100
+                    }%, rgba(255,255,255,0.2) ${(settings.muted ? 0 : settings.volume) * 100}%)`,
+                  }}
+                />
+                <Volume2 className="w-3.5 h-3.5 text-white/55" />
+              </div>
+
+              {/* Bottom 3 Utility Icons: Lyrics | DSP/Audio | Queue/Shuffle */}
+              <div className="flex items-center justify-around pt-1">
+                <button
+                  onClick={() => setMobilePane('lyrics')}
+                  className={`p-2 rounded-full transition ${
+                    activeLyricText ? 'text-white' : 'text-white/60'
+                  }`}
+                  aria-label="Lyrics"
+                >
+                  <MessageSquareQuote className="w-5 h-5" />
+                </button>
+                <button
+                  onClick={onOpenDsp}
+                  className={`p-2 rounded-full transition ${
+                    settings.singMode !== 'off' || settings.spatialEnabled
+                      ? 'text-[var(--ink-primary)]'
+                      : 'text-white/60 hover:text-white'
+                  }`}
+                  aria-label="Audio DSP and Equalizer"
+                >
+                  <Radio className="w-5 h-5" />
+                </button>
+                <button
+                  onClick={() => setMobilePane('queue')}
+                  className={`p-2 rounded-full transition ${
+                    settings.shuffleEnabled ? 'text-white' : 'text-white/60'
+                  }`}
+                  aria-label="Queue and Shuffle"
+                >
+                  <ListMusic className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Top Bar */}
-      <header className="relative z-10 flex items-center justify-between px-4 sm:px-8 pt-[max(0.85rem,env(safe-area-inset-top))] pb-3 shrink-0">
-        <button
-          onClick={onClose}
-          className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/20 backdrop-blur-md text-xs font-semibold transition"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Back
-        </button>
-
-        <div className="hidden md:flex items-center gap-2 text-[11px] font-bold tracking-widest uppercase opacity-70">
-          <span>SRN</span>
-          <span>•</span>
-          <span>Now Playing</span>
-        </div>
-
-        <div className="flex items-center gap-1.5 sm:gap-2">
-          {onDownloadOffline && track.audioUrl.startsWith('http') && (
-            <button
-              onClick={() => onDownloadOffline(track)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition ${
-                track.cachedOffline
-                  ? 'bg-emerald-500/25 text-emerald-300'
-                  : 'bg-white/10 hover:bg-white/20'
-              }`}
-              title={track.cachedOffline ? 'Saved Offline' : 'Download Song Offline'}
-            >
-              {track.cachedOffline ? (
-                <Check className="w-3.5 h-3.5" />
-              ) : (
-                <HardDriveDownload className="w-3.5 h-3.5" />
-              )}
-              <span className="hidden sm:inline">{track.cachedOffline ? 'Saved' : 'Save'}</span>
-            </button>
-          )}
-          {onShareTrack && (
-            <button
-              onClick={() => onShareTrack(track)}
-              className="flex items-center gap-1.5 p-2 sm:px-3 sm:py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-medium transition"
-              title="Share Track"
-            >
-              <Share2 className="w-3.5 h-3.5" />
-            </button>
-          )}
-          {onOpenSleepTimer && (
-            <button
-              onClick={onOpenSleepTimer}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition ${
-                sleepTimerActive
-                  ? 'bg-[var(--ink-primary)] text-[var(--ink-on-primary)]'
-                  : 'bg-white/10 hover:bg-white/20'
-              }`}
-              title="Sleep Timer"
-            >
-              <Moon className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{sleepTimerActive ? 'Timer' : 'Sleep'}</span>
-            </button>
-          )}
+      {/* DESKTOP 2-COLUMN PRO LAYOUT */}
+      <div className="hidden lg:flex relative z-10 flex-1 flex-col min-h-0">
+        <header className="flex items-center justify-between px-8 py-4 shrink-0">
           <button
-            onClick={() => void saveCoverArtwork(track)}
-            className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-medium transition"
-            title="Save Cover Art"
+            onClick={onClose}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold transition"
           >
-            <Download className="w-3.5 h-3.5" />
-            Art
+            <ArrowLeft className="w-4 h-4" />
+            Back
           </button>
-          <button
-            onClick={onOpenTelemetry}
-            className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-mono transition"
-            title="Inspect Signal Path & Bitrate Telemetry"
-          >
-            <Cpu className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
-            {track.format.split(' ')[0]} • {track.bitrateKbps}k
-          </button>
-          <button
-            onClick={onOpenDsp}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-medium transition"
-          >
-            <Sliders className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
-            <span>EQ</span>
-          </button>
-        </div>
-      </header>
-
-      {/* Main Content */}
-      <div
-        className={`relative z-10 flex-1 lg:min-h-0 px-4 sm:px-10 pb-[max(1.5rem,env(safe-area-inset-bottom))] grid gap-6 items-center ${
-          rightPane === 'none'
-            ? 'grid-cols-1 max-w-xl mx-auto w-full'
-            : 'grid-cols-1 lg:grid-cols-12 max-w-6xl mx-auto w-full'
-        }`}
-      >
-        {/* Left: Artwork + Transport + Audio Controls */}
-        <div
-          className={`flex flex-col justify-center gap-4 min-h-0 ${
-            rightPane === 'none' ? '' : 'lg:col-span-5'
-          }`}
-        >
-          {/* Album Art */}
-          <div className="relative mx-auto w-full max-w-[320px] sm:max-w-[360px] aspect-square rounded-3xl overflow-hidden shadow-2xl border border-white/15">
-            <img
-              src={track.coverUrl}
-              alt={track.title}
-              className={`w-full h-full object-cover transition-transform duration-700 ${
-                isPlaying ? 'scale-100' : 'scale-[0.96]'
-              }`}
-            />
-            {settings.spatialEnabled && (
-              <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold bg-black/60 backdrop-blur-md border border-white/20">
-                <Headphones className="w-3 h-3 text-[var(--ink-primary)]" />
-                SPATIAL ATMOS
-              </span>
+          <div className="text-[11px] font-bold tracking-[0.2em] uppercase opacity-70">
+            Playing From • {track.album || 'SRN Studio'}
+          </div>
+          <div className="flex items-center gap-2">
+            {onDownloadOffline && track.audioUrl.startsWith('http') && (
+              <button
+                onClick={() => onDownloadOffline(track)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold"
+              >
+                {track.cachedOffline ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <HardDriveDownload className="w-3.5 h-3.5" />}
+                {track.cachedOffline ? 'Saved' : 'Save Offline'}
+              </button>
             )}
-            {isLikelyAiTrack(track) && (
-              <span className="absolute top-3 right-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-500/80 text-black backdrop-blur-md">
-                <Bot className="w-3 h-3" />
-                AI UPLOAD
-              </span>
-            )}
+            <button
+              onClick={onOpenDsp}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold"
+            >
+              <Sliders className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
+              EQ / DSP
+            </button>
           </div>
+        </header>
 
-          {/* Live Mini Spectrum */}
-          <div className="mx-auto w-full max-w-[360px]">
-            <SpectrumVisualizer isPlaying={isPlaying} height={36} barCount={36} />
-          </div>
-
-          {/* Track Metadata + Like / Ban */}
-          <div className="flex items-center justify-between gap-3 mx-auto w-full max-w-[380px]">
-            <div className="min-w-0">
-              <h1 className="text-xl sm:text-2xl font-bold truncate">{track.title}</h1>
-              <p className="text-sm text-white/70 truncate">
-                {track.artist} — <span className="opacity-75">{track.album}</span>
-              </p>
+        <div className="flex-1 min-h-0 px-10 pb-8 grid grid-cols-12 gap-8 items-center max-w-6xl mx-auto w-full">
+          <div className="col-span-5 flex flex-col justify-center gap-5">
+            <div className="relative mx-auto w-full max-w-[340px] aspect-square rounded-3xl overflow-hidden shadow-2xl border border-white/15">
+              <img src={track.coverUrl} alt={track.title} className="w-full h-full object-cover" />
             </div>
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                onClick={() => onToggleLike(track.id)}
-                className="p-2 rounded-full bg-white/10 hover:bg-white/20 transition"
-                title={isLiked ? 'Liked' : 'Like track'}
-                aria-label="Like track"
-              >
-                <Heart
-                  className="w-5 h-5"
-                  style={isLiked ? { fill: 'var(--ink-primary)', color: 'var(--ink-primary)' } : undefined}
-                />
-              </button>
-              <button
-                onClick={() => onBanTrack(track.id)}
-                className="p-2 rounded-full bg-white/10 hover:bg-red-500/30 text-white/80 hover:text-red-300 transition"
-                title="Ban & skip track (down-ranks in Flow)"
-                aria-label="Ban track"
-              >
-                <Ban className="w-4 h-4" />
-              </button>
+
+            <div className="flex items-center justify-between gap-3 mx-auto w-full max-w-[360px]">
+              <div className="min-w-0">
+                <h1 className="text-2xl font-black truncate">{track.title}</h1>
+                <p className="text-sm text-white/65 truncate">{track.artist}</p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button onClick={() => onToggleLike(track.id)} className="p-2 rounded-full hover:bg-white/10">
+                  <Star
+                    className="w-5 h-5"
+                    style={isLiked ? { fill: 'var(--ink-primary)', color: 'var(--ink-primary)' } : undefined}
+                  />
+                </button>
+                <button onClick={() => setMoreMenuOpen(true)} className="p-2 rounded-full bg-white/10 hover:bg-white/20">
+                  <MoreHorizontal className="w-5 h-5" />
+                </button>
+              </div>
             </div>
-          </div>
 
-          {/* Live Seekbar */}
-          <div className="mx-auto w-full max-w-[380px] space-y-1">
-            <input
-              type="range"
-              min={0}
-              max={duration || 1}
-              step={0.05}
-              value={currentTime}
-              onChange={(e) => onSeek(parseFloat(e.target.value))}
-              aria-label="Seek track position"
-              className="auris-slider w-full"
-              style={{
-                background: `linear-gradient(to right, var(--ink-seekbar) ${progressPct}%, rgba(255,255,255,0.22) ${progressPct}%)`,
-              }}
-            />
-            <div className="flex justify-between text-[11px] font-mono text-white/65">
-              <span>{formatTime(currentTime)}</span>
-              <span>-{formatTime(remaining)}</span>
-            </div>
-          </div>
-
-          {/* Transport Controls */}
-          <div className="flex items-center justify-center gap-5 mx-auto w-full max-w-[380px]">
-            <button
-              onClick={onToggleShuffle}
-              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full transition text-[11px] font-semibold ${
-                settings.shuffleEnabled ? 'text-[var(--ink-primary)] bg-white/10' : 'text-white/60 hover:text-white'
-              }`}
-              title={
-                settings.shuffleEnabled
-                  ? settings.smartShuffleEnabled
-                    ? 'Smart Shuffle ✨ ON (click to turn off)'
-                    : 'Shuffle ON (click for Smart Shuffle ✨)'
-                  : 'Shuffle OFF (click for Shuffle)'
-              }
-              aria-label="Shuffle"
-            >
-              <Shuffle className="w-4 h-4" />
-              {settings.shuffleEnabled && settings.smartShuffleEnabled && (
-                <Sparkles className="w-3 h-3" />
-              )}
-            </button>
-
-            <button
-              onClick={onPrev}
-              className="p-2.5 rounded-full hover:bg-white/10 transition"
-              aria-label="Previous track"
-            >
-              <SkipBack className="w-6 h-6 fill-white" />
-            </button>
-
-            <button
-              onClick={onTogglePlay}
-              className="w-14 h-14 rounded-full flex items-center justify-center shadow-2xl transition transform active:scale-95"
-              style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
-              aria-label={isPlaying ? 'Pause' : 'Play'}
-            >
-              {isPlaying ? (
-                <Pause className="w-6 h-6 fill-current" />
-              ) : (
-                <Play className="w-6 h-6 fill-current ml-0.5" />
-              )}
-            </button>
-
-            <button
-              onClick={onNext}
-              className="p-2.5 rounded-full hover:bg-white/10 transition"
-              aria-label="Next track"
-            >
-              <SkipForward className="w-6 h-6 fill-white" />
-            </button>
-
-            <button
-              onClick={cycleRepeat}
-              className={`p-2 rounded-full transition ${
-                settings.repeatMode !== 'off'
-                  ? 'text-[var(--ink-primary)] bg-white/10'
-                  : 'text-white/60 hover:text-white'
-              }`}
-              title={`Repeat: ${settings.repeatMode}`}
-              aria-label="Repeat mode"
-            >
-              {settings.repeatMode === 'one' ? (
-                <Repeat1 className="w-4 h-4" />
-              ) : (
-                <Repeat className="w-4 h-4" />
-              )}
-            </button>
-          </div>
-
-          {/* Volume + Playback Speed / Pitch */}
-          <div className="mx-auto w-full max-w-[380px] space-y-2.5 pt-1">
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => onUpdateSettings({ muted: !settings.muted })}
-                className="text-white/75 hover:text-white"
-                aria-label={settings.muted ? 'Unmute' : 'Mute'}
-              >
-                {settings.muted || settings.volume === 0 ? (
-                  <VolumeX className="w-4 h-4" />
-                ) : (
-                  <Volume2 className="w-4 h-4" />
-                )}
-              </button>
+            <div className="mx-auto w-full max-w-[360px] space-y-1.5">
               <input
                 type="range"
                 min={0}
-                max={1}
-                step={0.01}
-                value={settings.muted ? 0 : settings.volume}
-                onChange={(e) =>
-                  onUpdateSettings({ volume: parseFloat(e.target.value), muted: false })
-                }
-                aria-label="Master volume"
-                className="auris-slider flex-1"
+                max={duration || 1}
+                step={0.05}
+                value={currentTime}
+                onChange={(e) => onSeek(parseFloat(e.target.value))}
+                className="auris-slider w-full"
                 style={{
-                  background: `linear-gradient(to right, #ffffff ${
-                    (settings.muted ? 0 : settings.volume) * 100
-                  }%, rgba(255,255,255,0.22) ${(settings.muted ? 0 : settings.volume) * 100}%)`,
+                  background: `linear-gradient(to right, #ffffff ${progressPct}%, rgba(255,255,255,0.22) ${progressPct}%)`,
                 }}
               />
-              <span className="text-[11px] font-mono w-9 text-right text-white/65">
-                {Math.round((settings.muted ? 0 : settings.volume) * 100)}%
-              </span>
+              <div className="flex justify-between text-[11px] font-mono text-white/55">
+                <span>{formatTime(currentTime)}</span>
+                <span>-{formatTime(remaining)}</span>
+              </div>
             </div>
 
-            {/* Speed & Pitch Control */}
-            <div className="flex items-center justify-between gap-2 text-xs bg-white/[0.06] border border-white/10 rounded-xl px-3 py-2">
+            <div className="flex items-center justify-center gap-7 mx-auto w-full max-w-[360px]">
+              <button
+                onClick={onToggleShuffle}
+                className={`p-2 rounded-full transition ${
+                  settings.shuffleEnabled ? 'text-[var(--ink-primary)] bg-white/10' : 'text-white/60 hover:text-white'
+                }`}
+                title="Shuffle / Smart Shuffle"
+              >
+                <Shuffle className="w-4 h-4" />
+              </button>
+              <button onClick={onPrev} className="p-2 hover:opacity-80">
+                <Rewind className="w-7 h-7 fill-white" />
+              </button>
+              <button onClick={onTogglePlay} className="p-2 hover:scale-105 transition">
+                {isPlaying ? <Pause className="w-10 h-10 fill-white" /> : <Play className="w-10 h-10 fill-white ml-0.5" />}
+              </button>
+              <button onClick={onNext} className="p-2 hover:opacity-80">
+                <FastForward className="w-7 h-7 fill-white" />
+              </button>
+              <button
+                onClick={cycleRepeat}
+                className={`p-2 rounded-full transition ${
+                  settings.repeatMode !== 'off' ? 'text-[var(--ink-primary)] bg-white/10' : 'text-white/60 hover:text-white'
+                }`}
+                title={`Repeat: ${settings.repeatMode}`}
+              >
+                {settings.repeatMode === 'one' ? <Repeat1 className="w-4 h-4" /> : <Repeat className="w-4 h-4" />}
+              </button>
+            </div>
+          </div>
+
+          <div className="col-span-7 h-[74vh] rounded-3xl bg-white/[0.05] border border-white/12 p-5 flex flex-col min-h-0">
+            <div className="flex items-center gap-2 pb-3 mb-2 border-b border-white/10">
+              <button
+                onClick={() => setDesktopRightPane('lyrics')}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition ${
+                  desktopRightPane === 'lyrics' ? 'bg-white text-black' : 'bg-white/10 text-white/75'
+                }`}
+              >
+                Live Lyrics
+              </button>
+              <button
+                onClick={() => setDesktopRightPane('queue')}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition ${
+                  desktopRightPane === 'queue' ? 'bg-white text-black' : 'bg-white/10 text-white/75'
+                }`}
+              >
+                Up Next Queue
+              </button>
+            </div>
+            <div className="flex-1 min-h-0">
+              {desktopRightPane === 'lyrics' ? (
+                <SyncedLyricsPanel
+                  track={track}
+                  currentTime={currentTime}
+                  lyricOffset={settings.lyricOffset}
+                  bilingualEnabled={settings.bilingualLyrics}
+                  isLoading={lyricsLoading}
+                  onRetryFetchLyrics={onRetryFetchLyrics}
+                  onSeek={onSeek}
+                  onChangeOffset={(next) => onUpdateSettings({ lyricOffset: next })}
+                  onToggleBilingual={() =>
+                    onUpdateSettings({ bilingualLyrics: !settings.bilingualLyrics })
+                  }
+                  onAttachLrcFile={onAttachLrcFile}
+                />
+              ) : (
+                <QueuePanel
+                  tracksById={tracksById}
+                  queueIds={queueIds}
+                  currentIndex={currentIndex}
+                  flowActive={flowActive}
+                  smartShuffleEnabled={settings.shuffleEnabled && settings.smartShuffleEnabled}
+                  smartShuffleLoading={smartShuffleLoading}
+                  onRefreshSmartShuffle={onRefreshSmartShuffle}
+                  onPlayAtIndex={onPlayAtIndex}
+                  onReorderQueue={onReorderQueue}
+                  onRemoveAtIndex={onRemoveAtIndex}
+                  onClearUpcoming={onClearUpcoming}
+                  onShuffleUpcoming={onShuffleUpcoming}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Liquid Glass Action Sheet (••• More Menu) */}
+      {moreMenuOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 p-3 sm:p-6"
+          onClick={() => setMoreMenuOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl liquid-glass-sheet p-5 space-y-4 text-white srn-slide-up"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/10">
+              <div className="flex items-center gap-3 min-w-0">
+                <img src={track.coverUrl} alt={track.title} className="w-11 h-11 rounded-xl object-cover" />
+                <div className="min-w-0">
+                  <div className="text-sm font-bold truncate">{track.title}</div>
+                  <div className="text-xs text-white/60 truncate">{track.artist}</div>
+                </div>
+              </div>
+              <button onClick={() => setMoreMenuOpen(false)} className="p-2 rounded-full bg-white/10">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
+              <button
+                onClick={() => {
+                  onToggleShuffle();
+                }}
+                className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.07] hover:bg-white/15"
+              >
+                <Shuffle className="w-4 h-4 text-[var(--ink-primary)]" />
+                <span>
+                  {settings.shuffleEnabled
+                    ? settings.smartShuffleEnabled
+                      ? 'Smart Shuffle ✨'
+                      : 'Shuffle On'
+                    : 'Shuffle Off'}
+                </span>
+              </button>
+              <button
+                onClick={cycleRepeat}
+                className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.07] hover:bg-white/15"
+              >
+                {settings.repeatMode === 'one' ? (
+                  <Repeat1 className="w-4 h-4 text-[var(--ink-primary)]" />
+                ) : (
+                  <Repeat className="w-4 h-4 text-[var(--ink-primary)]" />
+                )}
+                <span>Repeat: {settings.repeatMode.toUpperCase()}</span>
+              </button>
+              <button
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  onOpenDsp();
+                }}
+                className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.07] hover:bg-white/15"
+              >
+                <Sliders className="w-4 h-4 text-[var(--ink-primary)]" />
+                <span>Audio DSP &amp; EQ</span>
+              </button>
+              <button
+                onClick={onCycleSing}
+                className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.07] hover:bg-white/15"
+              >
+                <Mic2 className="w-4 h-4 text-[var(--ink-primary)]" />
+                <span>Sing: {settings.singMode}</span>
+              </button>
+              <button
+                onClick={() => onUpdateSettings({ spatialEnabled: !settings.spatialEnabled })}
+                className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.07] hover:bg-white/15"
+              >
+                <Headphones className="w-4 h-4 text-[var(--ink-primary)]" />
+                <span>Spatial: {settings.spatialEnabled ? 'On' : 'Off'}</span>
+              </button>
+              <button
+                onClick={() => onUpdateSettings({ automixEnabled: !settings.automixEnabled })}
+                className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.07] hover:bg-white/15"
+              >
+                <Sparkles className="w-4 h-4 text-[var(--ink-primary)]" />
+                <span>Automix: {settings.automixEnabled ? `${settings.automixDuration}s` : 'Off'}</span>
+              </button>
+              {onDownloadOffline && track.audioUrl.startsWith('http') && (
+                <button
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onDownloadOffline(track);
+                  }}
+                  className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.07] hover:bg-white/15"
+                >
+                  <HardDriveDownload className="w-4 h-4 text-emerald-400" />
+                  <span>{track.cachedOffline ? 'Saved Offline' : 'Save Offline'}</span>
+                </button>
+              )}
+              {onOpenSleepTimer && (
+                <button
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onOpenSleepTimer();
+                  }}
+                  className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.07] hover:bg-white/15"
+                >
+                  <Moon className="w-4 h-4 text-[var(--ink-primary)]" />
+                  <span>{sleepTimerActive ? 'Sleep Timer On' : 'Sleep Timer'}</span>
+                </button>
+              )}
+              {onShareTrack && (
+                <button
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onShareTrack(track);
+                  }}
+                  className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.07] hover:bg-white/15"
+                >
+                  <Share2 className="w-4 h-4 text-[var(--ink-primary)]" />
+                  <span>Share Track</span>
+                </button>
+              )}
+              <button
+                onClick={() => void saveCoverArtwork(track)}
+                className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.07] hover:bg-white/15"
+              >
+                <Download className="w-4 h-4 text-[var(--ink-primary)]" />
+                <span>Save Cover Art</span>
+              </button>
+              <button
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  onOpenTelemetry();
+                }}
+                className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.07] hover:bg-white/15"
+              >
+                <Cpu className="w-4 h-4 text-[var(--ink-primary)]" />
+                <span>Signal Telemetry</span>
+              </button>
+              <button
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  onBanTrack(track.id);
+                }}
+                className="flex items-center gap-2 p-3 rounded-2xl bg-rose-500/15 text-rose-300 hover:bg-rose-500/25"
+              >
+                <Ban className="w-4 h-4" />
+                <span>Skip &amp; Ban</span>
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1 px-3 py-2 rounded-2xl bg-white/[0.05] text-xs">
               <div className="flex items-center gap-2">
-                <Gauge className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
-                <span className="text-white/75">Speed</span>
+                <Gauge className="w-4 h-4 text-[var(--ink-primary)]" />
+                <span>Playback Speed</span>
                 <select
                   value={settings.playbackRate}
                   onChange={(e) => onUpdateSettings({ playbackRate: parseFloat(e.target.value) })}
-                  className="bg-zinc-900 border border-white/15 rounded-lg px-2 py-0.5 font-mono text-xs"
-                  aria-label="Playback speed"
+                  className="bg-zinc-900 border border-white/15 rounded-lg px-2 py-1 font-mono"
                 >
                   {[0.5, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0].map((r) => (
                     <option key={r} value={r}>
@@ -447,130 +753,14 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = ({
               </div>
               <button
                 onClick={() => onUpdateSettings({ preservesPitch: !settings.preservesPitch })}
-                className={`px-2 py-0.5 rounded-lg text-[11px] font-medium border transition ${
-                  settings.preservesPitch
-                    ? 'border-[var(--ink-primary)] text-[var(--ink-primary)] bg-[var(--ink-primary)]/15'
-                    : 'border-white/15 text-white/70'
-                }`}
+                className="px-2.5 py-1 rounded-lg bg-white/10 font-semibold"
               >
-                {settings.preservesPitch ? 'Pitch Locked' : 'Varispeed Pitch'}
+                {settings.preservesPitch ? 'Pitch Lock' : 'Varispeed'}
               </button>
             </div>
           </div>
-
-          {/* Quick Feature Toggles */}
-          <div className="flex flex-wrap items-center justify-center gap-2 mx-auto w-full max-w-[380px]">
-            <button
-              onClick={() => setRightPane(rightPane === 'lyrics' ? 'none' : 'lyrics')}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition"
-              style={
-                rightPane === 'lyrics'
-                  ? {
-                      background: 'var(--ink-primary)',
-                      color: 'var(--ink-on-primary)',
-                      borderColor: 'var(--ink-primary)',
-                    }
-                  : { borderColor: 'rgba(255,255,255,0.18)' }
-              }
-            >
-              <MessageSquareQuote className="w-3.5 h-3.5" />
-              Lyrics
-            </button>
-
-            <button
-              onClick={onCycleSing}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition"
-              style={
-                settings.singMode !== 'off'
-                  ? {
-                      background: 'var(--ink-primary)',
-                      color: 'var(--ink-on-primary)',
-                      borderColor: 'var(--ink-primary)',
-                    }
-                  : { borderColor: 'rgba(255,255,255,0.18)' }
-              }
-            >
-              <Mic2 className="w-3.5 h-3.5" />
-              {settings.singMode === 'off'
-                ? 'Sing'
-                : settings.singMode === 'soft'
-                ? 'Sing: Soft'
-                : 'Sing: Inst'}
-            </button>
-
-            <button
-              onClick={() => onUpdateSettings({ automixEnabled: !settings.automixEnabled })}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition"
-              style={
-                settings.automixEnabled
-                  ? {
-                      background: 'var(--ink-primary)',
-                      color: 'var(--ink-on-primary)',
-                      borderColor: 'var(--ink-primary)',
-                    }
-                  : { borderColor: 'rgba(255,255,255,0.18)' }
-              }
-            >
-              <Shuffle className="w-3.5 h-3.5" />
-              Automix {settings.automixEnabled ? `${settings.automixDuration}s` : 'Off'}
-            </button>
-
-            <button
-              onClick={() => setRightPane(rightPane === 'queue' ? 'none' : 'queue')}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition"
-              style={
-                rightPane === 'queue'
-                  ? {
-                      background: 'var(--ink-primary)',
-                      color: 'var(--ink-on-primary)',
-                      borderColor: 'var(--ink-primary)',
-                    }
-                  : { borderColor: 'rgba(255,255,255,0.18)' }
-              }
-            >
-              <ListMusic className="w-3.5 h-3.5" />
-              Queue
-            </button>
-          </div>
         </div>
-
-        {/* Right: Synced Lyrics or Queue */}
-        {rightPane !== 'none' && (
-          <div className="lg:col-span-7 h-[44vh] lg:h-[74vh] rounded-3xl bg-white/[0.06] border border-white/12 p-5 flex flex-col min-h-0 srn-gpu">
-            {rightPane === 'lyrics' ? (
-              <SyncedLyricsPanel
-                track={track}
-                currentTime={currentTime}
-                lyricOffset={settings.lyricOffset}
-                bilingualEnabled={settings.bilingualLyrics}
-                isLoading={lyricsLoading}
-                onRetryFetchLyrics={onRetryFetchLyrics}
-                onSeek={onSeek}
-                onChangeOffset={(next) => onUpdateSettings({ lyricOffset: next })}
-                onToggleBilingual={() =>
-                  onUpdateSettings({ bilingualLyrics: !settings.bilingualLyrics })
-                }
-                onAttachLrcFile={onAttachLrcFile}
-              />
-            ) : (
-              <QueuePanel
-                tracksById={tracksById}
-                queueIds={queueIds}
-                currentIndex={currentIndex}
-                flowActive={flowActive}
-                smartShuffleEnabled={settings.shuffleEnabled && settings.smartShuffleEnabled}
-                smartShuffleLoading={smartShuffleLoading}
-                onRefreshSmartShuffle={onRefreshSmartShuffle}
-                onPlayAtIndex={onPlayAtIndex}
-                onReorderQueue={onReorderQueue}
-                onRemoveAtIndex={onRemoveAtIndex}
-                onClearUpcoming={onClearUpcoming}
-                onShuffleUpcoming={onShuffleUpcoming}
-              />
-            )}
-          </div>
-        )}
-      </div>
+      )}
     </div>
   );
-};
+});

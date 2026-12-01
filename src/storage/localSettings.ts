@@ -12,11 +12,11 @@ const KEY_SEARCH_HISTORY = 'auris_search_history_v1';
 export const DEFAULT_SHELF_ORDER: ShelfId[] = ['flow', 'quickPicks', 'recent', 'stats'];
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  theme: 'dark',
+  theme: 'oled',
   inkMode: 'auto',
   manualInk: {
-    accent: '#ff375f',
-    seekbar: '#ff375f',
+    accent: '#fa2d48',
+    seekbar: '#ffffff',
     lyrics: '#ff7092',
   },
   reducedMotion: false,

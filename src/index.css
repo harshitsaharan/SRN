@@ -3,13 +3,25 @@
 @tailwind utilities;
 
 :root {
-  --ink-primary: #ff375f;
-  --ink-secondary: #7b8cff;
-  --ink-bg: #101218;
-  --ink-lyrics: #ff7092;
-  --ink-seekbar: #ff375f;
-  --ink-glow: rgba(255, 55, 95, 0.35);
+  --ink-primary: #fa2d48;
+  --ink-secondary: #8b5cf6;
+  --ink-bg: #000000;
+  --ink-lyrics: #ff7a98;
+  --ink-seekbar: #ffffff;
+  --ink-glow: rgba(250, 45, 72, 0.32);
   --ink-on-primary: #ffffff;
+}
+
+.liquid-glass-pill {
+  background: linear-gradient(180deg, rgba(42, 42, 48, 0.78) 0%, rgba(20, 20, 24, 0.86) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.liquid-glass-sheet {
+  background: linear-gradient(180deg, rgba(36, 36, 42, 0.92) 0%, rgba(16, 16, 20, 0.96) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
 html,
