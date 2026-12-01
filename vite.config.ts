@@ -93,6 +93,28 @@ function ytSearchMiddleware(): Plugin {
           res.end(JSON.stringify({ items: [], error: String(err) }));
         }
       });
+
+      server.middlewares.use('/api/saavn', async (req, res) => {
+        try {
+          const urlObj = new URL(req.url || '/', 'http://localhost');
+          const upstreamUrl = `https://www.jiosaavn.com/api.php${urlObj.search}`;
+          const upstream = await fetch(upstreamUrl, {
+            headers: {
+              'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+              Accept: 'application/json, text/plain, */*',
+            },
+          });
+          const body = await upstream.text();
+          res.statusCode = upstream.status;
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.end(body);
+        } catch (err) {
+          res.statusCode = 502;
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.end(JSON.stringify({ error: String(err) }));
+        }
+      });
     },
   };
 }

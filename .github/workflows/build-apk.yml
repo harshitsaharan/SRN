@@ -5,6 +5,9 @@ on:
     branches: [main, master]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -56,3 +59,14 @@ jobs:
           name: Auris-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
+
+      - name: Publish Direct APK Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk Auris.apk
+          if gh release view latest-apk >/dev/null 2>&1; then
+            gh release upload latest-apk Auris.apk --clobber
+          else
+            gh release create latest-apk Auris.apk --title "Auris Android APK" --notes "Direct Android APK install for Auris Music Player" --latest
+          fi
