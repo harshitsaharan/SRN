@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Auris</string>
+    <string name="title_activity_main">Auris</string>
+    <string name="package_name">com.auris.musicplayer</string>
+    <string name="custom_url_scheme">com.auris.musicplayer</string>
+</resources>
