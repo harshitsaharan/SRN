@@ -29,15 +29,20 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_HOME"
           if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" > /dev/null || true
           fi
 
       - name: Install dependencies
-        run: npm ci || npm install
+        run: npm ci --no-audit --no-fund
 
-      - name: Build web assets & sync Capacitor Android
-        run: |
-          npm run build
-          npx cap sync android
+      - name: TypeScript check
+        run: npx tsc -b
+
+      - name: Build web assets
+        run: npx vite build
+
+      - name: Sync Capacitor Android
+        run: npx cap sync android
 
       - name: Build Debug APK
         working-directory: android
