@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowRight, Headphones, Sparkles } from 'lucide-react';
+import { ArrowRight, Check } from 'lucide-react';
 import { SrnLogo } from './SrnLogo';
 
 export interface UserProfile {
@@ -8,10 +8,11 @@ export interface UserProfile {
 }
 
 const VIBE_COLORS = [
-  { label: 'Crimson Pulse', hex: '#ff2e63' },
-  { label: 'Royal Violet', hex: '#8b5cf6' },
-  { label: 'Cyber Cyan', hex: '#06b6d4' },
-  { label: 'Solar Amber', hex: '#f59e0b' },
+  { label: 'Apple Red', hex: '#fa2d48' },
+  { label: 'Crimson', hex: '#ff2e63' },
+  { label: 'Violet', hex: '#8b5cf6' },
+  { label: 'Cyan', hex: '#06b6d4' },
+  { label: 'Amber', hex: '#f59e0b' },
 ];
 
 interface WelcomeLoginPageProps {
@@ -23,7 +24,7 @@ interface WelcomeLoginPageProps {
 
 export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
   initialName = '',
-  initialAccent = '#ff2e63',
+  initialAccent = '#fa2d48',
   onComplete,
   onCancel,
 }) => {
@@ -31,48 +32,52 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
   const [accent, setAccent] = useState(initialAccent);
   const [error, setError] = useState('');
 
+  const trimmed = name.trim();
+  const handleHandle = (trimmed || 'listener').toLowerCase().replace(/[^a-z0-9]/g, '') || 'listener';
+  const initialLetter = (trimmed[0] || 'S').toUpperCase();
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = name.trim();
-    if (!cleaned) {
-      setError('Please enter your name to personalize SRN');
+    if (!trimmed) {
+      setError('Apna naam likhein (e.g. Harshit)');
       return;
     }
-    onComplete({ name: cleaned.slice(0, 28), accentColor: accent });
+    onComplete({ name: trimmed.slice(0, 28), accentColor: accent });
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-5 overflow-y-auto bg-[#07080f] text-white"
+      className="fixed inset-0 z-50 flex flex-col justify-center items-center px-5 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] overflow-y-auto bg-black text-white srn-fade-in"
       style={{
-        backgroundImage: `radial-gradient(620px circle at 20% 15%, ${accent}38, transparent 60%), radial-gradient(540px circle at 85% 85%, rgba(139,92,246,0.28), transparent 60%)`,
+        backgroundImage: `radial-gradient(520px circle at 50% 10%, ${accent}33, transparent 62%)`,
       }}
     >
-      <div className="w-full max-w-md rounded-[2rem] border border-white/15 bg-zinc-950/75 backdrop-blur-2xl p-6 sm:p-8 shadow-2xl space-y-6">
-        {/* Brand Showcase */}
-        <div className="flex flex-col items-center text-center space-y-3">
-          <div className="relative">
+      <div className="w-full max-w-sm rounded-[2rem] liquid-glass-sheet p-6 sm:p-7 space-y-6">
+        {/* Clean Brand + Live Avatar Badge */}
+        <div className="flex flex-col items-center text-center space-y-2.5">
+          <div className="flex items-center gap-3">
+            <SrnLogo size={52} className="drop-shadow-xl" />
             <div
-              className="absolute -inset-3 rounded-full blur-xl opacity-50"
-              style={{ background: accent }}
-            />
-            <SrnLogo size={76} className="relative drop-shadow-2xl" />
+              className="w-[52px] h-[52px] rounded-2xl flex items-center justify-center text-xl font-black text-white shadow-xl border border-white/20 transition-colors"
+              style={{ backgroundColor: accent }}
+            >
+              {initialLetter}
+            </div>
           </div>
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 border border-white/10 text-[11px] font-bold tracking-widest uppercase">
-            <Sparkles className="w-3 h-3" style={{ color: accent }} />
-            SRN Pro Music Studio
+
+          <div className="space-y-1 pt-1">
+            <h1 className="text-2xl font-black tracking-tight">
+              {initialName ? 'Edit Profile' : 'Welcome to SRN'}
+            </h1>
+            <p className="text-xs text-white/55 font-medium">
+              @{handleHandle} • 320kbps Online &amp; Synced Lyrics
+            </p>
           </div>
-          <h1 className="text-3xl font-black tracking-tight">
-            {initialName ? 'Edit Your Profile' : 'Welcome to SRN'}
-          </h1>
-          <p className="text-xs sm:text-sm text-zinc-400 max-w-xs">
-            Unlimited 320kbps streaming, live synced lyrics, 10-band EQ &amp; Smart Shuffle tailored to you.
-          </p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5">
           <div className="space-y-2">
-            <label htmlFor="srn-name-input" className="block text-xs font-bold uppercase tracking-wider text-zinc-300">
+            <label htmlFor="srn-name-input" className="block text-[11px] font-bold uppercase tracking-wider text-white/60">
               Your Name
             </label>
             <input
@@ -85,61 +90,63 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
                 setName(e.target.value);
                 if (error) setError('');
               }}
-              placeholder="Enter your name (e.g. Harshit)..."
-              className="w-full px-4 py-3.5 rounded-2xl bg-white/[0.07] border border-white/15 text-white placeholder:text-zinc-500 text-sm font-medium outline-none focus:ring-2 focus:border-transparent transition"
-              style={{ '--tw-ring-color': accent } as React.CSSProperties}
+              placeholder="Enter your name..."
+              className="w-full px-4 py-3.5 rounded-2xl bg-white/[0.07] border border-white/15 text-white placeholder:text-white/35 text-sm font-semibold outline-none focus:border-white/45 transition"
             />
             {error && <p className="text-xs text-rose-400 font-medium">{error}</p>}
           </div>
 
-          <div className="space-y-2">
-            <div className="text-xs font-bold uppercase tracking-wider text-zinc-300">
-              Signature Glow Theme
-            </div>
-            <div className="grid grid-cols-2 gap-2">
+          {/* Compact Color Accent Dots */}
+          <div className="flex items-center justify-between gap-3 px-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-white/60">
+              Accent Glow
+            </span>
+            <div className="flex items-center gap-2.5">
               {VIBE_COLORS.map((c) => {
-                const selected = accent === c.hex;
+                const selected = accent.toLowerCase() === c.hex.toLowerCase();
                 return (
                   <button
                     key={c.hex}
                     type="button"
                     onClick={() => setAccent(c.hex)}
-                    className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-xs font-semibold transition ${
-                      selected
-                        ? 'border-white bg-white/15 text-white shadow'
-                        : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/10'
+                    aria-label={c.label}
+                    className={`w-7 h-7 rounded-full flex items-center justify-center transition-transform ${
+                      selected ? 'scale-115 ring-2 ring-white shadow-lg' : 'opacity-70 hover:opacity-100'
                     }`}
+                    style={{ backgroundColor: c.hex }}
                   >
-                    <span
-                      className="w-4 h-4 rounded-full shrink-0 shadow"
-                      style={{ backgroundColor: c.hex }}
-                    />
-                    <span className="truncate">{c.label}</span>
+                    {selected && <Check className="w-3.5 h-3.5 text-white stroke-[3]" />}
                   </button>
                 );
               })}
             </div>
           </div>
 
-          <div className="flex flex-col gap-2 pt-1">
+          <div className="space-y-2 pt-1">
             <button
               type="submit"
-              className="w-full py-3.5 px-5 rounded-2xl font-bold text-sm text-white shadow-xl flex items-center justify-center gap-2 transition hover:brightness-110 active:scale-[0.98]"
-              style={{
-                background: `linear-gradient(135deg, ${accent} 0%, #8b5cf6 100%)`,
-              }}
+              className="w-full py-3.5 px-5 rounded-full font-bold text-sm text-white shadow-xl flex items-center justify-center gap-2 transition hover:brightness-110 active:scale-[0.98]"
+              style={{ backgroundColor: accent }}
             >
-              <Headphones className="w-4 h-4" />
-              <span>{initialName ? 'Save Profile' : 'Enter SRN Player'}</span>
+              <span>{initialName ? 'Save Profile' : 'Continue'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
-            {onCancel && (
+
+            {onCancel ? (
               <button
                 type="button"
                 onClick={onCancel}
-                className="w-full py-2.5 rounded-xl text-xs font-semibold text-zinc-400 hover:text-white hover:bg-white/5 transition"
+                className="w-full py-2.5 rounded-full text-xs font-semibold text-white/60 hover:text-white hover:bg-white/5 transition"
               >
                 Cancel
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onComplete({ name: 'Listener', accentColor: accent })}
+                className="w-full py-2 rounded-full text-xs font-semibold text-white/50 hover:text-white/85 transition"
+              >
+                Skip for now
               </button>
             )}
           </div>
