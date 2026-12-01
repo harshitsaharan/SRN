@@ -53,10 +53,10 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: Upload Auris APK
+      - name: Upload SRN APK
         uses: actions/upload-artifact@v4
         with:
-          name: Auris-debug-apk
+          name: SRN-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
 
@@ -64,9 +64,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk Auris.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk SRN.apk
           if gh release view latest-apk >/dev/null 2>&1; then
-            gh release upload latest-apk Auris.apk --clobber
+            gh release upload latest-apk SRN.apk --clobber
           else
-            gh release create latest-apk Auris.apk --title "Auris Android APK" --notes "Direct Android APK install for Auris Music Player" --latest
+            gh release create latest-apk SRN.apk --title "SRN Android APK" --notes "Direct Android APK install for SRN Music Player" --latest
           fi

@@ -1,7 +1,7 @@
 {
-  "name": "Auris — Audiophile Music Player",
-  "short_name": "Auris",
-  "description": "Lossless-first audiophile music player with 10-band EQ, Band-Limited Sing, Automix V2, Smart Shuffle, and Classipod.",
+  "name": "SRN — Pro Music Player",
+  "short_name": "SRN",
+  "description": "Pro online & offline music player with 320kbps streaming, Smart Shuffle, 10-band EQ, Sing Karaoke, Automix V2, and Classipod.",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait-primary",

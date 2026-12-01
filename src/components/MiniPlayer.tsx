@@ -53,9 +53,9 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
   return (
-    <div className="fixed bottom-3 left-3 right-3 sm:left-6 sm:right-6 lg:left-72 z-30 pointer-events-none">
+    <div className="fixed bottom-[68px] lg:bottom-3 left-2.5 right-2.5 sm:left-6 sm:right-6 lg:left-72 z-30 pointer-events-none">
       <div
-        className={`pointer-events-auto relative mx-auto max-w-5xl rounded-2xl border backdrop-blur-xl shadow-2xl overflow-hidden ink-transition ${
+        className={`pointer-events-auto relative mx-auto max-w-5xl rounded-2xl border backdrop-blur-2xl shadow-2xl overflow-hidden ink-transition ${
           isLight
             ? 'bg-white/80 border-black/10 text-zinc-900'
             : settings.theme === 'oled'

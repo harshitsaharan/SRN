@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Cpu,
   Disc,
   Home,
@@ -135,6 +136,25 @@ export function App() {
 
   // Entity Search History state (OreoMuncher45/Auris SearchHistory.kt)
   const [searchHistory, setSearchHistory] = useState<SearchHistoryItem[]>(() => loadSearchHistory());
+
+  // Navigation history + sub-view back stack (Android hardware Back & UI Back button)
+  const [navHistory, setNavHistory] = useState<NavTab[]>([]);
+  const subViewBackRef = useRef<(() => boolean) | null>(null);
+  const [hasSubViewBack, setHasSubViewBack] = useState(false);
+
+  const registerSubViewBack = useCallback((fn: (() => boolean) | null) => {
+    subViewBackRef.current = fn;
+    setHasSubViewBack(Boolean(fn));
+  }, []);
+
+  const navigateTab = useCallback(
+    (nextTab: NavTab) => {
+      if (nextTab === activeTab) return;
+      setNavHistory((prev) => [...prev.slice(-15), activeTab]);
+      setActiveTab(nextTab);
+    },
+    [activeTab]
+  );
 
   const tracksById = useMemo(() => {
     const map: Record<string, Track> = { ...onlineTracksMap };
@@ -420,7 +440,12 @@ export function App() {
   );
 
   const playAtQueueIndex = useCallback(
-    async (idx: number, useCrossfade = false, seekAfterLoad?: number) => {
+    async (
+      idx: number,
+      useCrossfade = false,
+      seekAfterLoad?: number,
+      retryCount = 0
+    ) => {
       const { queueIds: q, tracksById: map, settings: cfg } = stateRef.current;
       if (idx < 0 || idx >= q.length) return;
       const track = map[q[idx]];
@@ -430,7 +455,7 @@ export function App() {
       if (cfg.aiStrictMode && isLikelyAiTrack(track)) {
         showToast(`Skipped AI-flagged track: "${track.title}"`);
         if (idx + 1 < q.length) {
-          void playAtQueueIndex(idx + 1, false);
+          void playAtQueueIndex(idx + 1, false, undefined, retryCount + 1);
         } else {
           setIsPlaying(false);
         }
@@ -450,7 +475,7 @@ export function App() {
         void submitListenBrainz(cfg.listenBrainzToken, track, 'playing_now');
       }
 
-      if (track.ytVideoId) {
+      if (track.ytVideoId && !track.audioUrl) {
         dspPipeline.stopAll();
         setYtEmbedTarget({
           videoId: track.ytVideoId,
@@ -478,8 +503,12 @@ export function App() {
       }
 
       if (!resolvedUrl) {
+        if (retryCount < 4 && idx + 1 < q.length) {
+          void playAtQueueIndex(idx + 1, false, undefined, retryCount + 1);
+          return;
+        }
         setIsPlaying(false);
-        showToast('No playable audio stream available for this item');
+        showToast('No playable audio stream available for this track');
         return;
       }
 
@@ -494,11 +523,16 @@ export function App() {
           setCurrentTime(seekAfterLoad);
         }
       } catch {
+        if (retryCount < 4 && idx + 1 < q.length) {
+          showToast(`Skipping "${track.title}" — playing next track`);
+          void playAtQueueIndex(idx + 1, false, undefined, retryCount + 1);
+          return;
+        }
         setIsPlaying(false);
         showToast(`Could not play "${track.title}" — check internet connection`);
       }
     },
-    [recordPlaySession]
+    [recordPlaySession, showToast]
   );
 
   const advanceNext = useCallback(
@@ -509,6 +543,7 @@ export function App() {
         settings: cfg,
         flowActive: isFlow,
         tracksById: map,
+        bannedIds: banned,
       } = stateRef.current;
 
       if (q.length === 0) return;
@@ -552,14 +587,55 @@ export function App() {
             setQueueIds(expanded);
             stateRef.current.queueIds = expanded;
             nextIdx = q.length;
-          } else if (cfg.repeatMode === 'all' || cfg.shuffleEnabled) {
-            nextIdx = 0;
           } else {
-            setIsPlaying(false);
+            nextIdx = 0;
+          }
+        } else if (activeTrack && !activeTrack.isBuiltIn && (cfg.shuffleEnabled || cfg.repeatMode === 'all')) {
+          // Endless pro radio fallback when queue hits end: fetch similar tracks first if queue is tiny
+          if (q.length <= 2) {
+            const excludeIds = new Set<string>([...q, ...banned]);
+            const excludeTitles = new Set<string>(
+              q.map((id) => map[id]?.title?.toLowerCase() || '').filter(Boolean)
+            );
+            void fetchSmartShuffleRecommendations(activeTrack, excludeIds, excludeTitles, 8).then(
+              (recs) => {
+                if (recs.length > 0) {
+                  const newMap: Record<string, Track> = {};
+                  for (const r of recs) newMap[r.id] = r;
+                  setOnlineTracksMap((prev) => ({ ...prev, ...newMap }));
+                  stateRef.current.tracksById = { ...stateRef.current.tracksById, ...newMap };
+                  const newIds = recs.map((r) => r.id);
+                  const expanded = [...stateRef.current.queueIds, ...newIds];
+                  setQueueIds(expanded);
+                  stateRef.current.queueIds = expanded;
+                  void playAtQueueIndex(expanded.length - newIds.length, false);
+                } else {
+                  void playAtQueueIndex(0, useCrossfade);
+                }
+              }
+            );
             return;
           }
+
+          if (cfg.shuffleEnabled && q.length > 1) {
+            const reshuffled = [...q];
+            for (let i = reshuffled.length - 1; i > 0; i--) {
+              const j = Math.floor(Math.random() * (i + 1));
+              [reshuffled[i], reshuffled[j]] = [reshuffled[j], reshuffled[i]];
+            }
+            if (activeTrack && reshuffled[0] === activeTrack.id && reshuffled.length > 1) {
+              [reshuffled[0], reshuffled[reshuffled.length - 1]] = [
+                reshuffled[reshuffled.length - 1],
+                reshuffled[0],
+              ];
+            }
+            setQueueIds(reshuffled);
+            stateRef.current.queueIds = reshuffled;
+            nextIdx = 0;
+          } else {
+            nextIdx = 0;
+          }
         } else if (cfg.shuffleEnabled && q.length > 1) {
-          // Reshuffle queue for endless auto-play without repeating the last song immediately
           const reshuffled = [...q];
           for (let i = reshuffled.length - 1; i > 0; i--) {
             const j = Math.floor(Math.random() * (i + 1));
@@ -582,9 +658,12 @@ export function App() {
         }
       }
 
-      void playAtQueueIndex(nextIdx, useCrossfade);
+      // Avoid cutting current song 4s early for a YouTube iframe-only track during automix
+      const targetTrack = map[q[nextIdx]];
+      const safeCrossfade = useCrossfade && !(targetTrack?.ytVideoId && !targetTrack?.audioUrl);
+      void playAtQueueIndex(nextIdx, safeCrossfade);
     },
-    [buildFlowRanking, playAtQueueIndex]
+    [buildFlowRanking, playAtQueueIndex, showToast, sleepAfterTrack]
   );
 
   const handlePrev = useCallback(() => {
@@ -688,17 +767,22 @@ export function App() {
       },
       onError: (err) => {
         showToast(err);
-        setIsPlaying(false);
+        const { queueIds: q, currentIndex: idx } = stateRef.current;
+        if (idx >= 0 && idx + 1 < q.length) {
+          void playAtQueueIndex(idx + 1, false, undefined, 1);
+        } else {
+          setIsPlaying(false);
+        }
       },
     });
-  }, [advanceNext, recordPlaySession, showToast]);
+  }, [advanceNext, playAtQueueIndex, recordPlaySession, showToast]);
 
   const handleTogglePlay = useCallback(async () => {
     if (!currentTrack) {
       if (queueIds.length > 0) await playAtQueueIndex(0);
       return;
     }
-    if (currentTrack.ytVideoId) {
+    if (currentTrack.ytVideoId && !currentTrack.audioUrl) {
       setIsPlaying((p) => !p);
       return;
     }
@@ -706,8 +790,7 @@ export function App() {
       dspPipeline.pause();
       setIsPlaying(false);
     } else {
-      // Ensure audio element has src loaded on first play after startup
-      if (!dspPipeline.getDuration()) {
+      if (!dspPipeline.hasActiveSource()) {
         await playAtQueueIndex(currentIndex >= 0 ? currentIndex : 0, false);
       } else {
         await dspPipeline.play();
@@ -947,11 +1030,22 @@ export function App() {
   const handlePlayTrack = useCallback(
     (trackId: string, seekTo?: number) => {
       setFlowActive(false);
+      const shuffleOn = stateRef.current.settings.shuffleEnabled;
       const existingIdx = queueIds.indexOf(trackId);
-      if (existingIdx >= 0) {
+      if (existingIdx >= 0 && !shuffleOn) {
         void playAtQueueIndex(existingIdx, false, seekTo);
       } else {
-        const nextQ = [trackId, ...tracks.filter((t) => t.id !== trackId).map((t) => t.id)];
+        const pool =
+          queueIds.includes(trackId) && queueIds.length > 1
+            ? queueIds.filter((id) => id !== trackId)
+            : tracks.filter((t) => t.id !== trackId).map((t) => t.id);
+        if (shuffleOn) {
+          for (let i = pool.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [pool[i], pool[j]] = [pool[j], pool[i]];
+          }
+        }
+        const nextQ = [trackId, ...pool];
         setQueueIds(nextQ);
         stateRef.current.queueIds = nextQ;
         void playAtQueueIndex(0, false, seekTo);
@@ -964,9 +1058,24 @@ export function App() {
     (trackIds: string[], startIndex: number) => {
       if (trackIds.length === 0) return;
       setFlowActive(false);
-      setQueueIds(trackIds);
-      stateRef.current.queueIds = trackIds;
-      void playAtQueueIndex(Math.max(0, Math.min(trackIds.length - 1, startIndex)), false);
+      const safeStart = Math.max(0, Math.min(trackIds.length - 1, startIndex));
+      let ordered = [...trackIds];
+      if (stateRef.current.settings.shuffleEnabled && ordered.length > 2) {
+        const picked = ordered[safeStart];
+        const rest = ordered.filter((_, i) => i !== safeStart);
+        for (let i = rest.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [rest[i], rest[j]] = [rest[j], rest[i]];
+        }
+        ordered = [picked, ...rest];
+        setQueueIds(ordered);
+        stateRef.current.queueIds = ordered;
+        void playAtQueueIndex(0, false);
+        return;
+      }
+      setQueueIds(ordered);
+      stateRef.current.queueIds = ordered;
+      void playAtQueueIndex(safeStart, false);
     },
     [playAtQueueIndex]
   );
@@ -1392,12 +1501,12 @@ export function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `auris-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `srn-backup-${new Date().toISOString().slice(0, 10)}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 4000);
-    showToast('Exported Auris backup JSON');
+    showToast('Exported SRN backup JSON');
   }, [bannedIds, favoriteIds, playlists, settings, showToast]);
 
   const handleImportBackup = useCallback(
@@ -1422,7 +1531,7 @@ export function App() {
           setPlaylists(parsed.playlists);
           void saveAllPlaylists(parsed.playlists).catch(() => {});
         }
-        showToast('Imported Auris backup successfully');
+        showToast('Imported SRN backup successfully');
       } catch {
         showToast('Invalid backup JSON file');
       }
@@ -1430,22 +1539,198 @@ export function App() {
     [showToast, updateSettings]
   );
 
+  const handleDownloadTrackOffline = useCallback(
+    async (track: Track) => {
+      if (!track.audioUrl || !track.audioUrl.startsWith('http')) {
+        showToast('Offline saving is available for streamed songs');
+        return;
+      }
+      if (track.cachedOffline) {
+        showToast(`"${track.title}" is already saved offline`);
+        return;
+      }
+      showToast(`Saving "${track.title}" for offline playback...`);
+      try {
+        const res = await fetch(track.audioUrl);
+        if (!res.ok) throw new Error('Download failed');
+        const blob = await res.blob();
+        const savedTrack: Track = {
+          ...track,
+          cachedOffline: true,
+          isBuiltIn: false,
+          audioUrl: URL.createObjectURL(blob),
+          fileSizeBytes: blob.size || track.fileSizeBytes,
+          addedAt: Date.now(),
+        };
+        await saveImportedTrack(savedTrack, blob);
+        setTracks((prev) => {
+          const filtered = prev.filter((t) => t.id !== savedTrack.id);
+          return [savedTrack, ...filtered];
+        });
+        setOnlineTracksMap((prev) => ({ ...prev, [savedTrack.id]: savedTrack }));
+        showToast(`Saved "${track.title}" offline in Library`);
+      } catch {
+        showToast('Could not download track offline right now');
+      }
+    },
+    [showToast]
+  );
+
+  const handleShareTrack = useCallback(
+    async (track: Track) => {
+      const shareText = `${track.title} — ${track.artist} (Playing on SRN Music Player)`;
+      try {
+        if (navigator.share) {
+          await navigator.share({
+            title: track.title,
+            text: shareText,
+            url: track.audioUrl.startsWith('http') ? track.audioUrl : undefined,
+          });
+          return;
+        }
+        if (navigator.clipboard) {
+          await navigator.clipboard.writeText(shareText);
+          showToast('Copied song info to clipboard');
+          return;
+        }
+      } catch {
+        // User cancelled or share unsupported
+      }
+      showToast(shareText);
+    },
+    [showToast]
+  );
+
+  const handleGoBack = useCallback((): boolean => {
+    if (telemetryOpen) {
+      setTelemetryOpen(false);
+      return true;
+    }
+    if (sleepModalOpen) {
+      setSleepModalOpen(false);
+      return true;
+    }
+    if (dspDrawerOpen) {
+      setDspDrawerOpen(false);
+      return true;
+    }
+    if (customDrawerOpen) {
+      setCustomDrawerOpen(false);
+      return true;
+    }
+    if (queueDrawerOpen) {
+      setQueueDrawerOpen(false);
+      return true;
+    }
+    if (nowPlayingOpen) {
+      setNowPlayingOpen(false);
+      return true;
+    }
+    if (subViewBackRef.current && subViewBackRef.current()) {
+      return true;
+    }
+    if (navHistory.length > 0) {
+      const prevTab = navHistory[navHistory.length - 1];
+      setNavHistory((prev) => prev.slice(0, -1));
+      setActiveTab(prevTab);
+      return true;
+    }
+    if (activeTab !== 'home') {
+      setActiveTab('home');
+      return true;
+    }
+    return false;
+  }, [
+    activeTab,
+    customDrawerOpen,
+    dspDrawerOpen,
+    navHistory,
+    nowPlayingOpen,
+    queueDrawerOpen,
+    sleepModalOpen,
+    telemetryOpen,
+  ]);
+
+  // Register global Android hardware Back handler for MainActivity.java
+  useEffect(() => {
+    const win = window as unknown as { __srnHandleBack?: () => boolean };
+    win.__srnHandleBack = handleGoBack;
+    return () => {
+      delete win.__srnHandleBack;
+    };
+  }, [handleGoBack]);
+
+  // Android / browser lockscreen & notification MediaSession controls
+  useEffect(() => {
+    if (!('mediaSession' in navigator) || !currentTrack) return;
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: currentTrack.title,
+        artist: currentTrack.artist,
+        album: currentTrack.album || 'SRN Music',
+        artwork: currentTrack.coverUrl
+          ? [{ src: currentTrack.coverUrl, sizes: '512x512', type: 'image/jpeg' }]
+          : [],
+      });
+      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+    } catch {
+      // Ignore MediaMetadata errors on unsupported browsers
+    }
+  }, [currentTrack, isPlaying]);
+
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.setActionHandler('play', () => {
+        void handleTogglePlay();
+      });
+      navigator.mediaSession.setActionHandler('pause', () => {
+        void handleTogglePlay();
+      });
+      navigator.mediaSession.setActionHandler('previoustrack', () => {
+        handlePrev();
+      });
+      navigator.mediaSession.setActionHandler('nexttrack', () => {
+        advanceNext(settings.automixEnabled, true);
+      });
+      navigator.mediaSession.setActionHandler('seekto', (details) => {
+        if (typeof details.seekTime === 'number') {
+          dspPipeline.seek(details.seekTime);
+          setCurrentTime(details.seekTime);
+        }
+      });
+    } catch {
+      // Ignore unsupported MediaSession action handlers
+    }
+  }, [advanceNext, handlePrev, handleTogglePlay, settings.automixEnabled]);
+
+  const canGoBack =
+    nowPlayingOpen ||
+    queueDrawerOpen ||
+    dspDrawerOpen ||
+    customDrawerOpen ||
+    sleepModalOpen ||
+    telemetryOpen ||
+    hasSubViewBack ||
+    navHistory.length > 0 ||
+    activeTab !== 'home';
+
   const isLight = settings.theme === 'light';
   const shellBg = isLight
     ? 'text-zinc-900'
     : 'text-white';
   const sidebarBg = isLight
-    ? 'bg-white/75 border-black/10'
+    ? 'bg-white/85 border-black/10'
     : settings.theme === 'oled'
-    ? 'bg-black border-white/10'
-    : 'bg-zinc-950/60 border-white/10';
+    ? 'bg-black/95 border-white/10'
+    : 'bg-zinc-950/75 border-white/10';
 
-  const navItems: { id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-    { id: 'home', label: 'Listen Now', icon: Home },
-    { id: 'ytmusic', label: 'YT Music', icon: Youtube },
-    { id: 'search', label: 'Search', icon: Search },
-    { id: 'library', label: 'Library', icon: Library },
-    { id: 'classipod', label: 'Classipod', icon: Disc },
+  const navItems: { id: NavTab; label: string; shortLabel: string; icon: React.ComponentType<{ className?: string }> }[] = [
+    { id: 'home', label: 'Home', shortLabel: 'Home', icon: Home },
+    { id: 'ytmusic', label: 'Explore', shortLabel: 'Explore', icon: Youtube },
+    { id: 'search', label: 'Search', shortLabel: 'Search', icon: Search },
+    { id: 'library', label: 'Library', shortLabel: 'Library', icon: Library },
+    { id: 'classipod', label: 'Classipod', shortLabel: 'Pod', icon: Disc },
   ];
 
   const hasNextTrack =
@@ -1471,40 +1756,50 @@ export function App() {
 
       {/* Left Sidebar (Desktop) */}
       <aside
-        className={`relative z-20 lg:w-64 lg:h-screen lg:sticky lg:top-0 border-b lg:border-b-0 lg:border-r backdrop-blur-md flex flex-col justify-between p-4 shrink-0 ${sidebarBg}`}
+        className={`hidden lg:flex relative z-20 w-64 h-screen sticky top-0 border-r backdrop-blur-md flex-col justify-between p-4 shrink-0 ${sidebarBg}`}
       >
         <div className="space-y-5">
-          {/* Brand */}
-          <div className="flex items-center justify-between">
+          {/* Brand + Back */}
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <div
-                className="w-9 h-9 rounded-xl flex items-center justify-center shadow-lg"
+                className="w-9 h-9 rounded-xl flex items-center justify-center shadow-lg font-black text-xs tracking-tighter"
                 style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
               >
-                <Sparkles className="w-5 h-5" />
+                SRN
               </div>
               <div>
-                <div className="text-base font-bold tracking-tight">Auris</div>
+                <div className="text-base font-black tracking-tight">SRN</div>
                 <div className="text-[10px] uppercase tracking-widest opacity-55 flex items-center gap-1.5">
-                  <span>Audiophile DSP</span>
+                  <span>Pro Stream DSP</span>
                   {ytHubConnected && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="YouTube Music Connected" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="Online Music Connected" />
                   )}
                 </div>
               </div>
             </div>
+            {canGoBack && (
+              <button
+                onClick={handleGoBack}
+                className="p-2 rounded-xl bg-zinc-500/15 hover:bg-zinc-500/25 transition"
+                title="Go Back"
+                aria-label="Go Back"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+            )}
           </div>
 
           {/* Primary Nav */}
-          <nav className="grid grid-cols-5 lg:grid-cols-1 gap-1.5">
+          <nav className="flex flex-col gap-1.5">
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
               return (
                 <button
                   key={item.id}
-                  onClick={() => setActiveTab(item.id)}
-                  className={`flex items-center justify-center lg:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition ${
+                  onClick={() => navigateTab(item.id)}
+                  className={`flex items-center justify-start gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition ${
                     active ? 'shadow-sm' : 'opacity-70 hover:opacity-100 hover:bg-zinc-500/10'
                   }`}
                   style={
@@ -1514,7 +1809,7 @@ export function App() {
                   }
                 >
                   <Icon className="w-4 h-4 shrink-0" />
-                  <span className="hidden sm:inline">{item.label}</span>
+                  <span>{item.label}</span>
                 </button>
               );
             })}
@@ -1522,7 +1817,7 @@ export function App() {
         </div>
 
         {/* Utility / DSP Quick Actions */}
-        <div className="hidden lg:flex flex-col gap-2 pt-4 border-t border-zinc-500/15">
+        <div className="flex flex-col gap-2 pt-4 border-t border-zinc-500/15">
           <button
             onClick={handleStartFlow}
             className="flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold bg-zinc-500/10 hover:bg-zinc-500/15 transition"
@@ -1586,44 +1881,101 @@ export function App() {
         </div>
       </aside>
 
-      {/* Main Content Area */}
-      <main className="relative z-10 flex-1 min-w-0 px-4 sm:px-8 pt-5 pb-28">
-        {/* Mobile Quick Utility Strip */}
-        <div className="flex lg:hidden items-center justify-end gap-2 mb-4">
+      {/* Mobile & Tablet Sticky Pro Header Bar */}
+      <header
+        className={`lg:hidden sticky top-0 z-25 border-b backdrop-blur-2xl px-3.5 pt-[max(0.65rem,env(safe-area-inset-top))] pb-2.5 flex items-center justify-between gap-2 ${sidebarBg}`}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          {canGoBack && (
+            <button
+              onClick={handleGoBack}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-semibold bg-zinc-500/15 hover:bg-zinc-500/25 active:scale-95 transition shrink-0"
+              aria-label="Back"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back</span>
+            </button>
+          )}
           <button
-            onClick={() => setDspDrawerOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border border-zinc-500/20 bg-zinc-500/10"
+            onClick={() => setActiveTab('home')}
+            className="flex items-center gap-2 min-w-0"
           >
-            <Sliders className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
-            DSP
-          </button>
-          <button
-            onClick={() => setTelemetryOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border border-zinc-500/20 bg-zinc-500/10"
-          >
-            <Cpu className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
-            Signal
-          </button>
-          <button
-            onClick={() => setCustomDrawerOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border border-zinc-500/20 bg-zinc-500/10"
-          >
-            <Palette className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
-            Ink
-          </button>
-          <button
-            onClick={() => setSleepModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border border-zinc-500/20 bg-zinc-500/10"
-          >
-            <Moon className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
-            {sleepRemainingSec !== null
-              ? `${Math.floor(sleepRemainingSec / 60)}m`
-              : sleepAfterTrack
-              ? '1 Track'
-              : 'Sleep'}
+            <div
+              className="w-8 h-8 rounded-xl flex items-center justify-center shadow font-black text-[11px] tracking-tighter shrink-0"
+              style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
+            >
+              SRN
+            </div>
+            <div className="text-left leading-tight">
+              <div className="text-sm font-black tracking-tight flex items-center gap-1.5">
+                SRN
+                {ytHubConnected && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                )}
+              </div>
+              <div className="text-[9px] uppercase tracking-widest opacity-55">
+                {navItems.find((n) => n.id === activeTab)?.label ?? 'Music'}
+              </div>
+            </div>
           </button>
         </div>
 
+        <div className="flex items-center gap-1.5 shrink-0">
+          {activeTab !== 'search' && (
+            <button
+              onClick={() => navigateTab('search')}
+              className="p-2 rounded-full bg-zinc-500/10 border border-zinc-500/15"
+              title="Search Songs"
+              aria-label="Search Songs"
+            >
+              <Search className="w-3.5 h-3.5" />
+            </button>
+          )}
+          <button
+            onClick={() => setDspDrawerOpen(true)}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-semibold border transition ${
+              settings.singMode !== 'off' || settings.spatialEnabled
+                ? 'border-[var(--ink-primary)] bg-[var(--ink-primary)]/15'
+                : 'border-zinc-500/20 bg-zinc-500/10'
+            }`}
+            title="Audio DSP & Equalizer"
+          >
+            <Sliders className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
+            <span>EQ</span>
+          </button>
+          <button
+            onClick={() => setCustomDrawerOpen(true)}
+            className="p-2 rounded-full border border-zinc-500/20 bg-zinc-500/10"
+            title="Theme & Customisation"
+            aria-label="Theme"
+          >
+            <Palette className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
+          </button>
+          <button
+            onClick={() => setSleepModalOpen(true)}
+            className={`p-2 rounded-full border transition ${
+              sleepRemainingSec !== null || sleepAfterTrack
+                ? 'border-[var(--ink-primary)] bg-[var(--ink-primary)]/20'
+                : 'border-zinc-500/20 bg-zinc-500/10'
+            }`}
+            title="Sleep Timer"
+            aria-label="Sleep Timer"
+          >
+            <Moon className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
+          </button>
+          <button
+            onClick={() => setTelemetryOpen(true)}
+            className="p-2 rounded-full border border-zinc-500/20 bg-zinc-500/10"
+            title="Signal Telemetry"
+            aria-label="Signal Telemetry"
+          >
+            <Cpu className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content Area */}
+      <main className="relative z-10 flex-1 min-w-0 px-3.5 sm:px-8 pt-4 lg:pt-6 pb-40 lg:pb-28">
         <div className="max-w-6xl mx-auto space-y-6">
           {ytEmbedTarget && (
             <div className="rounded-2xl overflow-hidden border border-rose-500/30 bg-black/85 shadow-xl text-white">
@@ -1670,10 +2022,15 @@ export function App() {
               onStartFlow={handleStartFlow}
               onPlayTrack={handlePlayTrack}
               onAddToQueue={handleAddToQueue}
+              onPlayOnlineTrack={handlePlayOnlineTrack}
+              onShuffleOnlineTracks={handleShuffleOnlineTracks}
+              onAddOnlineTrackToQueue={handleAddOnlineTrackToQueue}
               onToggleLike={handleToggleLike}
               onUnbanAll={handleUnbanAll}
               onOpenCustomisation={handleOpenCustomisation}
               onUpdateFlowTuner={handleUpdateFlowTuner}
+              onOpenSearch={() => navigateTab('search')}
+              registerBackHandler={registerSubViewBack}
             />
           )}
 
@@ -1689,6 +2046,7 @@ export function App() {
               onShuffleOnlineTracks={handleShuffleOnlineTracks}
               onAddOnlineTrackToQueue={handleAddOnlineTrackToQueue}
               onToggleLike={handleToggleLike}
+              registerBackHandler={registerSubViewBack}
             />
           )}
 
@@ -1711,6 +2069,7 @@ export function App() {
               onAddOnlineTrackToQueue={handleAddOnlineTrackToQueue}
               onRemoveSearchHistory={handleRemoveSearchHistory}
               onClearSearchHistory={handleClearSearchHistory}
+              registerBackHandler={registerSubViewBack}
             />
           )}
 
@@ -1784,6 +2143,35 @@ export function App() {
         onToggleShuffle={handleToggleShuffle}
       />
 
+      {/* Pro Mobile & Tablet Bottom Navigation Dock */}
+      <nav
+        className={`lg:hidden fixed bottom-0 inset-x-0 z-30 border-t backdrop-blur-2xl px-2 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 ${sidebarBg}`}
+        aria-label="Mobile Navigation"
+      >
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              onClick={() => navigateTab(item.id)}
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10px] font-semibold transition ${
+                active ? 'text-[var(--ink-primary)]' : 'opacity-65 hover:opacity-100'
+              }`}
+            >
+              <div
+                className={`px-3 py-1 rounded-full transition ${
+                  active ? 'bg-[var(--ink-primary)]/18' : ''
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+              </div>
+              <span className="truncate max-w-full">{item.shortLabel}</span>
+            </button>
+          );
+        })}
+      </nav>
+
       {/* Full-Bleed Morphing Now Playing Overlay */}
       <NowPlayingOverlay
         isOpen={nowPlayingOpen}
@@ -1824,6 +2212,8 @@ export function App() {
         }}
         onOpenSleepTimer={() => setSleepModalOpen(true)}
         sleepTimerActive={sleepDeadlineMs !== null || sleepAfterTrack}
+        onDownloadOffline={(t) => void handleDownloadTrackOffline(t)}
+        onShareTrack={(t) => void handleShareTrack(t)}
       />
 
       {/* Up Next Queue Slide-Over Drawer */}

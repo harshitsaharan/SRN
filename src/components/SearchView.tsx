@@ -34,6 +34,7 @@ interface SearchViewProps {
   onAddOnlineTrackToQueue: (track: Track) => void;
   onRemoveSearchHistory?: (id: string) => void;
   onClearSearchHistory?: () => void;
+  registerBackHandler?: (fn: (() => boolean) | null) => void;
 }
 
 export const SearchView: React.FC<SearchViewProps> = React.memo(({
@@ -47,6 +48,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
   onAddOnlineTrackToQueue,
   onRemoveSearchHistory,
   onClearSearchHistory,
+  registerBackHandler,
 }) => {
   const [query, setQuery] = useState('');
   const [onlineResults, setOnlineResults] = useState<Track[]>([]);
@@ -58,6 +60,19 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [selectedArtist, setSelectedArtist] = useState<ArtistMatch | null>(null);
   const reqIdRef = useRef(0);
+
+  useEffect(() => {
+    if (!registerBackHandler) return;
+    if (selectedArtist) {
+      registerBackHandler(() => {
+        setSelectedArtist(null);
+        return true;
+      });
+    } else {
+      registerBackHandler(null);
+    }
+    return () => registerBackHandler(null);
+  }, [selectedArtist, registerBackHandler]);
 
   const isLight = settings.theme === 'light';
   const muted = isLight ? 'text-zinc-500' : 'text-zinc-400';

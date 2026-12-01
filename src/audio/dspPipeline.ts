@@ -67,7 +67,7 @@ export class AurisDspPipeline {
   private masterGain: GainNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
 
-  private crossfadeRafId: number | null = null;
+  private crossfadeTimerId: number | null = null;
   private isCrossfadingState = false;
   private currentDeckAGain = 1;
   private currentDeckBGain = 0;
@@ -98,7 +98,7 @@ export class AurisDspPipeline {
         }
       });
       deck.addEventListener('ended', () => {
-        if (!this.usingFallback && this.activeDeck === id && !this.isCrossfadingState) {
+        if (!this.usingFallback && this.activeDeck === id) {
           this.onDeckEnded?.();
         }
       });
@@ -416,6 +416,10 @@ export class AurisDspPipeline {
 
   public async crossfadeTo(nextAudioUrl: string, durationSeconds: number): Promise<void> {
     this.cancelCrossfade();
+    if (this.usingFallback) {
+      await this.loadAndPlay(nextAudioUrl, true);
+      return;
+    }
     const ctx = await this.ensureContext();
 
     const outgoingId = this.activeDeck;
@@ -471,11 +475,28 @@ export class AurisDspPipeline {
     }
 
     const totalMs = Math.max(1000, durationSeconds * 1000);
-    const startTime = performance.now();
+    const startTime = Date.now();
     const norm = this.loudnessNormalization ? 0.88 : 1;
 
-    const tick = (nowPerf: number) => {
-      const elapsed = nowPerf - startTime;
+    const finishCrossfade = () => {
+      outgoingEl.pause();
+      outgoingEl.currentTime = 0;
+      outgoingGain.gain.setValueAtTime(0, ctx.currentTime);
+      incomingGain.gain.setValueAtTime(norm, ctx.currentTime);
+      if (outgoingFilter && incomingFilter) {
+        outgoingFilter.type = 'lowpass';
+        outgoingFilter.frequency.setValueAtTime(20000, ctx.currentTime);
+        incomingFilter.type = 'lowpass';
+        incomingFilter.frequency.setValueAtTime(20000, ctx.currentTime);
+      }
+      this.currentDeckAGain = incomingId === 'A' ? norm : 0;
+      this.currentDeckBGain = incomingId === 'B' ? norm : 0;
+      this.cancelCrossfade();
+    };
+
+    const tick = () => {
+      if (!this.isCrossfadingState) return;
+      const elapsed = Date.now() - startTime;
       const t = Math.min(1, elapsed / totalMs);
 
       // Equal-power crossfade curve + LoudnessProcessor blend trim (1 / sqrt(inGain + outGain))
@@ -506,35 +527,25 @@ export class AurisDspPipeline {
       this.currentDeckAGain = incomingId === 'A' ? inVol : outVol;
       this.currentDeckBGain = incomingId === 'B' ? inVol : outVol;
 
-      if (t < 1 && this.isCrossfadingState) {
-        this.crossfadeRafId = requestAnimationFrame(tick);
-      } else {
-        outgoingEl.pause();
-        outgoingEl.currentTime = 0;
-        outgoingGain.gain.setValueAtTime(0, ctx.currentTime);
-        incomingGain.gain.setValueAtTime(norm, ctx.currentTime);
-        if (outgoingFilter && incomingFilter) {
-          outgoingFilter.type = 'lowpass';
-          outgoingFilter.frequency.setValueAtTime(20000, ctx.currentTime);
-          incomingFilter.type = 'lowpass';
-          incomingFilter.frequency.setValueAtTime(20000, ctx.currentTime);
-        }
-        this.currentDeckAGain = incomingId === 'A' ? norm : 0;
-        this.currentDeckBGain = incomingId === 'B' ? norm : 0;
-        this.isCrossfadingState = false;
-        this.crossfadeRafId = null;
+      if (t >= 1) {
+        finishCrossfade();
       }
     };
 
-    this.crossfadeRafId = requestAnimationFrame(tick);
+    this.crossfadeTimerId = window.setInterval(tick, 50);
   }
 
   public cancelCrossfade() {
-    if (this.crossfadeRafId !== null) {
-      cancelAnimationFrame(this.crossfadeRafId);
-      this.crossfadeRafId = null;
+    if (this.crossfadeTimerId !== null) {
+      window.clearInterval(this.crossfadeTimerId);
+      this.crossfadeTimerId = null;
     }
     this.isCrossfadingState = false;
+  }
+
+  public hasActiveSource(): boolean {
+    const el = this.usingFallback ? this.fallbackDeck : this.getActiveElement();
+    return Boolean(el.src);
   }
 
   public async play(): Promise<void> {

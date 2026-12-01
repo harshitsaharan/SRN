@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import {
+  ArrowLeft,
   Ban,
   Bot,
-  ChevronDown,
+  Check,
   Cpu,
   Download,
   Gauge,
+  HardDriveDownload,
   Headphones,
   Heart,
   ListMusic,
@@ -16,6 +18,7 @@ import {
   Play,
   Repeat,
   Repeat1,
+  Share2,
   Shuffle,
   SkipBack,
   SkipForward,
@@ -65,6 +68,8 @@ interface NowPlayingOverlayProps {
   onRefreshSmartShuffle?: () => void;
   onOpenSleepTimer?: () => void;
   sleepTimerActive?: boolean;
+  onDownloadOffline?: (track: Track) => void;
+  onShareTrack?: (track: Track) => void;
 }
 
 export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = ({
@@ -101,6 +106,8 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = ({
   onRefreshSmartShuffle,
   onOpenSleepTimer,
   sleepTimerActive = false,
+  onDownloadOffline,
+  onShareTrack,
 }) => {
   const [rightPane, setRightPane] = useState<'none' | 'lyrics' | 'queue'>('lyrics');
 
@@ -116,9 +123,9 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[35] flex flex-col bg-zinc-950 text-white overflow-hidden">
+    <div className="fixed inset-0 z-[35] flex flex-col bg-zinc-950 text-white overflow-y-auto lg:overflow-hidden">
       {/* Full-bleed blurred artwork backdrop */}
-      <div className="absolute inset-0 pointer-events-none overflow-hidden">
+      <div className="fixed inset-0 pointer-events-none overflow-hidden">
         <img
           src={track.coverUrl}
           alt=""
@@ -134,16 +141,49 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = ({
       </div>
 
       {/* Top Bar */}
-      <header className="relative z-10 flex items-center justify-between px-5 sm:px-8 py-4 shrink-0">
+      <header className="relative z-10 flex items-center justify-between px-4 sm:px-8 pt-[max(0.85rem,env(safe-area-inset-top))] pb-3 shrink-0">
         <button
           onClick={onClose}
-          className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 backdrop-blur-md text-xs font-medium transition"
+          className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/20 backdrop-blur-md text-xs font-semibold transition"
         >
-          <ChevronDown className="w-4 h-4" />
-          Minimize
+          <ArrowLeft className="w-4 h-4" />
+          Back
         </button>
 
-        <div className="flex items-center gap-2">
+        <div className="hidden md:flex items-center gap-2 text-[11px] font-bold tracking-widest uppercase opacity-70">
+          <span>SRN</span>
+          <span>•</span>
+          <span>Now Playing</span>
+        </div>
+
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          {onDownloadOffline && track.audioUrl.startsWith('http') && (
+            <button
+              onClick={() => onDownloadOffline(track)}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition ${
+                track.cachedOffline
+                  ? 'bg-emerald-500/25 text-emerald-300'
+                  : 'bg-white/10 hover:bg-white/20'
+              }`}
+              title={track.cachedOffline ? 'Saved Offline' : 'Download Song Offline'}
+            >
+              {track.cachedOffline ? (
+                <Check className="w-3.5 h-3.5" />
+              ) : (
+                <HardDriveDownload className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden sm:inline">{track.cachedOffline ? 'Saved' : 'Save'}</span>
+            </button>
+          )}
+          {onShareTrack && (
+            <button
+              onClick={() => onShareTrack(track)}
+              className="flex items-center gap-1.5 p-2 sm:px-3 sm:py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-medium transition"
+              title="Share Track"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+            </button>
+          )}
           {onOpenSleepTimer && (
             <button
               onClick={onOpenSleepTimer}
@@ -155,7 +195,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = ({
               title="Sleep Timer"
             >
               <Moon className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{sleepTimerActive ? 'Timer On' : 'Sleep'}</span>
+              <span className="hidden sm:inline">{sleepTimerActive ? 'Timer' : 'Sleep'}</span>
             </button>
           )}
           <button
@@ -164,29 +204,29 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = ({
             title="Save Cover Art"
           >
             <Download className="w-3.5 h-3.5" />
-            Save Art
+            Art
           </button>
           <button
             onClick={onOpenTelemetry}
-            className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-mono transition"
+            className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-mono transition"
             title="Inspect Signal Path & Bitrate Telemetry"
           >
             <Cpu className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
-            {track.format.split(' ')[0]} • {track.bitrateKbps} kbps
+            {track.format.split(' ')[0]} • {track.bitrateKbps}k
           </button>
           <button
             onClick={onOpenDsp}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-medium transition"
           >
             <Sliders className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
-            EQ / Pipeline
+            <span>EQ</span>
           </button>
         </div>
       </header>
 
       {/* Main Content */}
       <div
-        className={`relative z-10 flex-1 min-h-0 px-5 sm:px-10 pb-6 grid gap-6 items-center ${
+        className={`relative z-10 flex-1 lg:min-h-0 px-4 sm:px-10 pb-[max(1.5rem,env(safe-area-inset-bottom))] grid gap-6 items-center ${
           rightPane === 'none'
             ? 'grid-cols-1 max-w-xl mx-auto w-full'
             : 'grid-cols-1 lg:grid-cols-12 max-w-6xl mx-auto w-full'

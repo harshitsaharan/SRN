@@ -32,6 +32,7 @@ interface YtMusicViewProps {
   onShuffleOnlineTracks: (tracks: Track[]) => void;
   onAddOnlineTrackToQueue: (track: Track) => void;
   onToggleLike: (trackId: string) => void;
+  registerBackHandler?: (fn: (() => boolean) | null) => void;
 }
 
 const QUICK_CHIPS = [
@@ -54,6 +55,7 @@ export const YtMusicView: React.FC<YtMusicViewProps> = React.memo(({
   onShuffleOnlineTracks,
   onAddOnlineTrackToQueue,
   onToggleLike,
+  registerBackHandler,
 }) => {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Track[]>([]);
@@ -67,6 +69,19 @@ export const YtMusicView: React.FC<YtMusicViewProps> = React.memo(({
   // Selected artist discography view
   const [selectedArtist, setSelectedArtist] = useState<ArtistMatch | null>(null);
   const searchReqIdRef = useRef(0);
+
+  useEffect(() => {
+    if (!registerBackHandler) return;
+    if (selectedArtist) {
+      registerBackHandler(() => {
+        setSelectedArtist(null);
+        return true;
+      });
+    } else {
+      registerBackHandler(null);
+    }
+    return () => registerBackHandler(null);
+  }, [selectedArtist, registerBackHandler]);
 
   const isLight = settings.theme === 'light';
   const muted = isLight ? 'text-zinc-500' : 'text-zinc-400';

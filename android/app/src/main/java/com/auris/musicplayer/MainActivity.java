@@ -2,7 +2,9 @@ package com.auris.musicplayer;
 
 import android.os.Bundle;
 import android.webkit.WebSettings;
+import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
+import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -12,6 +14,7 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         configureWebViewAudio();
+        registerHardwareBackHandler();
     }
 
     @Override
@@ -29,5 +32,27 @@ public class MainActivity extends BridgeActivity {
             settings.setDomStorageEnabled(true);
             settings.setDatabaseEnabled(true);
         }
+    }
+
+    private void registerHardwareBackHandler() {
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+                if (webView == null) {
+                    moveTaskToBack(true);
+                    return;
+                }
+                webView.evaluateJavascript(
+                    "(function(){return window.__srnHandleBack ? !!window.__srnHandleBack() : false;})()",
+                    value -> {
+                        if (!"true".equals(value)) {
+                            // Minimize instead of killing process so background audio continues
+                            moveTaskToBack(true);
+                        }
+                    }
+                );
+            }
+        });
     }
 }
