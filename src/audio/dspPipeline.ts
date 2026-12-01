@@ -156,7 +156,10 @@ export class AurisDspPipeline {
   private async ensureContext(): Promise<AudioContext> {
     if (this.ctx) {
       if (this.ctx.state === 'suspended') {
-        await this.ctx.resume().catch(() => {});
+        await Promise.race([
+          this.ctx.resume().catch(() => {}),
+          new Promise<void>((r) => setTimeout(r, 80)),
+        ]);
       }
       return this.ctx;
     }
@@ -327,7 +330,10 @@ export class AurisDspPipeline {
     this.compressor.connect(ctx.destination);
 
     if (ctx.state === 'suspended') {
-      await ctx.resume().catch(() => {});
+      await Promise.race([
+        ctx.resume().catch(() => {}),
+        new Promise<void>((r) => setTimeout(r, 80)),
+      ]);
     }
 
     return ctx;
@@ -389,7 +395,22 @@ export class AurisDspPipeline {
     this.applyPlaybackProperties(active);
 
     if (autoplay) {
-      await active.play();
+      try {
+        await active.play();
+      } catch (err) {
+        if (audioUrl.startsWith('http://') || audioUrl.startsWith('https://')) {
+          this.usingFallback = true;
+          active.pause();
+          active.removeAttribute('src');
+          this.fallbackDeck.src = audioUrl;
+          this.fallbackDeck.currentTime = 0;
+          this.fallbackDeck.volume = this.muted ? 0 : this.volume;
+          this.applyPlaybackProperties(this.fallbackDeck);
+          await this.fallbackDeck.play();
+        } else {
+          throw err;
+        }
+      }
     }
   }
 
@@ -443,6 +464,9 @@ export class AurisDspPipeline {
       await incomingEl.play();
     } catch {
       this.isCrossfadingState = false;
+      if (nextAudioUrl.startsWith('http://') || nextAudioUrl.startsWith('https://')) {
+        await this.loadAndPlay(nextAudioUrl, true);
+      }
       return;
     }
 

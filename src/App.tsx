@@ -116,9 +116,9 @@ export function App() {
 
   const [ytHubConnected, setYtHubConnected] = useState<boolean>(() => {
     try {
-      return localStorage.getItem('auris_yt_connected') === 'true';
+      return localStorage.getItem('auris_yt_connected') !== 'false';
     } catch {
-      return false;
+      return true;
     }
   });
   const [ytEmbedTarget, setYtEmbedTarget] = useState<{ videoId: string; title: string } | null>(null);
@@ -495,6 +495,7 @@ export function App() {
         }
       } catch {
         setIsPlaying(false);
+        showToast(`Could not play "${track.title}" — check internet connection`);
       }
     },
     [recordPlaySession]
@@ -742,7 +743,7 @@ export function App() {
     setYtHubConnected(false);
     setYtEmbedTarget(null);
     try {
-      localStorage.removeItem('auris_yt_connected');
+      localStorage.setItem('auris_yt_connected', 'false');
     } catch {}
     showToast('Disconnected from YouTube Music');
   }, [showToast]);
