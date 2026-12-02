@@ -1,5 +1,5 @@
 import { EQ_PRESETS } from '../audio/dspPipeline';
-import { AppSettings, FlowTrackStats, SearchHistoryItem, ShelfId } from '../types/music';
+import { AppSettings, FlowTrackStats, SearchHistoryItem, ShelfId, Track } from '../types/music';
 
 const KEY_SETTINGS = 'auris_settings_v1';
 const KEY_FAVORITES = 'auris_favorites_v1';
@@ -8,6 +8,7 @@ const KEY_RECENT = 'auris_recent_v1';
 const KEY_FLOW_STATS = 'auris_flow_stats_v1';
 const KEY_OFFLINE_BUILTIN = 'auris_offline_builtin_v1';
 const KEY_SEARCH_HISTORY = 'auris_search_history_v1';
+const KEY_SAVED_ONLINE_TRACKS = 'srn_saved_online_tracks_v1';
 
 export const DEFAULT_SHELF_ORDER: ShelfId[] = ['flow', 'quickPicks', 'recent', 'stats'];
 
@@ -43,7 +44,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   muted: false,
   repeatMode: 'all',
   shuffleEnabled: true,
-  smartShuffleEnabled: true,
+  smartShuffleEnabled: false,
   clickWheelSound: true,
   aiStrictMode: false,
   listenBrainzToken: '',
@@ -133,4 +134,18 @@ export function loadSearchHistory(): SearchHistoryItem[] {
 
 export function saveSearchHistory(items: SearchHistoryItem[]): void {
   localStorage.setItem(KEY_SEARCH_HISTORY, JSON.stringify(items.slice(0, 20)));
+}
+
+export function loadSavedOnlineTracks(): Record<string, Track> {
+  const parsed = safeJsonParse<Record<string, Track>>(localStorage.getItem(KEY_SAVED_ONLINE_TRACKS), {});
+  return parsed && typeof parsed === 'object' ? parsed : {};
+}
+
+export function saveSavedOnlineTracks(map: Record<string, Track>): void {
+  try {
+    const entries = Object.entries(map).slice(-200);
+    localStorage.setItem(KEY_SAVED_ONLINE_TRACKS, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    // Ignore storage quota errors
+  }
 }

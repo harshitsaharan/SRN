@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ChevronRight,
-  Dice5,
   Flame,
   LayoutGrid,
   Loader2,
@@ -167,7 +166,6 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   const [artistTracks, setArtistTracks] = useState<Track[]>([]);
   const [artistLoading, setArtistLoading] = useState(false);
   const [activeMoodId, setActiveMoodId] = useState('all');
-  const [surpriseLoading, setSurpriseLoading] = useState(false);
 
   const isLight = settings.theme === 'light';
   const muted = isLight ? 'text-zinc-500' : 'text-zinc-400';
@@ -270,24 +268,6 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
       }
     } finally {
       setTrendingLoading(false);
-    }
-  };
-
-  const handleSurpriseMe = async () => {
-    const candidates = MOOD_CHIPS.filter((m) => m.id !== 'all');
-    const picked = candidates[Math.floor(Math.random() * candidates.length)];
-    if (!picked) return;
-    setSurpriseLoading(true);
-    setActiveMoodId(picked.id);
-    try {
-      const res = await searchOnlineCatalogPage(picked.query, 1);
-      if (res.tracks.length > 0) {
-        setTrendingTracks(res.tracks.slice(0, 24));
-        onShuffleOnlineTracks?.(res.tracks);
-        onNotify?.(`Surprise Mix: ${picked.label}`);
-      }
-    } finally {
-      setSurpriseLoading(false);
     }
   };
 
@@ -449,9 +429,9 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
 
   return (
     <div className="space-y-6 srn-fade-in">
-      {/* Daily Streak, Listening Pulse & Surprise Me Strip */}
+      {/* Daily Streak & Listening Pulse Strip */}
       <section
-        className={`rounded-3xl border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5 ${
+        className={`rounded-3xl border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${
           isLight
             ? 'bg-white/90 border-black/10 shadow-sm'
             : 'liquid-glass-pill'
@@ -475,20 +455,6 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
             <span>{favoriteIds.length} liked</span>
           </div>
         </div>
-
-        <button
-          onClick={() => void handleSurpriseMe()}
-          disabled={surpriseLoading}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full text-xs font-extrabold shadow-lg transition active:scale-95 shrink-0 disabled:opacity-60"
-          style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
-        >
-          {surpriseLoading ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : (
-            <Dice5 className="w-4 h-4" />
-          )}
-          <span>Surprise Me</span>
-        </button>
       </section>
 
       {/* Interactive One-Tap Mood Filter Strip */}

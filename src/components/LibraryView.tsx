@@ -9,6 +9,7 @@ import {
   Music,
   Play,
   Plus,
+  Shuffle,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -25,7 +26,7 @@ interface LibraryViewProps {
   settings: AppSettings;
   isImporting: boolean;
   onImportFiles: (files: FileList | File[]) => void;
-  onPlayTrackList: (trackIds: string[], startIndex: number) => void;
+  onPlayTrackList: (trackIds: string[], startIndex: number, shuffleAll?: boolean) => void;
   onAddToQueue: (trackId: string) => void;
   onToggleLike: (trackId: string) => void;
   onDeleteImportedTrack: (trackId: string) => void;
@@ -85,7 +86,9 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     ? 'bg-zinc-950 border-white/10'
     : 'bg-white/[0.05] border-white/10';
 
-  const favoriteTracks = tracks.filter((t) => favoriteIds.includes(t.id));
+  const favoriteTracks = favoriteIds
+    .map((id) => tracksById[id])
+    .filter((t): t is Track => Boolean(t));
 
   const activePlaylist =
     playlists.find((p) => p.id === selectedPlaylistId) ?? playlists[0] ?? null;
@@ -498,27 +501,42 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
           <div className="lg:col-span-8 space-y-3">
             {activePlaylist ? (
               <>
-                <div className={`rounded-2xl border p-4 flex items-center justify-between ${cardBg}`}>
-                  <div>
-                    <h3 className="text-lg font-bold">{activePlaylist.name}</h3>
-                    <p className={`text-xs ${muted}`}>{activePlaylist.trackIds.length} tracks</p>
-                  </div>
-                  <button
-                    disabled={activePlaylist.trackIds.length === 0}
-                    onClick={() => onPlayTrackList(activePlaylist.trackIds, 0)}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold disabled:opacity-40"
-                    style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                    Play Playlist
-                  </button>
-                </div>
-                {renderTrackTable(
-                  activePlaylist.trackIds
+                {(() => {
+                  const resolvedPlaylistTracks = activePlaylist.trackIds
                     .map((id) => tracksById[id])
-                    .filter((t): t is Track => Boolean(t)),
-                  activePlaylist.id
-                )}
+                    .filter((t): t is Track => Boolean(t));
+                  const resolvedPlaylistIds = resolvedPlaylistTracks.map((t) => t.id);
+                  return (
+                    <>
+                      <div className={`rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 ${cardBg}`}>
+                        <div>
+                          <h3 className="text-lg font-bold">{activePlaylist.name}</h3>
+                          <p className={`text-xs ${muted}`}>{resolvedPlaylistTracks.length} tracks</p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            disabled={resolvedPlaylistIds.length === 0}
+                            onClick={() => onPlayTrackList(resolvedPlaylistIds, 0, true)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold border border-white/15 bg-white/[0.06] hover:bg-white/[0.14] disabled:opacity-40 transition"
+                          >
+                            <Shuffle className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
+                            Shuffle
+                          </button>
+                          <button
+                            disabled={resolvedPlaylistIds.length === 0}
+                            onClick={() => onPlayTrackList(resolvedPlaylistIds, 0, false)}
+                            className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold disabled:opacity-40"
+                            style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
+                          >
+                            <Play className="w-3.5 h-3.5 fill-current" />
+                            Play Playlist
+                          </button>
+                        </div>
+                      </div>
+                      {renderTrackTable(resolvedPlaylistTracks, activePlaylist.id)}
+                    </>
+                  );
+                })()}
               </>
             ) : (
               <div className={`rounded-2xl border p-8 text-center text-sm ${cardBg} ${muted}`}>

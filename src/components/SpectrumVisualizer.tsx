@@ -28,6 +28,7 @@ export const SpectrumVisualizer: React.FC<SpectrumVisualizerProps> = ({
     let cachedPrimary = '#ff375f';
     let cachedSecondary = '#7b8cff';
     let cachedGrad: CanvasGradient | null = null;
+    let zeroSignalStreak = 0;
 
     const refreshColors = () => {
       const style = getComputedStyle(document.documentElement);
@@ -60,7 +61,13 @@ export const SpectrumVisualizer: React.FC<SpectrumVisualizerProps> = ({
     let lastDraw = 0;
 
     const render = (now = 0) => {
-      if (isPlaying && now - lastDraw < 32) {
+      // Suspend canvas drawing cleanly while backgrounded so OS background audio has zero main-thread contention
+      if (typeof document !== 'undefined' && document.hidden) {
+        rafId = 0;
+        return;
+      }
+
+      if (isPlaying && now - lastDraw < 28) {
         rafId = requestAnimationFrame(render);
         return;
       }
@@ -69,12 +76,32 @@ export const SpectrumVisualizer: React.FC<SpectrumVisualizerProps> = ({
       ctx.clearRect(0, 0, width, height);
 
       const analyser = dspPipeline.getAnalyser();
-      if (analyser && isPlaying) {
+      let hasLiveSignal = false;
+      if (analyser && isPlaying && !dspPipeline.isUsingFallbackMode()) {
         if (!freqData || freqData.length !== analyser.frequencyBinCount) {
           freqData = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
         }
         analyser.getByteFrequencyData(freqData);
+        for (let k = 0; k < Math.min(64, freqData.length); k++) {
+          if (freqData[k] > 2) {
+            hasLiveSignal = true;
+            break;
+          }
+        }
       }
+
+      if (hasLiveSignal) {
+        zeroSignalStreak = 0;
+      } else if (isPlaying) {
+        zeroSignalStreak++;
+      } else {
+        zeroSignalStreak = 0;
+      }
+
+      // Sync fallback envelope cleanly when non-CORS direct playback bypasses AnalyserNode
+      const useFallbackMotion = isPlaying && (!hasLiveSignal && (dspPipeline.isUsingFallbackMode() || zeroSignalStreak > 6));
+      const trackSec = dspPipeline.getCurrentTime();
+      const phase = now * 0.004 + trackSec * 3.1;
 
       const gap = 3;
       const barWidth = Math.max(2, (width - gap * (barCount - 1)) / barCount);
@@ -84,7 +111,7 @@ export const SpectrumVisualizer: React.FC<SpectrumVisualizerProps> = ({
 
       for (let i = 0; i < barCount; i++) {
         let mag = 0;
-        if (isPlaying && freqData && analyser) {
+        if (isPlaying && hasLiveSignal && freqData && analyser) {
           const minLog = 0;
           const maxLog = Math.log10(freqData.length * 0.65);
           const binStart = Math.floor(Math.pow(10, minLog + (i / barCount) * (maxLog - minLog)));
@@ -99,6 +126,13 @@ export const SpectrumVisualizer: React.FC<SpectrumVisualizerProps> = ({
             count++;
           }
           mag = count > 0 ? sum / count / 255 : 0;
+        } else if (useFallbackMotion) {
+          const bandNorm = i / Math.max(1, barCount - 1);
+          const bassBoost = Math.max(0.25, 1.0 - bandNorm * 0.65);
+          const waveA = Math.sin(phase * 1.15 + i * 0.55) * 0.5 + 0.5;
+          const waveB = Math.cos(phase * 1.85 - i * 0.32) * 0.5 + 0.5;
+          const beatPulse = 0.7 + 0.3 * Math.sin(phase * 0.72);
+          mag = Math.min(0.95, (0.14 + 0.62 * (waveA * 0.58 + waveB * 0.42)) * bassBoost * beatPulse);
         }
 
         const barH = Math.max(3, mag * (height - 8));
@@ -119,12 +153,20 @@ export const SpectrumVisualizer: React.FC<SpectrumVisualizerProps> = ({
       }
     };
 
+    const handleVisibility = () => {
+      if (!document.hidden && isPlaying && !rafId) {
+        rafId = requestAnimationFrame(render);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
     render();
 
     return () => {
       cancelAnimationFrame(rafId);
       ro.disconnect();
       mo.disconnect();
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [isPlaying, height, barCount]);
 

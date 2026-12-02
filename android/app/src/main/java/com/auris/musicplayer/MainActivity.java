@@ -23,6 +23,14 @@ public class MainActivity extends BridgeActivity {
         configureWebViewAudio();
     }
 
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().resumeTimers();
+        }
+    }
+
     private void configureWebViewAudio() {
         if (getBridge() != null && getBridge().getWebView() != null) {
             WebSettings settings = getBridge().getWebView().getSettings();

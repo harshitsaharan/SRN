@@ -6,10 +6,29 @@ export const EQ_LABELS = ['32', '64', '125', '250', '500', '1k', '2k', '4k', '8k
 export const EQ_PRESETS: Record<Exclude<EqPresetName, 'Custom'>, number[]> = {
   Flat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   'Bass Boost': [6.5, 5.5, 4, 2, 0.5, 0, 0, 0, 0, 0],
-  'Vocal Clarity': [-2, -1.5, -1, 0, 2.5, 4.5, 5, 3, 1.5, 0.5],
+  'Vocal Clarity': [-2.5, -2.0, -1.0, -0.5, 1.5, 3.8, 4.4, 3.4, 1.4, 0.4],
   Treble: [0, 0, 0, 0, 0, 1, 2.5, 4, 5.5, 6.5],
   Club: [5, 4.5, 2.5, 0.5, -1, 0, 2, 3.5, 4.5, 3],
 };
+
+function sanitizeEqGains(gains: number[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < EQ_FREQUENCIES.length; i++) {
+    const raw = gains[i];
+    out.push(typeof raw === 'number' && Number.isFinite(raw) ? Math.max(-12, Math.min(12, raw)) : 0);
+  }
+  return out;
+}
+
+function computePreEqHeadroomGain(gains: number[]): number {
+  let maxPositive = 0;
+  for (const g of gains) {
+    if (g > maxPositive) maxPositive = g;
+  }
+  // Automatically reserve digital headroom proportional to the highest boost so Vocal Clarity/Bass Boost never clip
+  const trimDb = -maxPositive * 0.52;
+  return Math.max(0.38, Math.min(1.0, Math.pow(10, trimDb / 20)));
+}
 
 function createImpulseResponse(ctx: AudioContext, durationSec = 1.6, decay = 3.2): AudioBuffer {
   const rate = ctx.sampleRate;
@@ -44,6 +63,7 @@ export class AurisDspPipeline {
 
   private eqNodes: BiquadFilterNode[] = [];
   private eqGains: number[] = [...EQ_PRESETS.Flat];
+  private preEqTrimGain: GainNode | null = null;
 
   // Sing Vocal Canceller Mid-Side Matrix (Original & Band-Limited 150Hz-10kHz)
   private singDryGain: GainNode | null = null;
@@ -141,6 +161,18 @@ export class AurisDspPipeline {
 
     bindEvents(this.deckA, 'A');
     bindEvents(this.deckB, 'B');
+
+    // Automatically resume AudioContext when returning to foreground or if OS temporarily suspended it during playback
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (this.ctx && (this.ctx.state === 'suspended' || (this.ctx.state as string) === 'interrupted')) {
+          const active = this.usingFallback ? this.fallbackDeck : this.getActiveElement();
+          if (active.src && !active.paused) {
+            void this.ctx.resume().catch(() => {});
+          }
+        }
+      });
+    }
   }
 
   public setCallbacks(callbacks: {
@@ -155,11 +187,9 @@ export class AurisDspPipeline {
 
   private async ensureContext(): Promise<AudioContext> {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') {
-        await Promise.race([
-          this.ctx.resume().catch(() => {}),
-          new Promise<void>((r) => setTimeout(r, 80)),
-        ]);
+      if (this.ctx.state === 'suspended' || (this.ctx.state as string) === 'interrupted') {
+        // Non-blocking resume so instant track-end (ended) transitions never hang in background
+        void this.ctx.resume().catch(() => {});
       }
       return this.ctx;
     }
@@ -172,6 +202,14 @@ export class AurisDspPipeline {
       ctx = new AudioCtx();
     }
     this.ctx = ctx;
+    ctx.onstatechange = () => {
+      if (ctx.state === 'suspended' || (ctx.state as string) === 'interrupted') {
+        const active = this.usingFallback ? this.fallbackDeck : this.getActiveElement();
+        if (active.src && !active.paused) {
+          void ctx.resume().catch(() => {});
+        }
+      }
+    };
 
     // 1. Dual-Deck Sources, Transition Filters (Automix V2) & Crossfade Gains
     this.sourceA = ctx.createMediaElementSource(this.deckA);
@@ -199,17 +237,23 @@ export class AurisDspPipeline {
     this.deckGainA.connect(preEqBus);
     this.deckGainB.connect(preEqBus);
 
-    // 2. 10-Band Parametric Equalizer (BiquadFilterNode chain)
+    // 2. Headroom-Compensated 10-Band Parametric Equalizer (BiquadFilterNode chain)
+    const sanitized = sanitizeEqGains(this.eqGains);
+    this.preEqTrimGain = ctx.createGain();
+    this.preEqTrimGain.gain.value = computePreEqHeadroomGain(sanitized);
+    preEqBus.connect(this.preEqTrimGain);
+
     this.eqNodes = EQ_FREQUENCIES.map((freq, idx) => {
       const filter = ctx.createBiquadFilter();
       filter.type = 'peaking';
       filter.frequency.value = freq;
-      filter.Q.value = 1.41;
-      filter.gain.value = this.eqGains[idx] ?? 0;
+      // Slightly broader Q on 500Hz-4kHz vocal range so Vocal Clarity sounds smooth & musical without ringing
+      filter.Q.value = idx >= 4 && idx <= 7 ? 1.1 : 1.41;
+      filter.gain.value = sanitized[idx] ?? 0;
       return filter;
     });
 
-    let eqTail: AudioNode = preEqBus;
+    let eqTail: AudioNode = this.preEqTrimGain;
     for (const node of this.eqNodes) {
       eqTail.connect(node);
       eqTail = node;
@@ -484,71 +528,91 @@ export class AurisDspPipeline {
       return;
     }
 
-    const totalMs = Math.max(1000, durationSeconds * 1000);
-    const startTime = Date.now();
+    const totalSec = Math.max(1.0, durationSeconds);
+    const totalMs = Math.round(totalSec * 1000);
     const norm = this.getNormalizedDeckGain();
+    const audioNow = ctx.currentTime;
+
+    // Schedule equal-power gain & sweep filters natively on the Web Audio hardware thread (zero setInterval jitter in background)
+    const steps = 64;
+    const outCurve = new Float32Array(steps);
+    const inCurve = new Float32Array(steps);
+    for (let i = 0; i < steps; i++) {
+      const t = i / (steps - 1);
+      const rawOut = Math.cos(t * 0.5 * Math.PI);
+      const rawIn = Math.sin(t * 0.5 * Math.PI);
+      const blendTrim = 1 / Math.sqrt(Math.max(1, rawOut + rawIn));
+      outCurve[i] = rawOut * blendTrim * norm;
+      inCurve[i] = rawIn * blendTrim * norm;
+    }
+
+    outgoingGain.gain.cancelScheduledValues(audioNow);
+    incomingGain.gain.cancelScheduledValues(audioNow);
+    try {
+      outgoingGain.gain.setValueCurveAtTime(outCurve, audioNow, totalSec);
+      incomingGain.gain.setValueCurveAtTime(inCurve, audioNow, totalSec);
+    } catch {
+      outgoingGain.gain.setValueAtTime(norm, audioNow);
+      outgoingGain.gain.linearRampToValueAtTime(0, audioNow + totalSec);
+      incomingGain.gain.setValueAtTime(0, audioNow);
+      incomingGain.gain.linearRampToValueAtTime(norm, audioNow + totalSec);
+    }
+
+    if (outgoingFilter && incomingFilter) {
+      outgoingFilter.frequency.cancelScheduledValues(audioNow);
+      incomingFilter.frequency.cancelScheduledValues(audioNow);
+      if (this.automixStyle === 'filterSweep') {
+        outgoingFilter.frequency.setValueAtTime(20000, audioNow);
+        outgoingFilter.frequency.exponentialRampToValueAtTime(420, audioNow + totalSec);
+        incomingFilter.frequency.setValueAtTime(340, audioNow);
+        incomingFilter.frequency.exponentialRampToValueAtTime(20, audioNow + totalSec);
+      } else if (this.automixStyle === 'bassSwap') {
+        outgoingFilter.frequency.setValueAtTime(20, audioNow);
+        outgoingFilter.frequency.setValueAtTime(190, audioNow + totalSec * 0.45);
+        incomingFilter.frequency.setValueAtTime(220, audioNow);
+        incomingFilter.frequency.setValueAtTime(20, audioNow + totalSec * 0.5);
+      }
+    }
+
+    this.currentDeckAGain = incomingId === 'A' ? norm : 0;
+    this.currentDeckBGain = incomingId === 'B' ? norm : 0;
 
     const finishCrossfade = () => {
       outgoingEl.pause();
       outgoingEl.currentTime = 0;
-      outgoingGain.gain.setValueAtTime(0, ctx.currentTime);
-      incomingGain.gain.setValueAtTime(norm, ctx.currentTime);
+      const doneAt = this.ctx ? this.ctx.currentTime : audioNow + totalSec;
+      outgoingGain.gain.cancelScheduledValues(doneAt);
+      incomingGain.gain.cancelScheduledValues(doneAt);
+      outgoingGain.gain.setValueAtTime(0, doneAt);
+      incomingGain.gain.setValueAtTime(norm, doneAt);
       if (outgoingFilter && incomingFilter) {
+        outgoingFilter.frequency.cancelScheduledValues(doneAt);
+        incomingFilter.frequency.cancelScheduledValues(doneAt);
         outgoingFilter.type = 'lowpass';
-        outgoingFilter.frequency.setValueAtTime(20000, ctx.currentTime);
+        outgoingFilter.frequency.setValueAtTime(20000, doneAt);
         incomingFilter.type = 'lowpass';
-        incomingFilter.frequency.setValueAtTime(20000, ctx.currentTime);
+        incomingFilter.frequency.setValueAtTime(20000, doneAt);
       }
       this.currentDeckAGain = incomingId === 'A' ? norm : 0;
       this.currentDeckBGain = incomingId === 'B' ? norm : 0;
-      this.cancelCrossfade();
+      this.crossfadeTimerId = null;
+      this.isCrossfadingState = false;
     };
 
-    const tick = () => {
-      if (!this.isCrossfadingState) return;
-      const elapsed = Date.now() - startTime;
-      const t = Math.min(1, elapsed / totalMs);
-
-      // Equal-power crossfade curve + LoudnessProcessor blend trim (1 / sqrt(inGain + outGain))
-      const rawOut = Math.cos(t * 0.5 * Math.PI);
-      const rawIn = Math.sin(t * 0.5 * Math.PI);
-      const blendTrim = 1 / Math.sqrt(Math.max(1, rawOut + rawIn));
-      const outVol = rawOut * blendTrim * norm;
-      const inVol = rawIn * blendTrim * norm;
-
-      const audioNow = ctx.currentTime;
-      outgoingGain.gain.setValueAtTime(outVol, audioNow);
-      incomingGain.gain.setValueAtTime(inVol, audioNow);
-
-      if (outgoingFilter && incomingFilter) {
-        if (this.automixStyle === 'filterSweep') {
-          // Smooth logarithmic low-pass sweep down on outgoing & high-pass open on incoming
-          const lpFreq = 20000 * Math.pow(420 / 20000, t);
-          const hpFreq = 340 * Math.pow(20 / 340, t);
-          outgoingFilter.frequency.setValueAtTime(lpFreq, audioNow);
-          incomingFilter.frequency.setValueAtTime(hpFreq, audioNow);
-        } else if (this.automixStyle === 'bassSwap') {
-          // Swap low end around midpoint (t = 0.5)
-          outgoingFilter.frequency.setValueAtTime(t >= 0.45 ? 190 : 20, audioNow);
-          incomingFilter.frequency.setValueAtTime(t >= 0.5 ? 20 : 220, audioNow);
-        }
-      }
-
-      this.currentDeckAGain = incomingId === 'A' ? inVol : outVol;
-      this.currentDeckBGain = incomingId === 'B' ? inVol : outVol;
-
-      if (t >= 1) {
-        finishCrossfade();
-      }
-    };
-
-    this.crossfadeTimerId = window.setInterval(tick, 50);
+    this.crossfadeTimerId = window.setTimeout(finishCrossfade, totalMs + 60);
   }
 
   public cancelCrossfade() {
     if (this.crossfadeTimerId !== null) {
-      window.clearInterval(this.crossfadeTimerId);
+      window.clearTimeout(this.crossfadeTimerId);
       this.crossfadeTimerId = null;
+    }
+    if (this.ctx) {
+      const now = this.ctx.currentTime;
+      this.deckGainA?.gain.cancelScheduledValues(now);
+      this.deckGainB?.gain.cancelScheduledValues(now);
+      this.deckFilterA?.frequency.cancelScheduledValues(now);
+      this.deckFilterB?.frequency.cancelScheduledValues(now);
     }
     this.isCrossfadingState = false;
   }
@@ -622,12 +686,19 @@ export class AurisDspPipeline {
   }
 
   public setEqGains(gains: number[]): void {
-    this.eqGains = gains.slice(0, 10);
+    const sanitized = sanitizeEqGains(gains);
+    this.eqGains = sanitized;
     if (this.ctx) {
       const now = this.ctx.currentTime;
+      if (this.preEqTrimGain) {
+        const trim = computePreEqHeadroomGain(sanitized);
+        this.preEqTrimGain.gain.cancelScheduledValues(now);
+        this.preEqTrimGain.gain.setTargetAtTime(trim, now, 0.025);
+      }
       this.eqNodes.forEach((node, i) => {
-        const g = Math.max(-12, Math.min(12, this.eqGains[i] ?? 0));
-        node.gain.setTargetAtTime(g, now, 0.02);
+        const g = sanitized[i] ?? 0;
+        node.gain.cancelScheduledValues(now);
+        node.gain.setTargetAtTime(g, now, 0.025);
       });
     }
   }
@@ -721,6 +792,10 @@ export class AurisDspPipeline {
 
   public getAnalyser(): AnalyserNode | null {
     return this.analyser;
+  }
+
+  public isUsingFallbackMode(): boolean {
+    return this.usingFallback;
   }
 
   public isCrossfading(): boolean {
