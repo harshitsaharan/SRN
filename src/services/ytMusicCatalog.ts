@@ -20,8 +20,28 @@ export interface CatalogSearchResult {
 
 const artistTokenById = new Map<string, string>();
 
+// In-memory resolved direct audio stream cache (with 20 min TTL for signed CDN URLs)
+const STREAM_CACHE_TTL_MS = 20 * 60 * 1000;
+const resolvedStreamCache = new Map<string, { url: string; expiresAt: number }>();
+const inFlightStreamResolutions = new Map<string, Promise<string | null>>();
+
 const MOBILE_UA =
   'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
+
+const PIPED_INSTANCES = [
+  'https://pipedapi.kavin.rocks',
+  'https://pipedapi.adminforge.de',
+  'https://pipedapi.in.projectsegfau.lt',
+  'https://api.piped.private.coffee',
+  'https://pipedapi.darkness.services',
+];
+
+const INVIDIOUS_INSTANCES = [
+  'https://inv.nadeko.net',
+  'https://invidious.fdn.fr',
+  'https://invidious.nerdvpn.de',
+  'https://yewtu.be',
+];
 
 function decodeHtmlEntities(str: string): string {
   return str
@@ -45,43 +65,104 @@ function extractPermaToken(permaUrl?: string): string | undefined {
   return parts[parts.length - 1];
 }
 
-async function fetchJioSaavnDirect(params: Record<string, string>): Promise<Record<string, unknown> | null> {
-  const qs = new URLSearchParams(params).toString();
-  const directUrl = `https://www.jiosaavn.com/api.php?${qs}`;
+function makeTimeoutSignal(timeoutMs: number, externalSignal?: AbortSignal): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  const ctrl = new AbortController();
+  const tid = setTimeout(() => ctrl.abort(), timeoutMs);
+  const onExternalAbort = () => ctrl.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      ctrl.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  return {
+    signal: ctrl.signal,
+    cleanup: () => {
+      clearTimeout(tid);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
+    },
+  };
+}
+
+async function httpGetJson<T = unknown>(
+  url: string,
+  timeoutMs = 5000,
+  externalSignal?: AbortSignal,
+  headers?: Record<string, string>
+): Promise<T | null> {
+  if (externalSignal?.aborted) return null;
 
   if (Capacitor.isNativePlatform()) {
+    let abortHandler: (() => void) | null = null;
     try {
-      const res = await CapacitorHttp.get({
-        url: directUrl,
+      const abortPromise = externalSignal
+        ? new Promise<null>((resolve) => {
+            if (externalSignal.aborted) resolve(null);
+            abortHandler = () => resolve(null);
+            externalSignal.addEventListener('abort', abortHandler, { once: true });
+          })
+        : null;
+
+      const reqPromise = CapacitorHttp.get({
+        url,
         headers: {
           'User-Agent': MOBILE_UA,
           Accept: 'application/json, text/plain, */*',
+          ...(headers ?? {}),
         },
-        connectTimeout: 7000,
-        readTimeout: 7000,
+        connectTimeout: timeoutMs,
+        readTimeout: timeoutMs,
       });
+
+      const res = abortPromise
+        ? await Promise.race([reqPromise, abortPromise])
+        : await reqPromise;
+
+      if (!res || externalSignal?.aborted) return null;
       if (res.status < 200 || res.status >= 300) return null;
       if (typeof res.data === 'string') {
-        return JSON.parse(res.data) as Record<string, unknown>;
+        return JSON.parse(res.data) as T;
       }
-      return (res.data as Record<string, unknown>) ?? null;
+      return (res.data as T) ?? null;
     } catch {
       return null;
+    } finally {
+      if (abortHandler && externalSignal) {
+        externalSignal.removeEventListener('abort', abortHandler);
+      }
     }
   }
 
-  // Browser / Vite dev proxy path
+  const { signal, cleanup } = makeTimeoutSignal(timeoutMs, externalSignal);
   try {
-    const ctrl = new AbortController();
-    const tid = setTimeout(() => ctrl.abort(), 6500);
-    const res = await fetch(`/api/saavn?${qs}`, { signal: ctrl.signal });
-    clearTimeout(tid);
+    const res = await fetch(url, { signal, headers });
     const ct = res.headers.get('content-type') || '';
-    if (!res.ok || !ct.includes('application/json')) return null;
-    return (await res.json()) as Record<string, unknown>;
+    if (!res.ok || !ct.includes('json')) return null;
+    return (await res.json()) as T;
   } catch {
     return null;
+  } finally {
+    cleanup();
   }
+}
+
+async function fetchJioSaavnDirect(
+  params: Record<string, string>,
+  externalSignal?: AbortSignal
+): Promise<Record<string, unknown> | null> {
+  const qs = new URLSearchParams(params).toString();
+  if (Capacitor.isNativePlatform()) {
+    return httpGetJson<Record<string, unknown>>(
+      `https://www.jiosaavn.com/api.php?${qs}`,
+      5500,
+      externalSignal
+    );
+  }
+  return httpGetJson<Record<string, unknown>>(`/api/saavn?${qs}`, 5500, externalSignal);
 }
 
 function mapDirectSaavnSongToTrack(
@@ -115,11 +196,9 @@ function mapDirectSaavnSongToTrack(
       String(song.primary_artists || song.singers || more?.music || 'Artist')
   );
 
-  const album = decodeHtmlEntities(
-    String(song.album || more?.album || 'Single')
-  );
+  const album = decodeHtmlEntities(String(song.album || more?.album || 'Single'));
   const rawDur = Number(song.duration || more?.duration || 0);
-  const dur = rawDur > 45 ? rawDur : 220;
+  const dur = rawDur > 30 ? rawDur : 220;
 
   const rawImg = upgradeArtworkUrl(String(song.image || ''));
   const coverUrl =
@@ -170,7 +249,7 @@ function mapLegacySaavnSongToTrack(
   const album = decodeHtmlEntities(
     typeof albumObj === 'string' ? albumObj : albumObj?.name || 'Single'
   );
-  const dur = Number(song.duration) > 45 ? Number(song.duration) : 220;
+  const dur = Number(song.duration) > 30 ? Number(song.duration) : 220;
   const imgs = Array.isArray(song.image) ? (song.image as { url?: string; link?: string }[]) : [];
   const coverUrl =
     upgradeArtworkUrl(imgs[imgs.length - 1]?.url || imgs[imgs.length - 1]?.link || '') ||
@@ -203,18 +282,23 @@ function mapLegacySaavnSongToTrack(
 async function fetchSaavnSongsPage(
   cleanQuery: string,
   page: number,
-  limit = 40
+  limit = 40,
+  signal?: AbortSignal
 ): Promise<{ tracks: Track[]; total: number }> {
-  // 1. Primary: Official JioSaavn API directly via CapacitorHttp (Android) or /api/saavn (Web Dev)
-  const direct = await fetchJioSaavnDirect({
-    __call: 'search.getResults',
-    p: String(page),
-    q: cleanQuery,
-    _format: 'json',
-    _marker: '0',
-    ctx: 'web6dot0',
-    n: String(limit),
-  });
+  if (signal?.aborted) return { tracks: [], total: 0 };
+
+  const direct = await fetchJioSaavnDirect(
+    {
+      __call: 'search.getResults',
+      p: String(page),
+      q: cleanQuery,
+      _format: 'json',
+      _marker: '0',
+      ctx: 'web6dot0',
+      n: String(limit),
+    },
+    signal
+  );
   if (direct && Array.isArray(direct.results)) {
     const total = Number(direct.total || direct.results.length || 0);
     const tracks = (direct.results as Record<string, unknown>[])
@@ -223,45 +307,42 @@ async function fetchSaavnSongsPage(
     if (tracks.length > 0) return { tracks, total };
   }
 
-  // 2. Fallback: Public wrapper mirror (for hosted static web environments without /api/saavn)
-  try {
-    const ctrl = new AbortController();
-    const tid = setTimeout(() => ctrl.abort(), 5000);
-    const res = await fetch(
-      `https://saavn.sumit.co/api/search/songs?query=${encodeURIComponent(cleanQuery)}&page=${page}&limit=${limit}`,
-      { signal: ctrl.signal }
-    );
-    clearTimeout(tid);
-    if (res.ok) {
-      const json = await res.json();
-      const list = json?.data?.results || json?.results || [];
-      const total = Number(json?.data?.total || list.length || 0);
-      if (Array.isArray(list)) {
-        const tracks = list
-          .map((song: Record<string, unknown>, idx: number) =>
-            mapLegacySaavnSongToTrack(song, idx, `${cleanQuery.slice(0, 8)}-p${page}`)
-          )
-          .filter((t): t is Track => t !== null);
-        if (tracks.length > 0) return { tracks, total };
-      }
-    }
-  } catch {
-    // ignore and fall back to Audius / YouTube
+  if (signal?.aborted) return { tracks: [], total: 0 };
+  const json = await httpGetJson<{ data?: { results?: Record<string, unknown>[]; total?: number }; results?: Record<string, unknown>[] }>(
+    `https://saavn.sumit.co/api/search/songs?query=${encodeURIComponent(cleanQuery)}&page=${page}&limit=${limit}`,
+    4500,
+    signal
+  );
+  const list = json?.data?.results || json?.results || [];
+  const total = Number(json?.data?.total || list.length || 0);
+  if (Array.isArray(list)) {
+    const tracks = list
+      .map((song, idx) => mapLegacySaavnSongToTrack(song, idx, `${cleanQuery.slice(0, 8)}-p${page}`))
+      .filter((t): t is Track => t !== null);
+    if (tracks.length > 0) return { tracks, total };
   }
 
   return { tracks: [], total: 0 };
 }
 
-export async function searchMatchingArtists(cleanQuery: string, limit = 4): Promise<ArtistMatch[]> {
-  // 1. Direct JioSaavn Artist Search
-  const direct = await fetchJioSaavnDirect({
-    __call: 'search.getArtistResults',
-    q: cleanQuery,
-    _format: 'json',
-    _marker: '0',
-    ctx: 'web6dot0',
-    n: String(limit),
-  });
+export async function searchMatchingArtists(
+  cleanQuery: string,
+  limit = 4,
+  signal?: AbortSignal
+): Promise<ArtistMatch[]> {
+  if (signal?.aborted) return [];
+
+  const direct = await fetchJioSaavnDirect(
+    {
+      __call: 'search.getArtistResults',
+      q: cleanQuery,
+      _format: 'json',
+      _marker: '0',
+      ctx: 'web6dot0',
+      n: String(limit),
+    },
+    signal
+  );
   if (direct && Array.isArray(direct.results)) {
     const mapped = (direct.results as Record<string, unknown>[])
       .filter((a) => a?.id && a?.name)
@@ -281,35 +362,26 @@ export async function searchMatchingArtists(cleanQuery: string, limit = 4): Prom
     if (mapped.length > 0) return mapped;
   }
 
-  // 2. Fallback wrapper mirror
-  try {
-    const ctrl = new AbortController();
-    const tid = setTimeout(() => ctrl.abort(), 4500);
-    const res = await fetch(
-      `https://saavn.sumit.co/api/search/artists?query=${encodeURIComponent(cleanQuery)}&limit=${limit}`,
-      { signal: ctrl.signal }
-    );
-    clearTimeout(tid);
-    if (!res.ok) return [];
-    const json = await res.json();
-    const list = json?.data?.results || [];
-    if (!Array.isArray(list)) return [];
-    return list
-      .filter((a: Record<string, unknown>) => a?.id && a?.name)
-      .map((a: Record<string, unknown>) => {
-        const imgs = Array.isArray(a.image) ? (a.image as { url?: string }[]) : [];
-        const imageUrl =
-          upgradeArtworkUrl(imgs[imgs.length - 1]?.url || '') ||
-          generateProceduralCover(String(a.name), 'Artist', { label: 'ARTIST' });
-        return {
-          id: String(a.id),
-          name: decodeHtmlEntities(String(a.name)),
-          imageUrl,
-        };
-      });
-  } catch {
-    return [];
-  }
+  const json = await httpGetJson<{ data?: { results?: Record<string, unknown>[] } }>(
+    `https://saavn.sumit.co/api/search/artists?query=${encodeURIComponent(cleanQuery)}&limit=${limit}`,
+    4000,
+    signal
+  );
+  const list = json?.data?.results || [];
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((a) => a?.id && a?.name)
+    .map((a) => {
+      const imgs = Array.isArray(a.image) ? (a.image as { url?: string }[]) : [];
+      const imageUrl =
+        upgradeArtworkUrl(imgs[imgs.length - 1]?.url || '') ||
+        generateProceduralCover(String(a.name), 'Artist', { label: 'ARTIST' });
+      return {
+        id: String(a.id),
+        name: decodeHtmlEntities(String(a.name)),
+        imageUrl,
+      };
+    });
 }
 
 export async function fetchArtistDiscographyBatch(
@@ -317,7 +389,8 @@ export async function fetchArtistDiscographyBatch(
   artistName: string,
   startPage = 0,
   batchPages = 5,
-  artistToken?: string
+  artistToken?: string,
+  signal?: AbortSignal
 ): Promise<{
   tracks: Track[];
   totalAvailable: number;
@@ -330,18 +403,21 @@ export async function fetchArtistDiscographyBatch(
   const tracks: Track[] = [];
   let totalAvailable = 0;
 
-  if (resolvedToken) {
-    const direct = await fetchJioSaavnDirect({
-      __call: 'webapi.get',
-      token: resolvedToken,
-      type: 'artist',
-      p: String(startPage),
-      n_song: '50',
-      api_version: '4',
-      _format: 'json',
-      _marker: '0',
-      ctx: 'web6dot0',
-    });
+  if (resolvedToken && !signal?.aborted) {
+    const direct = await fetchJioSaavnDirect(
+      {
+        __call: 'webapi.get',
+        token: resolvedToken,
+        type: 'artist',
+        p: String(startPage),
+        n_song: '50',
+        api_version: '4',
+        _format: 'json',
+        _marker: '0',
+        ctx: 'web6dot0',
+      },
+      signal
+    );
 
     const topSongs = Array.isArray(direct?.topSongs)
       ? (direct.topSongs as Record<string, unknown>[])
@@ -365,37 +441,18 @@ export async function fetchArtistDiscographyBatch(
     }
   }
 
-  // Fallback to paginated song search across artist catalog + Audius/YT
   const searchPage = Math.floor(startPage / Math.max(1, batchPages)) * 2 + 1;
-  const [s1, s2, audius] = await Promise.all([
-    fetchSaavnSongsPage(artistName, searchPage, 40),
-    fetchSaavnSongsPage(artistName, searchPage + 1, 40),
-    searchPage === 1 ? searchAudiusCatalog(artistName, 12) : Promise.resolve([]),
+  const [s1, s2, audius, ytGlobal] = await Promise.all([
+    fetchSaavnSongsPage(artistName, searchPage, 40, signal),
+    fetchSaavnSongsPage(artistName, searchPage + 1, 40, signal),
+    searchPage === 1 ? searchAudiusCatalog(artistName, 12, signal) : Promise.resolve([]),
+    searchPage === 1 ? searchGlobalMusicProviders(artistName, 15, signal) : Promise.resolve([]),
   ]);
 
-  for (const t of [...s1.tracks, ...s2.tracks]) {
+  for (const t of [...s1.tracks, ...s2.tracks, ...audius, ...ytGlobal]) {
     if (!seen.has(t.id)) {
       seen.add(t.id);
       tracks.push(t);
-    }
-  }
-
-  if (tracks.length < 15) {
-    for (const t of audius) {
-      if (!seen.has(t.id)) {
-        seen.add(t.id);
-        tracks.push(t);
-      }
-    }
-  }
-
-  if (tracks.length < 10 && searchPage === 1) {
-    const yt = await searchNativeOrProxyYt(artistName, 15);
-    for (const t of yt) {
-      if (!seen.has(t.id)) {
-        seen.add(t.id);
-        tracks.push(t);
-      }
     }
   }
 
@@ -410,66 +467,53 @@ export async function fetchArtistDiscographyBatch(
   };
 }
 
-async function searchAudiusCatalog(cleanQuery: string, limit = 15): Promise<Track[]> {
-  try {
-    const url = `https://discoveryprovider.audius.co/v1/tracks/search?query=${encodeURIComponent(
-      cleanQuery
-    )}&app_name=SRN`;
-    let data: { data?: Record<string, unknown>[] } | null = null;
-
-    if (Capacitor.isNativePlatform()) {
-      const res = await CapacitorHttp.get({ url, connectTimeout: 5500, readTimeout: 5500 });
-      if (res.status >= 200 && res.status < 300) {
-        data = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
-      }
-    } else {
-      const ctrl = new AbortController();
-      const tid = setTimeout(() => ctrl.abort(), 5000);
-      const res = await fetch(url, { signal: ctrl.signal });
-      clearTimeout(tid);
-      if (res.ok) data = await res.json();
-    }
-
-    const items = Array.isArray(data?.data) ? data.data : [];
-    return items
-      .filter((item) => item?.id && item?.title && Number(item?.duration || 0) > 30)
-      .slice(0, limit)
-      .map((item): Track => {
-        const id = String(item.id);
-        const title = String(item.title);
-        const user = item.user as { name?: string } | undefined;
-        const artist = String(user?.name || 'Audius Artist');
-        const artwork = item.artwork as { '480x480'?: string; '150x150'?: string } | undefined;
-        const dur = Number(item.duration) || 200;
-        return {
-          id: `audius-${id}`,
-          title,
-          artist,
-          album: String(item.genre || 'Audius Stream'),
-          genre: String(item.genre || 'Online Stream'),
-          duration: dur,
-          bitrateKbps: 320,
-          sampleRate: 44100,
-          channels: 2,
-          fileSizeBytes: Math.round((320 * 1000 * dur) / 8),
-          format: 'MP3 / Stream',
-          coverUrl:
-            artwork?.['480x480'] ||
-            artwork?.['150x150'] ||
-            generateProceduralCover(title, artist, { label: 'AUDIUS' }),
-          audioUrl: `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(id)}/stream?app_name=SRN`,
-          rawLrc: '',
-          lyrics: [],
-          isBuiltIn: false,
-          cachedOffline: false,
-          addedAt: Date.now(),
-          sourceTier: 'ytmusic',
-          sourceLabel: 'Audius Full Stream',
-        };
-      });
-  } catch {
-    return [];
-  }
+async function searchAudiusCatalog(
+  cleanQuery: string,
+  limit = 15,
+  signal?: AbortSignal
+): Promise<Track[]> {
+  if (signal?.aborted) return [];
+  const url = `https://discoveryprovider.audius.co/v1/tracks/search?query=${encodeURIComponent(
+    cleanQuery
+  )}&app_name=SRN`;
+  const data = await httpGetJson<{ data?: Record<string, unknown>[] }>(url, 4500, signal);
+  const items = Array.isArray(data?.data) ? data.data : [];
+  return items
+    .filter((item) => item?.id && item?.title && Number(item?.duration || 0) > 35)
+    .slice(0, limit)
+    .map((item): Track => {
+      const id = String(item.id);
+      const title = String(item.title);
+      const user = item.user as { name?: string } | undefined;
+      const artist = String(user?.name || 'Audius Artist');
+      const artwork = item.artwork as { '480x480'?: string; '150x150'?: string } | undefined;
+      const dur = Number(item.duration) || 200;
+      return {
+        id: `audius-${id}`,
+        title,
+        artist,
+        album: String(item.genre || 'Global Stream'),
+        genre: String(item.genre || 'Online Stream'),
+        duration: dur,
+        bitrateKbps: 320,
+        sampleRate: 44100,
+        channels: 2,
+        fileSizeBytes: Math.round((320 * 1000 * dur) / 8),
+        format: 'MP3 / Stream',
+        coverUrl:
+          artwork?.['480x480'] ||
+          artwork?.['150x150'] ||
+          generateProceduralCover(title, artist, { label: 'AUDIUS' }),
+        audioUrl: `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(id)}/stream?app_name=SRN`,
+        rawLrc: '',
+        lyrics: [],
+        isBuiltIn: false,
+        cachedOffline: false,
+        addedAt: Date.now(),
+        sourceTier: 'ytmusic',
+        sourceLabel: 'Global Full Stream',
+      };
+    });
 }
 
 function parseDurationText(text?: string): number {
@@ -481,7 +525,162 @@ function parseDurationText(text?: string): number {
   return 225;
 }
 
-async function searchNativeOrProxyYt(cleanQuery: string, limit: number): Promise<Track[]> {
+function extractVideoIdFromUrl(urlStr?: string): string {
+  if (!urlStr) return '';
+  const vMatch = urlStr.match(/[?&]v=([a-zA-Z0-9_-]{11})/);
+  if (vMatch) return vMatch[1];
+  const shortMatch = urlStr.match(/\/([a-zA-Z0-9_-]{11})(?:$|[/?#])/);
+  return shortMatch ? shortMatch[1] : '';
+}
+
+function makeYtGlobalTrack(params: {
+  videoId: string;
+  title: string;
+  artist: string;
+  duration: number;
+  thumbnail: string;
+  sourceLabel?: string;
+}): Track {
+  const dur = params.duration > 40 ? params.duration : 225;
+  return {
+    id: `yt-${params.videoId}`,
+    title: params.title,
+    artist: params.artist,
+    album: 'Global Music Catalog',
+    genre: 'Worldwide',
+    duration: dur,
+    bitrateKbps: 256,
+    sampleRate: 48000,
+    channels: 2,
+    fileSizeBytes: Math.round((256 * 1000 * dur) / 8),
+    format: 'Global Stream AAC',
+    coverUrl:
+      params.thumbnail ||
+      generateProceduralCover(params.title, params.artist, { label: 'GLOBAL' }),
+    audioUrl: '',
+    ytVideoId: params.videoId,
+    rawLrc: '',
+    lyrics: [],
+    isBuiltIn: false,
+    cachedOffline: false,
+    addedAt: Date.now(),
+    sourceTier: 'ytmusic',
+    sourceLabel: params.sourceLabel || 'Global Full Song',
+  };
+}
+
+/**
+ * Queries Piped public music search API across resilient instances for full global coverage
+ * (English, K-Pop, Latin, Hindi, Punjabi, J-Pop, Arabic, Afrobeats, etc.).
+ */
+async function searchPipedCatalog(
+  cleanQuery: string,
+  limit = 16,
+  signal?: AbortSignal
+): Promise<Track[]> {
+  if (signal?.aborted) return [];
+
+  for (const instance of PIPED_INSTANCES.slice(0, 3)) {
+    if (signal?.aborted) return [];
+    const data = await httpGetJson<{
+      items?: {
+        url?: string;
+        title?: string;
+        uploaderName?: string;
+        thumbnail?: string;
+        duration?: number;
+        type?: string;
+      }[];
+    }>(
+      `${instance}/search?q=${encodeURIComponent(cleanQuery)}&filter=music_songs`,
+      3600,
+      signal
+    );
+
+    const items = Array.isArray(data?.items) ? data.items : [];
+    const tracks: Track[] = [];
+    for (const item of items) {
+      if (item.type && item.type !== 'stream') continue;
+      const videoId = extractVideoIdFromUrl(item.url);
+      if (!videoId) continue;
+      const dur = Number(item.duration || 0);
+      if (dur > 0 && dur < 40) continue;
+      tracks.push(
+        makeYtGlobalTrack({
+          videoId,
+          title: item.title || cleanQuery,
+          artist: item.uploaderName || 'Global Artist',
+          duration: dur || 220,
+          thumbnail: item.thumbnail || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+          sourceLabel: 'Global Music HD',
+        })
+      );
+      if (tracks.length >= limit) break;
+    }
+    if (tracks.length > 0) return tracks;
+  }
+  return [];
+}
+
+/**
+ * Invidious public search fallback across instances.
+ */
+async function searchInvidiousCatalog(
+  cleanQuery: string,
+  limit = 14,
+  signal?: AbortSignal
+): Promise<Track[]> {
+  if (signal?.aborted) return [];
+
+  for (const instance of INVIDIOUS_INSTANCES.slice(0, 2)) {
+    if (signal?.aborted) return [];
+    const list = await httpGetJson<
+      {
+        type?: string;
+        videoId?: string;
+        title?: string;
+        author?: string;
+        lengthSeconds?: number;
+        videoThumbnails?: { url?: string }[];
+      }[]
+    >(
+      `${instance}/api/v1/search?q=${encodeURIComponent(`${cleanQuery} audio`)}&type=video`,
+      3600,
+      signal
+    );
+
+    if (!Array.isArray(list)) continue;
+    const tracks: Track[] = [];
+    for (const item of list) {
+      if (!item.videoId) continue;
+      const dur = Number(item.lengthSeconds || 0);
+      if (dur > 0 && dur < 40) continue;
+      const thumb =
+        item.videoThumbnails?.[0]?.url ||
+        `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg`;
+      tracks.push(
+        makeYtGlobalTrack({
+          videoId: item.videoId,
+          title: item.title || cleanQuery,
+          artist: item.author || 'Global Artist',
+          duration: dur || 220,
+          thumbnail: thumb,
+          sourceLabel: 'Worldwide Stream',
+        })
+      );
+      if (tracks.length >= limit) break;
+    }
+    if (tracks.length > 0) return tracks;
+  }
+  return [];
+}
+
+async function searchNativeOrProxyYt(
+  cleanQuery: string,
+  limit: number,
+  signal?: AbortSignal
+): Promise<Track[]> {
+  if (signal?.aborted) return [];
   try {
     if (Capacitor.isNativePlatform()) {
       const ytUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
@@ -494,9 +693,10 @@ async function searchNativeOrProxyYt(cleanQuery: string, limit: number): Promise
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
           'Accept-Language': 'en-US,en;q=0.9',
         },
-        connectTimeout: 6000,
-        readTimeout: 6000,
+        connectTimeout: 4500,
+        readTimeout: 4500,
       });
+      if (signal?.aborted) return [];
       const html = typeof res.data === 'string' ? res.data : '';
       const match = html.match(/var ytInitialData = (\{.*?\});<\/script>/);
       if (!match) return [];
@@ -514,134 +714,284 @@ async function searchNativeOrProxyYt(cleanQuery: string, limit: number): Promise
           const artist =
             v.ownerText?.runs?.map((r: { text?: string }) => r.text || '').join('') || 'YouTube Music';
           const duration = parseDurationText(v.lengthText?.simpleText);
-          if (duration < 45) continue;
+          if (duration < 40) continue;
           const thumbs = v.thumbnail?.thumbnails || [];
           const thumbnail =
             thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`;
-          tracks.push({
-            id: `yt-${v.videoId}`,
-            title,
-            artist,
-            album: 'YouTube Music',
-            genre: 'YouTube Music',
-            duration,
-            bitrateKbps: 256,
-            sampleRate: 48000,
-            channels: 2,
-            fileSizeBytes: Math.round((256 * 1000 * duration) / 8),
-            format: 'YT Music Full Song',
-            coverUrl: thumbnail,
-            audioUrl: '',
-            ytVideoId: v.videoId,
-            rawLrc: '',
-            lyrics: [],
-            isBuiltIn: false,
-            cachedOffline: false,
-            addedAt: Date.now(),
-            sourceTier: 'ytmusic',
-            sourceLabel: 'YouTube Music Full Song',
-          });
+          tracks.push(
+            makeYtGlobalTrack({
+              videoId: v.videoId,
+              title,
+              artist,
+              duration,
+              thumbnail,
+              sourceLabel: 'YouTube Music Full Song',
+            })
+          );
           if (tracks.length >= limit) return tracks;
         }
       }
       return tracks;
     }
 
-    const ctrl = new AbortController();
-    const tid = setTimeout(() => ctrl.abort(), 5000);
-    const res = await fetch(
-      `/api/yt-search?q=${encodeURIComponent(cleanQuery)}&limit=${limit}`,
-      { signal: ctrl.signal }
-    );
-    clearTimeout(tid);
-    const ct = res.headers.get('content-type') || '';
-    if (!res.ok || !ct.includes('application/json')) return [];
-    const data = await res.json();
+    const data = await httpGetJson<{
+      items?: {
+        videoId: string;
+        title: string;
+        artist: string;
+        duration: number;
+        thumbnail: string;
+      }[];
+    }>(`/api/yt-search?q=${encodeURIComponent(cleanQuery)}&limit=${limit}`, 4500, signal);
     const items = Array.isArray(data?.items) ? data.items : [];
-    return items.map((item: {
-      videoId: string;
-      title: string;
-      artist: string;
-      duration: number;
-      thumbnail: string;
-    }): Track => {
-      const dur = Number(item.duration) > 45 ? Number(item.duration) : 225;
-      return {
-        id: `yt-${item.videoId}`,
+    return items.map((item) =>
+      makeYtGlobalTrack({
+        videoId: item.videoId,
         title: item.title,
         artist: item.artist,
-        album: 'YouTube Music',
-        genre: 'YouTube Music',
-        duration: dur,
-        bitrateKbps: 256,
-        sampleRate: 48000,
-        channels: 2,
-        fileSizeBytes: Math.round((256 * 1000 * dur) / 8),
-        format: 'YT Music Full Song',
-        coverUrl:
-          item.thumbnail ||
-          generateProceduralCover(item.title, item.artist, { label: 'YT MUSIC' }),
-        audioUrl: '',
-        ytVideoId: item.videoId,
-        rawLrc: '',
-        lyrics: [],
-        isBuiltIn: false,
-        cachedOffline: false,
-        addedAt: Date.now(),
-        sourceTier: 'ytmusic',
+        duration: Number(item.duration) || 225,
+        thumbnail: item.thumbnail,
         sourceLabel: 'YouTube Music Full Song',
-      };
-    });
+      })
+    );
   } catch {
     return [];
   }
 }
 
+async function searchGlobalMusicProviders(
+  cleanQuery: string,
+  limit = 16,
+  signal?: AbortSignal
+): Promise<Track[]> {
+  if (signal?.aborted) return [];
+  const piped = await searchPipedCatalog(cleanQuery, limit, signal);
+  if (piped.length > 0) return piped;
+  if (signal?.aborted) return [];
+  const nativeYt = await searchNativeOrProxyYt(cleanQuery, limit, signal);
+  if (nativeYt.length > 0) return nativeYt;
+  if (signal?.aborted) return [];
+  return searchInvidiousCatalog(cleanQuery, limit, signal);
+}
+
 /**
- * Fetches 2 paginated batches (up to 80 full-length 320kbps tracks per call) + matching Artists.
- * Uses direct JioSaavn API via CapacitorHttp on Android APK (and /api/saavn proxy on web dev),
- * with Audius & YouTube fallbacks.
+ * Resolves a playable direct audio URL for any track across multi-provider fallback endpoints
+ * (cached direct CDN -> Piped audioStreams -> Invidious adaptiveFormats), supporting AbortSignal.
+ */
+export async function resolveTrackStreamUrl(
+  track: Track,
+  signal?: AbortSignal
+): Promise<string | null> {
+  if (track.audioUrl) return track.audioUrl;
+  const videoId = track.ytVideoId;
+  if (!videoId) return null;
+
+  const cached = resolvedStreamCache.get(videoId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.url;
+  }
+
+  // Deduplicate concurrent resolutions for the same videoId
+  const existingPromise = inFlightStreamResolutions.get(videoId);
+  if (existingPromise) {
+    if (!signal) return existingPromise;
+    return new Promise<string | null>((resolve) => {
+      if (signal.aborted) {
+        resolve(null);
+        return;
+      }
+      const onAbort = () => resolve(null);
+      signal.addEventListener('abort', onAbort, { once: true });
+      existingPromise.then((url) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(signal.aborted ? null : url);
+      });
+    });
+  }
+
+  const task = (async (): Promise<string | null> => {
+    // 1. Failover across Piped public /streams/:videoId endpoints
+    for (const instance of PIPED_INSTANCES) {
+      if (signal?.aborted) return null;
+      const data = await httpGetJson<{
+        audioStreams?: {
+          url?: string;
+          mimeType?: string;
+          bitrate?: number;
+          audioTrackLocale?: string;
+        }[];
+      }>(`${instance}/streams/${encodeURIComponent(videoId)}`, 3600, signal);
+
+      const streams = Array.isArray(data?.audioStreams) ? data.audioStreams : [];
+      if (streams.length === 0) continue;
+
+      const sorted = [...streams]
+        .filter((s) => Boolean(s.url))
+        .sort((a, b) => {
+          const aMp4 = (a.mimeType || '').includes('mp4') ? 1 : 0;
+          const bMp4 = (b.mimeType || '').includes('mp4') ? 1 : 0;
+          if (aMp4 !== bMp4) return bMp4 - aMp4;
+          return (b.bitrate || 0) - (a.bitrate || 0);
+        });
+
+      const bestUrl = sorted[0]?.url;
+      if (bestUrl) {
+        resolvedStreamCache.set(videoId, {
+          url: bestUrl,
+          expiresAt: Date.now() + STREAM_CACHE_TTL_MS,
+        });
+        return bestUrl;
+      }
+    }
+
+    // 2. Failover across Invidious public /api/v1/videos/:videoId endpoints
+    for (const instance of INVIDIOUS_INSTANCES) {
+      if (signal?.aborted) return null;
+      const data = await httpGetJson<{
+        adaptiveFormats?: {
+          url?: string;
+          type?: string;
+          bitrate?: string | number;
+        }[];
+      }>(`${instance}/api/v1/videos/${encodeURIComponent(videoId)}`, 3600, signal);
+
+      const formats = Array.isArray(data?.adaptiveFormats) ? data.adaptiveFormats : [];
+      const audioOnly = formats
+        .filter((f) => Boolean(f.url) && (f.type || '').startsWith('audio/'))
+        .sort((a, b) => {
+          const aMp4 = (a.type || '').includes('audio/mp4') ? 1 : 0;
+          const bMp4 = (b.type || '').includes('audio/mp4') ? 1 : 0;
+          if (aMp4 !== bMp4) return bMp4 - aMp4;
+          return Number(b.bitrate || 0) - Number(a.bitrate || 0);
+        });
+
+      const bestUrl = audioOnly[0]?.url;
+      if (bestUrl) {
+        resolvedStreamCache.set(videoId, {
+          url: bestUrl,
+          expiresAt: Date.now() + STREAM_CACHE_TTL_MS,
+        });
+        return bestUrl;
+      }
+    }
+
+    return null;
+  })().finally(() => {
+    inFlightStreamResolutions.delete(videoId);
+  });
+
+  inFlightStreamResolutions.set(videoId, task);
+  return task;
+}
+
+/**
+ * Pre-fetches and caches the upcoming track's direct audio stream URL without decoding audio yet.
+ */
+export async function prefetchTrackStream(
+  track: Track | undefined,
+  signal?: AbortSignal
+): Promise<string | null> {
+  if (!track || track.isBuiltIn || signal?.aborted) return null;
+  if (track.audioUrl) return track.audioUrl;
+  if (!track.ytVideoId) return null;
+  return resolveTrackStreamUrl(track, signal);
+}
+
+/**
+ * Fallback lookup if a stream URL expires or returns an HTTP decode error:
+ * finds an alternate playable source by searching title + artist across providers.
+ */
+export async function resolveAlternateTrackStream(
+  track: Track,
+  signal?: AbortSignal
+): Promise<string | null> {
+  if (signal?.aborted) return null;
+  const query = `${track.title} ${track.artist}`.trim();
+  const [saavn, globalList] = await Promise.all([
+    fetchSaavnSongsPage(query, 1, 6, signal),
+    searchGlobalMusicProviders(query, 6, signal),
+  ]);
+  for (const cand of [...saavn.tracks, ...globalList]) {
+    if (signal?.aborted) return null;
+    if (cand.id === track.id) continue;
+    if (cand.audioUrl && cand.audioUrl !== track.audioUrl) return cand.audioUrl;
+    if (cand.ytVideoId && cand.ytVideoId !== track.ytVideoId) {
+      const resolved = await resolveTrackStreamUrl(cand, signal);
+      if (resolved) return resolved;
+    }
+  }
+  return null;
+}
+
+function normalizeTitleKey(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/\(.*?\)|\[.*?\]/g, '')
+    .replace(/[^a-z0-9\u0900-\u097F\u0A00-\u0A7F\uAC00-\uD7AF\u3040-\u30FF\s]/g, '')
+    .trim();
+}
+
+function scoreTrackRelevance(track: Track, queryLower: string): number {
+  const t = track.title.toLowerCase();
+  const a = track.artist.toLowerCase();
+  let score = 0;
+  if (t === queryLower) score += 100;
+  else if (t.startsWith(queryLower)) score += 60;
+  else if (t.includes(queryLower)) score += 38;
+  if (a.includes(queryLower)) score += 30;
+  const tokens = queryLower.split(/\s+/).filter((w) => w.length >= 2);
+  for (const tok of tokens) {
+    if (t.includes(tok)) score += 14;
+    if (a.includes(tok)) score += 10;
+  }
+  // Prefer direct pre-resolved high-bitrate audio slightly on ties
+  if (track.audioUrl && track.bitrateKbps >= 256) score += 8;
+  return score;
+}
+
+/**
+ * Searches worldwide music across JioSaavn 320k, Piped/YouTube Music, Invidious, and Audius in parallel,
+ * merging and ranking tracks across all languages and regions.
  */
 export async function searchOnlineCatalogPage(
   rawQuery: string,
-  startPage = 1
+  startPage = 1,
+  signal?: AbortSignal
 ): Promise<CatalogSearchResult> {
-  const cleanQuery = rawQuery.trim() || 'Arijit Singh Hits';
+  const cleanQuery = rawQuery.trim() || 'Global Top Hits';
+  const queryLower = cleanQuery.toLowerCase();
 
-  const [p1, p2, artists] = await Promise.all([
-    fetchSaavnSongsPage(cleanQuery, startPage, 40),
-    fetchSaavnSongsPage(cleanQuery, startPage + 1, 40),
-    startPage === 1 ? searchMatchingArtists(cleanQuery, 4) : Promise.resolve([]),
+  const [p1, p2, artists, globalTracks, audiusTracks] = await Promise.all([
+    fetchSaavnSongsPage(cleanQuery, startPage, 35, signal),
+    startPage === 1 ? fetchSaavnSongsPage(cleanQuery, startPage + 1, 25, signal) : Promise.resolve({ tracks: [], total: 0 }),
+    startPage === 1 ? searchMatchingArtists(cleanQuery, 4, signal) : Promise.resolve([]),
+    startPage === 1 ? searchGlobalMusicProviders(cleanQuery, 18, signal) : Promise.resolve([]),
+    startPage === 1 ? searchAudiusCatalog(cleanQuery, 10, signal) : Promise.resolve([]),
   ]);
 
-  const seen = new Set<string>();
-  const tracks: Track[] = [];
-  for (const t of [...p1.tracks, ...p2.tracks]) {
-    if (!seen.has(t.id)) {
-      seen.add(t.id);
-      tracks.push(t);
-    }
+  const seenIds = new Set<string>();
+  const seenKeys = new Set<string>();
+  const combined: Track[] = [];
+
+  // Interleave top global + regional hits and score relevance so international & Hindi/Punjabi queries both rank accurately
+  const rawPool = [...p1.tracks, ...globalTracks, ...p2.tracks, ...audiusTracks];
+  for (const t of rawPool) {
+    if (seenIds.has(t.id)) continue;
+    const dedupeKey = `${normalizeTitleKey(t.title)}::${normalizeTitleKey(t.artist).split(' ')[0] || ''}`;
+    if (dedupeKey.length > 4 && seenKeys.has(dedupeKey)) continue;
+    seenIds.add(t.id);
+    if (dedupeKey.length > 4) seenKeys.add(dedupeKey);
+    combined.push(t);
   }
 
-  if (tracks.length < 15 && startPage === 1) {
-    const [audius, ytList] = await Promise.all([
-      searchAudiusCatalog(cleanQuery, 15),
-      searchNativeOrProxyYt(cleanQuery, 10),
-    ]);
-    for (const t of [...audius, ...ytList]) {
-      if (!seen.has(t.id)) {
-        seen.add(t.id);
-        tracks.push(t);
-      }
-    }
-  }
+  combined.sort((a, b) => scoreTrackRelevance(b, queryLower) - scoreTrackRelevance(a, queryLower));
 
-  const totalAvailable = Math.max(p1.total, p2.total, tracks.length);
-  const nextPage = startPage + 2;
-  const hasMore = p1.tracks.length > 0 && p2.tracks.length > 0 && (nextPage - 1) * 40 < totalAvailable;
+  const totalAvailable = Math.max(p1.total, p2.total, combined.length);
+  const nextPage = startPage === 1 ? 3 : startPage + 1;
+  const hasMore = p1.tracks.length > 0 && (nextPage - 1) * 35 < totalAvailable;
 
   return {
-    tracks,
+    tracks: combined,
     totalAvailable,
     artists,
     nextPage,
@@ -649,17 +999,13 @@ export async function searchOnlineCatalogPage(
   };
 }
 
-export async function searchOnlineCatalog(rawQuery: string, limit = 40): Promise<Track[]> {
-  const res = await searchOnlineCatalogPage(rawQuery, 1);
+export async function searchOnlineCatalog(
+  rawQuery: string,
+  limit = 40,
+  signal?: AbortSignal
+): Promise<Track[]> {
+  const res = await searchOnlineCatalogPage(rawQuery, 1, signal);
   return res.tracks.slice(0, limit);
-}
-
-function normalizeTitleKey(title: string): string {
-  return title
-    .toLowerCase()
-    .replace(/\(.*?\)|\[.*?\]/g, '')
-    .replace(/[^a-z0-9\s]/g, '')
-    .trim();
 }
 
 /**
@@ -670,7 +1016,8 @@ export async function fetchSmartShuffleRecommendations(
   seedTrack: Track,
   excludeIds: Set<string>,
   excludeTitles: Set<string>,
-  limit = 6
+  limit = 6,
+  signal?: AbortSignal
 ): Promise<Track[]> {
   const primaryArtist =
     seedTrack.artist
@@ -680,37 +1027,34 @@ export async function fetchSmartShuffleRecommendations(
 
   const cleanAlbum =
     seedTrack.album &&
-    !['Single', 'YouTube Music', 'Imported Collection', 'Online Stream'].includes(seedTrack.album)
+    !['Single', 'YouTube Music', 'Global Music Catalog', 'Imported Collection', 'Online Stream'].includes(
+      seedTrack.album
+    )
       ? seedTrack.album
       : '';
 
   const queries: string[] = [];
-  if (seedTrack.isBuiltIn) {
-    queries.push(`${seedTrack.genre} chill mix`);
-    queries.push(`${seedTrack.genre} instrumental`);
+  if (primaryArtist && primaryArtist !== 'Local Library') {
+    queries.push(`${primaryArtist} hits`);
+  }
+  if (cleanAlbum) {
+    queries.push(`${cleanAlbum} ${primaryArtist}`);
   } else {
-    if (primaryArtist && primaryArtist !== 'Local Library') {
-      queries.push(`${primaryArtist} hits`);
-    }
-    if (cleanAlbum) {
-      queries.push(`${cleanAlbum} ${primaryArtist}`);
-    } else {
-      const shortTitle = normalizeTitleKey(seedTrack.title).split(' ').slice(0, 3).join(' ');
-      queries.push(`${shortTitle} ${primaryArtist} romantic chill`.trim());
-    }
+    const shortTitle = normalizeTitleKey(seedTrack.title).split(' ').slice(0, 3).join(' ');
+    queries.push(`${shortTitle} ${primaryArtist}`.trim());
   }
 
   const batches = await Promise.all(
-    queries.map((q) => fetchSaavnSongsPage(q, 1, 20).then((r) => r.tracks))
+    queries.map((q) => fetchSaavnSongsPage(q, 1, 18, signal).then((r) => r.tracks))
   );
 
   let pool = batches.flat();
-  if (pool.length < 3) {
-    const [audius, fallbackYt] = await Promise.all([
-      searchAudiusCatalog(queries[0] || seedTrack.title, limit),
-      searchNativeOrProxyYt(queries[0] || seedTrack.title, limit),
+  if (pool.length < 4 && !signal?.aborted) {
+    const [audius, globalRes] = await Promise.all([
+      searchAudiusCatalog(queries[0] || seedTrack.title, limit, signal),
+      searchGlobalMusicProviders(queries[0] || seedTrack.title, limit, signal),
     ]);
-    pool = [...pool, ...audius, ...fallbackYt];
+    pool = [...pool, ...audius, ...globalRes];
   }
 
   const seenIds = new Set<string>(excludeIds);

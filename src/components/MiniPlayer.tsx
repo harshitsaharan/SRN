@@ -1,10 +1,11 @@
 import React from 'react';
-import { FastForward, Pause, Play } from 'lucide-react';
+import { FastForward, Loader2, Pause, Play } from 'lucide-react';
 import { AppSettings, Track } from '../types/music';
 
 interface MiniPlayerProps {
   track: Track | null;
   isPlaying: boolean;
+  isBuffering?: boolean;
   currentTime: number;
   duration: number;
   isLiked: boolean;
@@ -22,6 +23,7 @@ interface MiniPlayerProps {
 export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
   track,
   isPlaying,
+  isBuffering = false,
   currentTime,
   duration,
   settings,
@@ -82,10 +84,12 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               onClick={onTogglePlay}
-              className="p-2 rounded-full hover:bg-white/10 active:scale-90 transition"
+              className="p-2 rounded-full hover:bg-white/10 active:scale-90 transition relative"
               aria-label={isPlaying ? 'Pause' : 'Play'}
             >
-              {isPlaying ? (
+              {isBuffering ? (
+                <Loader2 className="w-5 h-5 animate-spin text-[var(--ink-primary)]" />
+              ) : isPlaying ? (
                 <Pause className="w-5 h-5 fill-current" />
               ) : (
                 <Play className="w-5 h-5 fill-current ml-0.5" />

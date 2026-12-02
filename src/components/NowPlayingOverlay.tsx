@@ -46,6 +46,7 @@ interface NowPlayingOverlayProps {
   currentIndex: number;
   flowActive: boolean;
   isPlaying: boolean;
+  isBuffering?: boolean;
   currentTime: number;
   duration: number;
   isLiked: boolean;
@@ -87,6 +88,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
   currentIndex,
   flowActive,
   isPlaying,
+  isBuffering = false,
   currentTime,
   duration,
   isLiked,
@@ -491,11 +493,13 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
 
             <button
               onClick={onTogglePlay}
-              className="w-14 h-14 rounded-full flex items-center justify-center shadow-2xl transition transform active:scale-95"
+              className="relative w-14 h-14 rounded-full flex items-center justify-center shadow-2xl transition transform active:scale-95"
               style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
               aria-label={isPlaying ? 'Pause' : 'Play'}
             >
-              {isPlaying ? (
+              {isBuffering ? (
+                <Loader2 className="w-6 h-6 animate-spin" />
+              ) : isPlaying ? (
                 <Pause className="w-6 h-6 fill-current" />
               ) : (
                 <Play className="w-6 h-6 fill-current ml-0.5" />

@@ -1,18 +1,21 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
   ArrowLeft,
   ChevronRight,
   Flame,
+  Globe,
   LayoutGrid,
   Loader2,
   MoreVertical,
   Music,
   Play,
   Plus,
+  Search,
   Shuffle,
   Sparkles,
   User,
+  X,
 } from 'lucide-react';
 import {
   ArtistMatch,
@@ -163,12 +166,21 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   favoriteArtists = [],
 }) => {
   const [trendingTracks, setTrendingTracks] = useState<Track[]>([]);
-  const [trendingLoading, setTrendingLoading] = useState(true);
+  const [trendingLoading, setTrendingLoading] = useState(false);
   const [recentsGridMode, setRecentsGridMode] = useState(false);
   const [selectedArtist, setSelectedArtist] = useState<ArtistMatch | null>(null);
   const [artistTracks, setArtistTracks] = useState<Track[]>([]);
   const [artistLoading, setArtistLoading] = useState(false);
   const [activeMoodId, setActiveMoodId] = useState('all');
+
+  // First-time clean empty state inline global search
+  const [emptySearchQuery, setEmptySearchQuery] = useState('');
+  const [emptySearchResults, setEmptySearchResults] = useState<Track[]>([]);
+  const [emptySearchLoading, setEmptySearchLoading] = useState(false);
+  const homeFetchAbortRef = useRef<AbortController | null>(null);
+
+  const isFirstTimeEmpty =
+    tracks.length === 0 && recentIds.length === 0 && !currentTrackId;
 
   const isLight = settings.theme === 'light';
   const muted = isLight ? 'text-zinc-500' : 'text-zinc-400';
@@ -206,24 +218,59 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   }, [favoriteArtists]);
 
   useEffect(() => {
-    let active = true;
+    // Keep clean zero-preloaded state on first-time launch with no saved session
+    if (isFirstTimeEmpty) {
+      setTrendingTracks([]);
+      setTrendingLoading(false);
+      return;
+    }
+    const controller = new AbortController();
     setTrendingLoading(true);
     const seedQuery =
       favoriteArtists.length > 0
         ? `${favoriteArtists.slice(0, 2).join(' ')} Hits`
-        : 'Trending Bollywood Punjabi Hits';
-    searchOnlineCatalogPage(seedQuery, 1)
+        : 'Global Top Hits';
+    searchOnlineCatalogPage(seedQuery, 1, controller.signal)
       .then((res) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setTrendingTracks(res.tracks.slice(0, 24));
       })
       .finally(() => {
-        if (active) setTrendingLoading(false);
+        if (!controller.signal.aborted) setTrendingLoading(false);
       });
     return () => {
-      active = false;
+      controller.abort();
     };
-  }, [favoriteArtists.join('|')]);
+  }, [isFirstTimeEmpty, favoriteArtists.join('|')]);
+
+  // Live debounced global search inside the clean first-time empty state
+  useEffect(() => {
+    if (!isFirstTimeEmpty) return;
+    const clean = emptySearchQuery.trim();
+    if (!clean) {
+      setEmptySearchResults([]);
+      setEmptySearchLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setEmptySearchLoading(true);
+      try {
+        const res = await searchOnlineCatalogPage(clean, 1, controller.signal);
+        if (!controller.signal.aborted) {
+          setEmptySearchResults(res.tracks);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setEmptySearchLoading(false);
+        }
+      }
+    }, 260);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isFirstTimeEmpty, emptySearchQuery]);
 
   const { totalPlays, totalMinutes } = useMemo(() => {
     let plays = 0;
@@ -246,35 +293,46 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   const greeting = useMemo(() => getTimeGreeting(), []);
 
   const handleLoadStation = async (query: string, label?: string) => {
+    homeFetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    homeFetchAbortRef.current = controller;
     setTrendingLoading(true);
     try {
-      const res = await searchOnlineCatalogPage(query, 1);
+      const res = await searchOnlineCatalogPage(query, 1, controller.signal);
+      if (controller.signal.aborted) return;
       setTrendingTracks(res.tracks.slice(0, 24));
       if (res.tracks.length > 0 && onShuffleOnlineTracks) {
         onShuffleOnlineTracks(res.tracks);
         if (label) onNotify?.(`Playing ${label} mix`);
       }
     } finally {
-      setTrendingLoading(false);
+      if (!controller.signal.aborted) setTrendingLoading(false);
     }
   };
 
   const handleSelectMood = async (mood: (typeof MOOD_CHIPS)[number]) => {
+    homeFetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    homeFetchAbortRef.current = controller;
     setActiveMoodId(mood.id);
     setTrendingLoading(true);
     try {
-      const res = await searchOnlineCatalogPage(mood.query, 1);
+      const res = await searchOnlineCatalogPage(mood.query, 1, controller.signal);
+      if (controller.signal.aborted) return;
       setTrendingTracks(res.tracks.slice(0, 24));
       if (mood.id !== 'all' && res.tracks.length > 0 && onShuffleOnlineTracks) {
         onShuffleOnlineTracks(res.tracks);
         onNotify?.(`${mood.label} mix loaded`);
       }
     } finally {
-      setTrendingLoading(false);
+      if (!controller.signal.aborted) setTrendingLoading(false);
     }
   };
 
   const handleOpenSpotlightArtist = async (artistName: string) => {
+    homeFetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    homeFetchAbortRef.current = controller;
     setArtistLoading(true);
     setSelectedArtist({
       id: `spot-${artistName}`,
@@ -283,7 +341,8 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
     });
     setArtistTracks([]);
     try {
-      const res = await searchOnlineCatalogPage(artistName, 1);
+      const res = await searchOnlineCatalogPage(artistName, 1, controller.signal);
+      if (controller.signal.aborted) return;
       const matched = res.artists[0];
       if (matched) {
         setSelectedArtist(matched);
@@ -292,14 +351,16 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           matched.name,
           0,
           3,
-          matched.token
+          matched.token,
+          controller.signal
         );
+        if (controller.signal.aborted) return;
         setArtistTracks(batch.tracks.length > 0 ? batch.tracks : res.tracks);
       } else {
         setArtistTracks(res.tracks);
       }
     } finally {
-      setArtistLoading(false);
+      if (!controller.signal.aborted) setArtistLoading(false);
     }
   };
 
@@ -437,6 +498,131 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
               );
             })}
           </div>
+        )}
+      </div>
+    );
+  }
+
+  if (isFirstTimeEmpty) {
+    return (
+      <div className="space-y-6 srn-fade-in">
+        {/* Clean First-Time Empty State with Active Global Search Bar */}
+        <section
+          className={`rounded-3xl border p-6 sm:p-8 space-y-5 text-center ${
+            isLight ? 'bg-white/95 border-black/10 shadow-lg' : 'liquid-glass-sheet srn-shimmer-card'
+          }`}
+        >
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider bg-[var(--ink-primary)]/15 text-[var(--ink-primary)] border border-[var(--ink-primary)]/25 mx-auto">
+            <Globe className="w-3.5 h-3.5" />
+            <span>Worldwide Music Player</span>
+          </div>
+
+          <div className="space-y-1.5 max-w-md mx-auto">
+            <h2 className="text-2xl sm:text-3xl font-black tracking-tight">
+              Search any song in the world to start playing
+            </h2>
+            <p className={`text-xs sm:text-sm ${muted}`}>
+              Hindi, Punjabi, English, K-Pop, Latin &amp; global full-length tracks — zero clutter, ready when you are.
+            </p>
+          </div>
+
+          {/* Active Search Bar */}
+          <div className="relative max-w-xl mx-auto">
+            <Search className={`w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 ${muted}`} />
+            <input
+              type="text"
+              autoFocus
+              value={emptySearchQuery}
+              onChange={(e) => setEmptySearchQuery(e.target.value)}
+              placeholder="Search song, artist, lyrics worldwide..."
+              className={`w-full pl-11 pr-10 py-3.5 rounded-full border text-sm font-semibold outline-none transition focus:ring-2 focus:ring-[var(--ink-primary)] ${
+                isLight
+                  ? 'bg-zinc-100 border-black/10 text-zinc-900 placeholder:text-zinc-500'
+                  : 'bg-black/45 border-white/20 text-white placeholder:text-zinc-400'
+              }`}
+            />
+            {emptySearchQuery && (
+              <button
+                onClick={() => setEmptySearchQuery('')}
+                className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 rounded-full hover:bg-white/10"
+                aria-label="Clear search"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          {/* Quick Language / Global Starters (only trigger search when clicked) */}
+          {!emptySearchQuery.trim() && (
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              {['Arijit Singh', 'The Weeknd', 'Diljit Dosanjh', 'BTS', 'Bad Bunny', 'Taylor Swift'].map(
+                (tag) => (
+                  <button
+                    key={tag}
+                    onClick={() => setEmptySearchQuery(tag)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition srn-card-interactive ${
+                      isLight
+                        ? 'border-black/10 bg-zinc-100 hover:bg-zinc-200 text-zinc-800'
+                        : 'border-white/15 bg-white/[0.06] hover:bg-white/[0.14] text-white/85'
+                    }`}
+                  >
+                    {tag}
+                  </button>
+                )
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* Live Search Results from Worldwide Catalog */}
+        {emptySearchQuery.trim() && (
+          <section className="space-y-3 srn-fade-in">
+            {emptySearchLoading ? (
+              <div className="flex items-center justify-center py-10 gap-2 text-sm opacity-75">
+                <Loader2 className="w-5 h-5 animate-spin text-[var(--ink-primary)]" />
+                Searching global music catalog...
+              </div>
+            ) : emptySearchResults.length === 0 ? (
+              <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-center text-xs opacity-70">
+                No tracks found for &ldquo;{emptySearchQuery}&rdquo;. Try another song or artist name.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                {emptySearchResults.slice(0, 24).map((track) => (
+                  <div
+                    key={track.id}
+                    className={`rounded-2xl p-2.5 flex items-center gap-3 border transition ${cardBg}`}
+                  >
+                    <button
+                      onClick={() => onPlayOnlineTrack?.(track, emptySearchResults)}
+                      className="flex items-center gap-3 min-w-0 flex-1 text-left"
+                    >
+                      <img
+                        src={track.coverUrl}
+                        alt={track.title}
+                        className="w-12 h-12 rounded-xl object-cover shrink-0 shadow"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-bold truncate">{track.title}</div>
+                        <div className={`text-xs truncate ${muted}`}>
+                          {track.artist} • {formatTime(track.duration)}
+                        </div>
+                      </div>
+                    </button>
+                    {onAddOnlineTrackToQueue && (
+                      <button
+                        onClick={() => onAddOnlineTrackToQueue(track)}
+                        className="p-2 rounded-full opacity-70 hover:opacity-100 hover:bg-white/10 shrink-0"
+                        title="Add to Queue"
+                      >
+                        <Plus className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
         )}
       </div>
     );

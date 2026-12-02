@@ -20,7 +20,6 @@ import {
   Youtube,
 } from 'lucide-react';
 import { dspPipeline } from './audio/dspPipeline';
-import { ensureDemoTrackAudioUrl, generateDemoTracks } from './audio/synthEngine';
 import { AudioPipelineDrawer } from './components/AudioPipelineDrawer';
 import { ClassipodView } from './components/ClassipodView';
 import { CustomisationDrawer } from './components/CustomisationDrawer';
@@ -37,7 +36,12 @@ import { UserProfile, WelcomeLoginPage, saveProfileToRegistry } from './componen
 import { YtMusicView } from './components/YtMusicView';
 import { fetchRealLyricsForTrack } from './services/lyricsService';
 import { submitListenBrainz } from './services/listenBrainz';
-import { fetchSmartShuffleRecommendations } from './services/ytMusicCatalog';
+import {
+  fetchSmartShuffleRecommendations,
+  prefetchTrackStream,
+  resolveAlternateTrackStream,
+  resolveTrackStreamUrl,
+} from './services/ytMusicCatalog';
 import {
   deleteStoredTrack,
   loadFolders,
@@ -122,6 +126,7 @@ export function App() {
   const [queueIds, setQueueIds] = useState<string[]>([]);
   const [currentIndex, setCurrentIndex] = useState<number>(-1);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
 
@@ -250,6 +255,8 @@ export function App() {
   const resolvedMediaArtworkRef = useRef<string>('');
   const pendingSecondsRef = useRef<Record<string, number>>({});
   const lastStatsFlushRef = useRef<number>(Date.now());
+  const playbackAbortRef = useRef<AbortController | null>(null);
+  const playbackSeqRef = useRef<number>(0);
 
   const persistCurrentPlaybackState = useCallback((explicitTime?: number) => {
     const {
@@ -336,12 +343,10 @@ export function App() {
     return () => clearInterval(tid);
   }, [sleepDeadlineMs, showToast]);
 
-  // Initialize demo WAV tracks + persisted IndexedDB library
+  // Initialize persisted IndexedDB library & restore saved session if returning user (clean empty state for first-time users)
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const demo = generateDemoTracks();
-
       let imported: Track[] = [];
       let savedPlaylists: Playlist[] = [];
       let savedFolders: CustomFolder[] = [];
@@ -357,23 +362,10 @@ export function App() {
       }
 
       if (!mounted) return;
-      const merged = [...demo, ...imported];
-      setTracks(merged);
-
-      if (savedPlaylists.length === 0) {
-        const starterPlaylist: Playlist = {
-          id: 'pl-audiophile-reference',
-          name: 'Audiophile Reference',
-          trackIds: demo.map((t) => t.id),
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-        };
-        setPlaylists([starterPlaylist]);
-        void saveAllPlaylists([starterPlaylist]).catch(() => {});
-      } else {
-        setPlaylists(savedPlaylists);
-      }
-
+      // Exclude any legacy built-in demo tracks from starter state
+      const userImported = imported.filter((t) => !t.isBuiltIn);
+      setTracks(userImported);
+      setPlaylists(savedPlaylists);
       setFolders(savedFolders);
 
       const savedPlayback = loadPlaybackState();
@@ -386,7 +378,7 @@ export function App() {
       }
 
       const fullMap: Record<string, Track> = { ...restoredOnlineTracks };
-      for (const t of merged) fullMap[t.id] = t;
+      for (const t of userImported) fullMap[t.id] = t;
       stateRef.current.tracksById = fullMap;
 
       if (savedPlayback && savedPlayback.queueIds.length > 0) {
@@ -415,23 +407,20 @@ export function App() {
           setDuration(restoredTrack?.duration ?? 0);
 
           if (restoredTrack) {
-            let prepUrl = restoredTrack.audioUrl;
-            if (!prepUrl && restoredTrack.isBuiltIn) {
-              const synth = ensureDemoTrackAudioUrl(restoredTrack.id);
-              if (synth) prepUrl = synth.audioUrl;
-            }
-            if (prepUrl) {
-              dspPipeline.prepareTrack(prepUrl, resumeSec);
+            if (restoredTrack.audioUrl) {
+              dspPipeline.prepareTrack(restoredTrack.audioUrl, resumeSec);
+            } else if (restoredTrack.ytVideoId) {
+              void resolveTrackStreamUrl(restoredTrack).then((url) => {
+                if (mounted && url) {
+                  const updatedTrack = { ...restoredTrack, audioUrl: url };
+                  setOnlineTracksMap((prev) => ({ ...prev, [restoredTrack.id]: updatedTrack }));
+                  stateRef.current.tracksById[restoredTrack.id] = updatedTrack;
+                  dspPipeline.prepareTrack(url, resumeSec);
+                }
+              });
             }
           }
-          return;
         }
-      }
-
-      if (merged.length > 0) {
-        setQueueIds(merged.map((t) => t.id));
-        setCurrentIndex(0);
-        setDuration(merged[0].duration);
       }
     })();
 
@@ -601,6 +590,14 @@ export function App() {
         return;
       }
 
+      // Immediately abort any pending stream resolution or download from previous rapid skips
+      playbackAbortRef.current?.abort();
+      const controller = new AbortController();
+      playbackAbortRef.current = controller;
+      const seq = ++playbackSeqRef.current;
+      const isStale = () => controller.signal.aborted || seq !== playbackSeqRef.current;
+
+      // Optimistic UI update: immediately show title, artwork, reset/resume timestamp & loading state
       crossfadeTriggeredForIndexRef.current = -1;
       lastTimeTickRef.current = 0;
       scrobbledTrackRef.current = null;
@@ -611,6 +608,8 @@ export function App() {
       setCurrentTime(seekAfterLoad ?? 0);
       setDuration(track.duration);
       setIsPlaying(true);
+      setIsBuffering(!track.audioUrl || !track.audioUrl.startsWith('blob:'));
+      setYtEmbedTarget(null);
       persistCurrentPlaybackState(seekAfterLoad ?? 0);
       recordPlaySession(track.id, 0, true);
 
@@ -618,7 +617,21 @@ export function App() {
         void submitListenBrainz(cfg.listenBrainzToken, track, 'playing_now');
       }
 
-      if (track.ytVideoId && !track.audioUrl) {
+      let resolvedUrl = track.audioUrl;
+      if (!resolvedUrl && track.ytVideoId) {
+        resolvedUrl = (await resolveTrackStreamUrl(track, controller.signal)) ?? '';
+        if (isStale()) return;
+        if (resolvedUrl) {
+          const updatedTrack = { ...track, audioUrl: resolvedUrl };
+          setOnlineTracksMap((prev) => ({ ...prev, [track.id]: updatedTrack }));
+          stateRef.current.tracksById[track.id] = updatedTrack;
+        }
+      }
+
+      // Clean fallback to embedded YT stream only if direct audio extractors are unavailable on this network
+      if (!resolvedUrl && track.ytVideoId) {
+        if (isStale()) return;
+        setIsBuffering(false);
         dspPipeline.stopAll();
         setYtEmbedTarget({
           videoId: track.ytVideoId,
@@ -627,26 +640,15 @@ export function App() {
         return;
       }
 
-      setYtEmbedTarget(null);
-      let resolvedUrl = track.audioUrl;
-      if (!resolvedUrl && track.isBuiltIn) {
-        const synth = ensureDemoTrackAudioUrl(track.id);
-        if (synth) {
-          resolvedUrl = synth.audioUrl;
-          track.audioUrl = synth.audioUrl;
-          track.fileSizeBytes = synth.sizeBytes;
-          setTracks((prev) =>
-            prev.map((t) =>
-              t.id === track.id
-                ? { ...t, audioUrl: synth.audioUrl, fileSizeBytes: synth.sizeBytes }
-                : t
-            )
-          );
-        }
+      if (!resolvedUrl) {
+        if (isStale()) return;
+        resolvedUrl = (await resolveAlternateTrackStream(track, controller.signal)) ?? '';
+        if (isStale()) return;
       }
 
       if (!resolvedUrl) {
-        if (retryCount < 4 && idx + 1 < q.length) {
+        setIsBuffering(false);
+        if (retryCount < 3 && idx + 1 < q.length) {
           void playAtQueueIndex(idx + 1, false, undefined, retryCount + 1);
           return;
         }
@@ -657,16 +659,49 @@ export function App() {
 
       try {
         if (useCrossfade && cfg.automixEnabled) {
-          await dspPipeline.crossfadeTo(resolvedUrl, cfg.automixDuration);
+          await dspPipeline.crossfadeTo(resolvedUrl, cfg.automixDuration, controller.signal);
         } else {
-          await dspPipeline.loadAndPlay(resolvedUrl, true);
+          await dspPipeline.loadAndPlay(resolvedUrl, true, controller.signal);
         }
+        if (isStale()) return;
+        setIsBuffering(false);
         if (seekAfterLoad !== undefined && seekAfterLoad > 0) {
           dspPipeline.seek(seekAfterLoad);
           setCurrentTime(seekAfterLoad);
         }
       } catch {
-        if (retryCount < 4 && idx + 1 < q.length) {
+        if (isStale()) return;
+        // Try alternate multi-provider stream URL before giving up on track
+        const alternateUrl = await resolveAlternateTrackStream(track, controller.signal);
+        if (isStale()) return;
+        if (alternateUrl) {
+          try {
+            const updatedTrack = { ...track, audioUrl: alternateUrl };
+            setOnlineTracksMap((prev) => ({ ...prev, [track.id]: updatedTrack }));
+            stateRef.current.tracksById[track.id] = updatedTrack;
+            await dspPipeline.loadAndPlay(alternateUrl, true, controller.signal);
+            if (isStale()) return;
+            setIsBuffering(false);
+            if (seekAfterLoad !== undefined && seekAfterLoad > 0) {
+              dspPipeline.seek(seekAfterLoad);
+              setCurrentTime(seekAfterLoad);
+            }
+            return;
+          } catch {
+            if (isStale()) return;
+          }
+        }
+        if (track.ytVideoId) {
+          setIsBuffering(false);
+          dspPipeline.stopAll();
+          setYtEmbedTarget({
+            videoId: track.ytVideoId,
+            title: `${track.title} — ${track.artist}`,
+          });
+          return;
+        }
+        setIsBuffering(false);
+        if (retryCount < 3 && idx + 1 < q.length) {
           showToast(`Skipping "${track.title}" — playing next track`);
           void playAtQueueIndex(idx + 1, false, undefined, retryCount + 1);
           return;
@@ -675,8 +710,39 @@ export function App() {
         showToast(`Could not play "${track.title}" — check internet connection`);
       }
     },
-    [recordPlaySession, showToast]
+    [persistCurrentPlaybackState, recordPlaySession, showToast]
   );
+
+  // Pre-fetch & cache upcoming track stream URL while current song plays for near-instant Next skips
+  useEffect(() => {
+    if (currentIndex < 0 || queueIds.length === 0) return;
+    const nextIdx =
+      currentIndex + 1 < queueIds.length
+        ? currentIndex + 1
+        : settings.repeatMode === 'all' && queueIds.length > 1
+        ? 0
+        : -1;
+    if (nextIdx < 0) return;
+    const nextTrack = tracksById[queueIds[nextIdx]];
+    if (!nextTrack || nextTrack.audioUrl || !nextTrack.ytVideoId) return;
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void prefetchTrackStream(nextTrack, controller.signal).then((url) => {
+        if (controller.signal.aborted || !url) return;
+        setOnlineTracksMap((prev) => {
+          const existing = prev[nextTrack.id] ?? nextTrack;
+          if (existing.audioUrl === url) return prev;
+          return { ...prev, [nextTrack.id]: { ...existing, audioUrl: url } };
+        });
+      });
+    }, 500);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [currentIndex, queueIds, settings.repeatMode, tracksById]);
 
   const advanceNext = useCallback(
     (useCrossfade = false, isManualSkip = false) => {
@@ -961,9 +1027,14 @@ export function App() {
         }
       },
       onEnded: () => {
+        setIsBuffering(false);
         advanceNext(false, false);
       },
+      onBufferingChange: (buf) => {
+        setIsBuffering(buf);
+      },
       onError: (err) => {
+        setIsBuffering(false);
         showToast(err);
         const { queueIds: q, currentIndex: idx } = stateRef.current;
         if (idx >= 0 && idx + 1 < q.length) {
@@ -1302,7 +1373,12 @@ export function App() {
   const handleStartFlow = useCallback(() => {
     const ranked = buildFlowRanking();
     if (ranked.length === 0) {
-      showToast('All tracks are banned — reset banned tracks to start Flow.');
+      if (stateRef.current.tracks.length === 0) {
+        showToast('Search any song in the world first to build your Flow Mix!');
+        navigateTab('search');
+      } else {
+        showToast('All tracks are banned — reset banned tracks to start Flow.');
+      }
       return;
     }
     setFlowActive(true);
@@ -1312,7 +1388,7 @@ export function App() {
     stateRef.current.queueIds = ranked;
     void playAtQueueIndex(0, false);
     showToast(`Flow Mix started with ${ranked.length} adaptive tracks`);
-  }, [buildFlowRanking, playAtQueueIndex, showToast]);
+  }, [buildFlowRanking, navigateTab, playAtQueueIndex, showToast]);
 
   const persistOnlineTrackMeta = useCallback((trackId: string) => {
     const t = stateRef.current.tracksById[trackId];
@@ -1566,7 +1642,7 @@ export function App() {
   );
 
   // Playlists CRUD
-  const handleCreatePlaylist = useCallback((name: string) => {
+  const handleCreatePlaylist = useCallback((name: string): string => {
     const pl: Playlist = {
       id: `pl-${safeUuid()}`,
       name,
@@ -1579,6 +1655,7 @@ export function App() {
       void saveAllPlaylists(next).catch(() => {});
       return next;
     });
+    return pl.id;
   }, []);
 
   const handleRenamePlaylist = useCallback((id: string, name: string) => {
@@ -1612,6 +1689,27 @@ export function App() {
       showToast('Added track to playlist');
     },
     [persistOnlineTrackMeta, showToast]
+  );
+
+  const handleAddOnlineTrackToPlaylist = useCallback(
+    (playlistId: string, track: Track) => {
+      setOnlineTracksMap((prev) => ({ ...prev, [track.id]: track }));
+      stateRef.current.tracksById = { ...stateRef.current.tracksById, [track.id]: track };
+      const saved = loadSavedOnlineTracks();
+      saved[track.id] = track;
+      saveSavedOnlineTracks(saved);
+      setPlaylists((prev) => {
+        const next = prev.map((p) =>
+          p.id === playlistId && !p.trackIds.includes(track.id)
+            ? { ...p, trackIds: [...p.trackIds, track.id], updatedAt: Date.now() }
+            : p
+        );
+        void saveAllPlaylists(next).catch(() => {});
+        return next;
+      });
+      showToast(`Added "${track.title}" to playlist`);
+    },
+    [showToast]
   );
 
   const handleRemoveTrackFromPlaylist = useCallback((playlistId: string, trackId: string) => {
@@ -2704,6 +2802,7 @@ export function App() {
           {activeTab === 'search' && (
             <SearchView
               tracks={tracks}
+              playlists={playlists}
               settings={settings}
               ytHubConnected={ytHubConnected}
               searchHistory={searchHistory}
@@ -2718,6 +2817,9 @@ export function App() {
                 handlePlayOnlineTrack(track, ctx);
               }}
               onAddOnlineTrackToQueue={handleAddOnlineTrackToQueue}
+              onAddTrackToPlaylist={handleAddTrackToPlaylist}
+              onAddOnlineTrackToPlaylist={handleAddOnlineTrackToPlaylist}
+              onCreatePlaylist={handleCreatePlaylist}
               onDownloadTrack={handleDownloadSong}
               onRemoveSearchHistory={handleRemoveSearchHistory}
               onClearSearchHistory={handleClearSearchHistory}
@@ -2781,6 +2883,7 @@ export function App() {
       <MiniPlayer
         track={currentTrack}
         isPlaying={isPlaying}
+        isBuffering={isBuffering}
         currentTime={currentTime}
         duration={duration}
         isLiked={currentTrack ? favoriteIds.includes(currentTrack.id) : false}
@@ -2844,6 +2947,7 @@ export function App() {
         currentIndex={currentIndex}
         flowActive={flowActive}
         isPlaying={isPlaying}
+        isBuffering={isBuffering}
         currentTime={currentTime}
         duration={duration}
         isLiked={currentTrack ? favoriteIds.includes(currentTrack.id) : false}
@@ -2985,9 +3089,9 @@ export function App() {
         automixDuration={settings.automixDuration}
       />
 
-      {/* Toast Notification */}
+      {/* Toast Notification (Respects safe-area-inset-top & punch-hole/Dynamic Island) */}
       {toastMsg && (
-        <div className="fixed top-5 right-5 z-50 flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-zinc-900/95 text-white border border-white/15 shadow-2xl backdrop-blur-xl text-xs font-medium srn-toast-in">
+        <div className="fixed top-[max(4rem,calc(env(safe-area-inset-top)+1rem))] left-3.5 right-3.5 sm:left-auto sm:right-5 sm:max-w-sm ml-auto z-50 flex items-center justify-between gap-2 px-4 py-2.5 rounded-2xl bg-zinc-900/95 text-white border border-white/15 shadow-2xl backdrop-blur-xl text-xs font-medium srn-toast-in">
           <span>{toastMsg}</span>
           <button onClick={() => setToastMsg(null)} className="opacity-60 hover:opacity-100">
             <X className="w-3.5 h-3.5" />

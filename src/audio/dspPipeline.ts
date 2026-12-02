@@ -100,6 +100,8 @@ export class SrnDspPipeline {
   private onDeckTimeUpdate?: (time: number, duration: number) => void;
   private onDeckEnded?: () => void;
   private onDeckError?: (err: string) => void;
+  private onBufferingChange?: (buffering: boolean) => void;
+  private loadSeq = 0;
 
   constructor() {
     this.deckA = new Audio();
@@ -107,9 +109,9 @@ export class SrnDspPipeline {
     this.fallbackDeck = new Audio();
     this.deckA.crossOrigin = 'anonymous';
     this.deckB.crossOrigin = 'anonymous';
-    this.deckA.preload = 'auto';
-    this.deckB.preload = 'auto';
-    this.fallbackDeck.preload = 'auto';
+    this.deckA.preload = 'metadata';
+    this.deckB.preload = 'none';
+    this.fallbackDeck.preload = 'none';
 
     const syncNativeMediaState = (state: 'playing' | 'paused') => {
       if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
@@ -122,6 +124,21 @@ export class SrnDspPipeline {
     };
 
     const bindEvents = (deck: HTMLAudioElement, id: 'A' | 'B') => {
+      deck.addEventListener('waiting', () => {
+        if (!this.usingFallback && this.activeDeck === id && deck.src) {
+          this.onBufferingChange?.(true);
+        }
+      });
+      deck.addEventListener('canplay', () => {
+        if (!this.usingFallback && this.activeDeck === id) {
+          this.onBufferingChange?.(false);
+        }
+      });
+      deck.addEventListener('playing', () => {
+        if (!this.usingFallback && this.activeDeck === id) {
+          this.onBufferingChange?.(false);
+        }
+      });
       deck.addEventListener('play', () => {
         if (!this.usingFallback && this.activeDeck === id) {
           syncNativeMediaState('playing');
@@ -129,6 +146,7 @@ export class SrnDspPipeline {
       });
       deck.addEventListener('pause', () => {
         if (!this.usingFallback && this.activeDeck === id && !this.isCrossfadingState) {
+          this.onBufferingChange?.(false);
           syncNativeMediaState('paused');
         }
       });
@@ -139,6 +157,7 @@ export class SrnDspPipeline {
       });
       deck.addEventListener('ended', () => {
         if (!this.usingFallback && this.activeDeck === id) {
+          this.onBufferingChange?.(false);
           this.onDeckEnded?.();
         }
       });
@@ -146,25 +165,41 @@ export class SrnDspPipeline {
         if (!this.usingFallback && this.activeDeck === id && deck.src) {
           if (deck.src.startsWith('http://') || deck.src.startsWith('https://')) {
             // Remote CDN without CORS headers: seamlessly fall back to non-CORS direct audio playback
+            const fallbackUrl = deck.src;
             this.usingFallback = true;
-            this.fallbackDeck.src = deck.src;
+            this.releaseElement(deck);
+            this.fallbackDeck.src = fallbackUrl;
             this.fallbackDeck.volume = this.muted ? 0 : this.volume;
             this.applyPlaybackProperties(this.fallbackDeck);
             this.fallbackDeck.play().catch(() => {
+              this.onBufferingChange?.(false);
               this.onDeckError?.('Unable to play remote audio stream');
             });
           } else {
+            this.onBufferingChange?.(false);
             this.onDeckError?.('Unable to decode audio stream');
           }
         }
       });
     };
 
+    this.fallbackDeck.addEventListener('waiting', () => {
+      if (this.usingFallback && this.fallbackDeck.src) this.onBufferingChange?.(true);
+    });
+    this.fallbackDeck.addEventListener('canplay', () => {
+      if (this.usingFallback) this.onBufferingChange?.(false);
+    });
+    this.fallbackDeck.addEventListener('playing', () => {
+      if (this.usingFallback) this.onBufferingChange?.(false);
+    });
     this.fallbackDeck.addEventListener('play', () => {
       if (this.usingFallback) syncNativeMediaState('playing');
     });
     this.fallbackDeck.addEventListener('pause', () => {
-      if (this.usingFallback) syncNativeMediaState('paused');
+      if (this.usingFallback) {
+        this.onBufferingChange?.(false);
+        syncNativeMediaState('paused');
+      }
     });
     this.fallbackDeck.addEventListener('timeupdate', () => {
       if (this.usingFallback) {
@@ -176,11 +211,13 @@ export class SrnDspPipeline {
     });
     this.fallbackDeck.addEventListener('ended', () => {
       if (this.usingFallback) {
+        this.onBufferingChange?.(false);
         this.onDeckEnded?.();
       }
     });
     this.fallbackDeck.addEventListener('error', () => {
       if (this.usingFallback && this.fallbackDeck.src) {
+        this.onBufferingChange?.(false);
         this.onDeckError?.('Unable to play remote audio stream');
       }
     });
@@ -205,10 +242,28 @@ export class SrnDspPipeline {
     onTimeUpdate?: (time: number, duration: number) => void;
     onEnded?: () => void;
     onError?: (err: string) => void;
+    onBufferingChange?: (buffering: boolean) => void;
   }) {
     this.onDeckTimeUpdate = callbacks.onTimeUpdate;
     this.onDeckEnded = callbacks.onEnded;
     this.onDeckError = callbacks.onError;
+    this.onBufferingChange = callbacks.onBufferingChange;
+  }
+
+  /**
+   * Releases an HTMLAudioElement cleanly so Chrome/WebView aborts any in-flight HTTP range download
+   * and frees its media decoder immediately on track skip.
+   */
+  private releaseElement(el: HTMLAudioElement): void {
+    try {
+      el.pause();
+      if (el.hasAttribute('src') || el.src) {
+        el.removeAttribute('src');
+        el.load();
+      }
+    } catch {
+      // Ignore cleanup errors on unmounted media elements
+    }
   }
 
   private async ensureContext(): Promise<AudioContext> {
@@ -439,18 +494,24 @@ export class SrnDspPipeline {
     withPitch.mozPreservesPitch = this.preservesPitch;
   }
 
-  public async loadAndPlay(audioUrl: string, autoplay = true): Promise<void> {
+  public async loadAndPlay(audioUrl: string, autoplay = true, signal?: AbortSignal): Promise<void> {
+    const seq = ++this.loadSeq;
     this.cancelCrossfade();
     this.usingFallback = false;
-    this.fallbackDeck.pause();
-    this.fallbackDeck.src = '';
-    await this.ensureContext();
+    this.releaseElement(this.fallbackDeck);
 
     const active = this.getActiveElement();
     const inactive = this.getDeck(this.activeDeck === 'A' ? 'B' : 'A');
 
-    inactive.pause();
-    inactive.currentTime = 0;
+    // Immediately tear down previous streams so Chromium aborts pending range downloads
+    this.releaseElement(inactive);
+    this.releaseElement(active);
+
+    if (signal?.aborted || seq !== this.loadSeq) return;
+    this.onBufferingChange?.(true);
+
+    await this.ensureContext();
+    if (signal?.aborted || seq !== this.loadSeq) return;
 
     if (this.deckGainA && this.deckGainB && this.ctx) {
       const now = this.ctx.currentTime;
@@ -470,6 +531,7 @@ export class SrnDspPipeline {
       this.deckFilterB.frequency.setValueAtTime(20000, this.ctx.currentTime);
     }
 
+    active.preload = 'auto';
     active.src = audioUrl;
     active.currentTime = 0;
     this.applyPlaybackProperties(active);
@@ -477,30 +539,53 @@ export class SrnDspPipeline {
     if (autoplay) {
       try {
         await active.play();
+        if (signal?.aborted || seq !== this.loadSeq) {
+          this.releaseElement(active);
+          return;
+        }
+        this.onBufferingChange?.(false);
       } catch (err) {
+        if (signal?.aborted || seq !== this.loadSeq) {
+          this.releaseElement(active);
+          return;
+        }
         if (audioUrl.startsWith('http://') || audioUrl.startsWith('https://')) {
           this.usingFallback = true;
-          active.pause();
-          active.removeAttribute('src');
+          this.releaseElement(active);
+          this.fallbackDeck.preload = 'auto';
           this.fallbackDeck.src = audioUrl;
           this.fallbackDeck.currentTime = 0;
           this.fallbackDeck.volume = this.muted ? 0 : this.volume;
           this.applyPlaybackProperties(this.fallbackDeck);
           await this.fallbackDeck.play();
+          if (signal?.aborted || seq !== this.loadSeq) {
+            this.releaseElement(this.fallbackDeck);
+            return;
+          }
+          this.onBufferingChange?.(false);
         } else {
+          this.onBufferingChange?.(false);
           throw err;
         }
       }
+    } else {
+      this.onBufferingChange?.(false);
     }
   }
 
-  public async crossfadeTo(nextAudioUrl: string, durationSeconds: number): Promise<void> {
+  public async crossfadeTo(
+    nextAudioUrl: string,
+    durationSeconds: number,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const seq = ++this.loadSeq;
     this.cancelCrossfade();
     if (this.usingFallback) {
-      await this.loadAndPlay(nextAudioUrl, true);
+      await this.loadAndPlay(nextAudioUrl, true, signal);
       return;
     }
     const ctx = await this.ensureContext();
+    if (signal?.aborted || seq !== this.loadSeq) return;
 
     const outgoingId = this.activeDeck;
     const incomingId: 'A' | 'B' = outgoingId === 'A' ? 'B' : 'A';
@@ -512,13 +597,15 @@ export class SrnDspPipeline {
     const incomingFilter = incomingId === 'A' ? this.deckFilterA : this.deckFilterB;
 
     if (!outgoingGain || !incomingGain) {
-      await this.loadAndPlay(nextAudioUrl, true);
+      await this.loadAndPlay(nextAudioUrl, true, signal);
       return;
     }
 
+    this.releaseElement(incomingEl);
     this.activeDeck = incomingId;
     this.isCrossfadingState = true;
 
+    incomingEl.preload = 'auto';
     incomingEl.src = nextAudioUrl;
     incomingEl.currentTime = 0;
     this.applyPlaybackProperties(incomingEl);
@@ -546,10 +633,16 @@ export class SrnDspPipeline {
 
     try {
       await incomingEl.play();
+      if (signal?.aborted || seq !== this.loadSeq) {
+        this.releaseElement(incomingEl);
+        this.isCrossfadingState = false;
+        return;
+      }
     } catch {
       this.isCrossfadingState = false;
+      if (signal?.aborted || seq !== this.loadSeq) return;
       if (nextAudioUrl.startsWith('http://') || nextAudioUrl.startsWith('https://')) {
-        await this.loadAndPlay(nextAudioUrl, true);
+        await this.loadAndPlay(nextAudioUrl, true, signal);
       }
       return;
     }
@@ -604,8 +697,7 @@ export class SrnDspPipeline {
     this.currentDeckBGain = incomingId === 'B' ? norm : 0;
 
     const finishCrossfade = () => {
-      outgoingEl.pause();
-      outgoingEl.currentTime = 0;
+      this.releaseElement(outgoingEl);
       const doneAt = this.ctx ? this.ctx.currentTime : audioNow + totalSec;
       outgoingGain.gain.cancelScheduledValues(doneAt);
       incomingGain.gain.cancelScheduledValues(doneAt);
@@ -656,10 +748,14 @@ export class SrnDspPipeline {
     if (!audioUrl) return;
     this.cancelCrossfade();
     this.usingFallback = false;
-    this.fallbackDeck.pause();
-    this.fallbackDeck.src = '';
+    this.releaseElement(this.fallbackDeck);
 
     const active = this.getActiveElement();
+    const inactive = this.getDeck(this.activeDeck === 'A' ? 'B' : 'A');
+    this.releaseElement(inactive);
+    this.releaseElement(active);
+
+    active.preload = 'metadata';
     active.src = audioUrl;
     this.applyPlaybackProperties(active);
     if (seekSeconds > 0 && Number.isFinite(seekSeconds)) {
@@ -691,15 +787,17 @@ export class SrnDspPipeline {
     this.deckA.pause();
     this.deckB.pause();
     this.fallbackDeck.pause();
+    this.onBufferingChange?.(false);
   }
 
   public stopAll(): void {
+    ++this.loadSeq;
     this.cancelCrossfade();
     this.usingFallback = false;
-    this.deckA.pause();
-    this.deckB.pause();
-    this.fallbackDeck.pause();
-    this.fallbackDeck.src = '';
+    this.releaseElement(this.deckA);
+    this.releaseElement(this.deckB);
+    this.releaseElement(this.fallbackDeck);
+    this.onBufferingChange?.(false);
   }
 
   public seek(seconds: number): void {
