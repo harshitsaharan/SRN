@@ -157,10 +157,14 @@ input[type="range"].srn-slider:hover::-webkit-slider-thumb {
   transform: scale(1.18);
 }
 
+/* ============================================================
+   SRN App-Wide GPU-Composited Animation System
+   ============================================================ */
+
 @keyframes srnSlideUp {
   from {
     opacity: 0;
-    transform: translate3d(0, 24px, 0);
+    transform: translate3d(0, 26px, 0);
   }
   to {
     opacity: 1;
@@ -171,7 +175,7 @@ input[type="range"].srn-slider:hover::-webkit-slider-thumb {
 @keyframes srnFadeIn {
   from {
     opacity: 0;
-    transform: translate3d(0, 8px, 0);
+    transform: translate3d(0, 10px, 0);
   }
   to {
     opacity: 1;
@@ -179,9 +183,64 @@ input[type="range"].srn-slider:hover::-webkit-slider-thumb {
   }
 }
 
+@keyframes srnTabEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes srnDrawerRight {
+  from {
+    opacity: 0;
+    transform: translate3d(34px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes srnModalScale {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes srnPopoverIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes srnToastIn {
+  from {
+    opacity: 0;
+    transform: translate3d(16px, -8px, 0) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
 @keyframes srnEqBounce {
   0%, 100% {
-    transform: scaleY(0.32);
+    transform: scaleY(0.28);
   }
   50% {
     transform: scaleY(1);
@@ -207,26 +266,202 @@ input[type="range"].srn-slider:hover::-webkit-slider-thumb {
   }
 }
 
+@keyframes srnAuraDrift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(24px, -18px, 0) scale(1.09);
+  }
+}
+
+@keyframes srnAuraDriftReverse {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-26px, 20px, 0) scale(1.1);
+  }
+}
+
+@keyframes srnOrbitSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes srnFloatSoft {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+@keyframes srnBreathGlow {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(0.98);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes srnShimmerSweep {
+  0% {
+    transform: translate3d(-140%, 0, 0) skewX(-20deg);
+  }
+  100% {
+    transform: translate3d(260%, 0, 0) skewX(-20deg);
+  }
+}
+
+@keyframes srnLogoPulse {
+  0%, 100% {
+    filter: drop-shadow(0 0 6px rgba(250, 45, 72, 0.32));
+  }
+  50% {
+    filter: drop-shadow(0 0 14px rgba(34, 211, 238, 0.55));
+  }
+}
+
 .srn-heart-burst {
   animation: srnHeartBurst 0.78s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   will-change: transform, opacity;
 }
 
 .srn-slide-up {
-  animation: srnSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: srnSlideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
   will-change: transform, opacity;
 }
 
 .srn-fade-in {
-  animation: srnFadeIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: srnFadeIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.srn-tab-enter {
+  animation: srnTabEnter 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.srn-drawer-right {
+  animation: srnDrawerRight 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.srn-modal-scale {
+  animation: srnModalScale 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.srn-popover-in {
+  animation: srnPopoverIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.srn-toast-in {
+  animation: srnToastIn 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
   will-change: transform, opacity;
 }
 
 .srn-eq-bar {
   transform-origin: bottom center;
-  animation: srnEqBounce 0.75s ease-in-out infinite;
+  animation: srnEqBounce 0.72s ease-in-out infinite;
   will-change: transform;
 }
+
+.srn-aura-orb {
+  animation: srnAuraDrift 16s ease-in-out infinite;
+  will-change: transform;
+}
+
+.srn-aura-orb-reverse {
+  animation: srnAuraDriftReverse 20s ease-in-out infinite;
+  will-change: transform;
+}
+
+.srn-spin-slow {
+  animation: srnOrbitSpin 16s linear infinite;
+  will-change: transform;
+}
+
+.srn-spin-paused {
+  animation-play-state: paused;
+}
+
+.srn-float-soft {
+  animation: srnFloatSoft 4.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.srn-breath-glow {
+  animation: srnBreathGlow 3.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+/* SrnLogo orbit & reactive glow */
+.srn-logo-orbit {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: srnOrbitSpin 18s linear infinite;
+}
+
+.srn-logo-playing .srn-logo-orbit {
+  animation-duration: 7.5s;
+}
+
+.srn-logo-playing {
+  animation: srnLogoPulse 2.4s ease-in-out infinite;
+}
+
+/* Diagonal Glass Shimmer Highlight */
+.srn-shimmer-card {
+  position: relative;
+  overflow: hidden;
+}
+
+.srn-shimmer-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.16) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: srnShimmerSweep 5.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+/* Tactile Card & Pill Physics */
+.srn-card-interactive {
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 240ms ease;
+}
+
+.srn-card-interactive:hover {
+  transform: translate3d(0, -2px, 0);
+}
+
+.srn-card-interactive:active {
+  transform: scale(0.965);
+}
+
+.srn-stagger-1 { animation-delay: 50ms; }
+.srn-stagger-2 { animation-delay: 110ms; }
+.srn-stagger-3 { animation-delay: 170ms; }
+.srn-stagger-4 { animation-delay: 230ms; }
 
 .srn-gpu {
   transform: translateZ(0);

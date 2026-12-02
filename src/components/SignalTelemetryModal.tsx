@@ -88,7 +88,7 @@ export const SignalTelemetryModal: React.FC<SignalTelemetryModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl rounded-3xl border border-white/15 bg-zinc-950/95 text-white shadow-2xl overflow-hidden"
+        className="w-full max-w-2xl rounded-3xl border border-white/15 bg-zinc-950/95 text-white shadow-2xl overflow-hidden srn-modal-scale"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-white/10">

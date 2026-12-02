@@ -85,7 +85,7 @@ export const CustomisationDrawer: React.FC<CustomisationDrawerProps> = ({
   return (
     <div className="fixed inset-0 z-40 flex justify-end bg-black/55 backdrop-blur-sm" onClick={onClose}>
       <div
-        className={`w-full max-w-md h-full border-l backdrop-blur-2xl shadow-2xl flex flex-col ${surfaceClass}`}
+        className={`w-full max-w-md h-full border-l backdrop-blur-2xl shadow-2xl flex flex-col srn-drawer-right ${surfaceClass}`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-500/15">

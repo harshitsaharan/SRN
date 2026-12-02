@@ -513,10 +513,10 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           {/* Card 1: Replay Gradient Card */}
           <button
             onClick={handlePlayReplayMix}
-            className="snap-start shrink-0 w-40 sm:w-44 text-left group active:scale-[0.97] transition-transform"
+            className="snap-start shrink-0 w-40 sm:w-44 text-left group srn-card-interactive"
           >
-            <div className="relative w-40 h-40 sm:w-44 sm:h-44 rounded-2xl overflow-hidden p-4 flex flex-col justify-end shadow-xl bg-gradient-to-br from-amber-400 via-orange-500 to-fuchsia-600">
-              <Music className="w-4 h-4 text-white/90 absolute top-3.5 right-3.5" />
+            <div className="relative w-40 h-40 sm:w-44 sm:h-44 rounded-2xl overflow-hidden p-4 flex flex-col justify-end shadow-xl bg-gradient-to-br from-amber-400 via-orange-500 to-fuchsia-600 srn-shimmer-card">
+              <Music className="w-4 h-4 text-white/90 absolute top-3.5 right-3.5 srn-float-soft" />
               <div className="text-xl font-black text-white leading-tight drop-shadow">Replay</div>
               <div className="text-[11px] font-semibold text-white/90 leading-snug mt-1">
                 Your top songs, artists, albums and genres
@@ -529,10 +529,10 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           {/* Card 2: Flow Personal Soundtrack Card */}
           <button
             onClick={onStartFlow}
-            className="snap-start shrink-0 w-40 sm:w-44 text-left group active:scale-[0.97] transition-transform"
+            className="snap-start shrink-0 w-40 sm:w-44 text-left group srn-card-interactive"
           >
-            <div className="relative w-40 h-40 sm:w-44 sm:h-44 rounded-2xl overflow-hidden flex items-center justify-center shadow-xl bg-gradient-to-br from-indigo-500 via-purple-600 to-rose-500">
-              <Music className="w-14 h-14 text-white drop-shadow-lg group-hover:scale-110 transition-transform" />
+            <div className="relative w-40 h-40 sm:w-44 sm:h-44 rounded-2xl overflow-hidden flex items-center justify-center shadow-xl bg-gradient-to-br from-indigo-500 via-purple-600 to-rose-500 srn-shimmer-card">
+              <Music className="w-14 h-14 text-white drop-shadow-lg group-hover:scale-110 transition-transform srn-float-soft" />
             </div>
             <div className="mt-2 text-[13px] font-bold truncate">Flow</div>
             <div className={`text-[11px] truncate ${muted}`}>Your personal soundtrack...</div>
@@ -553,7 +553,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                   <button
                     key={track.id}
                     onClick={() => onPlayOnlineTrack?.(track, trendingTracks)}
-                    className="snap-start shrink-0 w-40 sm:w-44 text-left group active:scale-[0.97] transition-transform"
+                    className="snap-start shrink-0 w-40 sm:w-44 text-left group srn-card-interactive"
                   >
                     <div
                       className={`relative w-40 h-40 sm:w-44 sm:h-44 rounded-2xl overflow-hidden shadow-xl ${
@@ -566,7 +566,15 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       />
                       <div className="absolute bottom-2.5 right-2.5 w-9 h-9 rounded-full bg-black/65 backdrop-blur-sm flex items-center justify-center shadow-lg">
-                        <Play className="w-4 h-4 text-white fill-white ml-0.5" />
+                        {isCurrent && isPlaying ? (
+                          <div className="flex items-end gap-[2px] h-3.5">
+                            <span className="w-[2.5px] h-2 bg-white rounded-full srn-eq-bar" />
+                            <span className="w-[2.5px] h-3.5 bg-[var(--ink-primary)] rounded-full srn-eq-bar" style={{ animationDelay: '0.18s' }} />
+                            <span className="w-[2.5px] h-2.5 bg-white rounded-full srn-eq-bar" style={{ animationDelay: '0.32s' }} />
+                          </div>
+                        ) : (
+                          <Play className="w-4 h-4 text-white fill-white ml-0.5" />
+                        )}
                       </div>
                     </div>
                     <div

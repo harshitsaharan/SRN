@@ -331,36 +331,44 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
         {/* Left: Framed Rounded-3xl Artwork + Spectrum + Transport */}
         <div className="lg:col-span-5 flex flex-col justify-center gap-3.5 sm:gap-4 min-h-0">
           {/* Classic Rounded-3xl Framed Album Artwork (Double-tap to Love) */}
-          <div
-            onClick={handleArtworkTap}
-            title="Double-tap artwork to favorite"
-            className="relative mx-auto w-full max-w-[270px] sm:max-w-[330px] aspect-square rounded-3xl overflow-hidden shadow-2xl border border-white/15 cursor-pointer select-none"
-          >
-            <img
-              src={track.coverUrl}
-              alt={track.title}
-              draggable={false}
-              className={`w-full h-full object-cover transition-transform duration-500 ${
-                isPlaying ? 'scale-100' : 'scale-[0.96]'
-              }`}
-            />
-            {settings.spatialEnabled && (
-              <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-black/65 border border-white/20">
-                <Headphones className="w-3 h-3 text-[var(--ink-primary)]" />
-                SPATIAL
-              </span>
-            )}
-            {heartBurstKey > 0 && (
+          <div className="relative mx-auto w-full max-w-[270px] sm:max-w-[330px]">
+            {isPlaying && (
               <div
-                key={heartBurstKey}
-                className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/15"
-              >
-                <Heart
-                  className="w-24 h-24 srn-heart-burst drop-shadow-[0_0_24px_rgba(250,45,72,0.85)]"
-                  style={{ fill: 'var(--ink-primary)', color: 'var(--ink-primary)' }}
-                />
-              </div>
+                className="absolute -inset-4 rounded-[2rem] blur-2xl pointer-events-none srn-breath-glow"
+                style={{ background: 'var(--ink-glow)' }}
+              />
             )}
+            <div
+              onClick={handleArtworkTap}
+              title="Double-tap artwork to favorite"
+              className="relative aspect-square rounded-3xl overflow-hidden shadow-2xl border border-white/15 cursor-pointer select-none srn-card-interactive"
+            >
+              <img
+                src={track.coverUrl}
+                alt={track.title}
+                draggable={false}
+                className={`w-full h-full object-cover transition-transform duration-700 ease-out ${
+                  isPlaying ? 'scale-100' : 'scale-[0.94]'
+                }`}
+              />
+              {settings.spatialEnabled && (
+                <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-black/65 border border-white/20">
+                  <Headphones className="w-3 h-3 text-[var(--ink-primary)]" />
+                  SPATIAL
+                </span>
+              )}
+              {heartBurstKey > 0 && (
+                <div
+                  key={heartBurstKey}
+                  className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/15"
+                >
+                  <Heart
+                    className="w-24 h-24 srn-heart-burst drop-shadow-[0_0_24px_rgba(250,45,72,0.85)]"
+                    style={{ fill: 'var(--ink-primary)', color: 'var(--ink-primary)' }}
+                  />
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Live Compact Spectrum */}

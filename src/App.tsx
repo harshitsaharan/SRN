@@ -14,6 +14,7 @@ import {
   Settings,
   Sliders,
   Sparkles,
+  UserCheck,
   UserPlus,
   X,
   Youtube,
@@ -32,7 +33,7 @@ import { SearchView } from './components/SearchView';
 import { SignalTelemetryModal } from './components/SignalTelemetryModal';
 import { SleepTimerModal } from './components/SleepTimerModal';
 import { SrnLogo } from './components/SrnLogo';
-import { UserProfile, WelcomeLoginPage } from './components/WelcomeLoginPage';
+import { UserProfile, WelcomeLoginPage, saveProfileToRegistry } from './components/WelcomeLoginPage';
 import { YtMusicView } from './components/YtMusicView';
 import { fetchRealLyricsForTrack } from './services/lyricsService';
 import { submitListenBrainz } from './services/listenBrainz';
@@ -179,6 +180,7 @@ export function App() {
     }
   });
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [loginModalMode, setLoginModalMode] = useState<'login' | 'studio'>('login');
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const lyricsFetchedForRef = useRef<Set<string>>(new Set());
@@ -1896,6 +1898,7 @@ export function App() {
       try {
         localStorage.setItem('srn_user_profile_v1', JSON.stringify(profile));
       } catch {}
+      saveProfileToRegistry(profile);
       const tier = profile.audioQuality ?? stateRef.current.settings.audioQuality;
       const qualityPatch =
         tier === 'studio'
@@ -2278,15 +2281,22 @@ export function App() {
       }`}
       style={{ backgroundColor: 'var(--ink-bg)' }}
     >
-      {/* Lightweight GPU-Free Ambient Gradient */}
+      {/* Lightweight GPU-Composited Animated Ambient Gradient */}
       {settings.theme !== 'oled' && (
-        <div
-          className="fixed inset-0 pointer-events-none z-0"
-          style={{
-            background:
-              'radial-gradient(600px circle at 12% 8%, var(--ink-glow), transparent 65%), radial-gradient(520px circle at 88% 92%, rgba(123,140,255,0.14), transparent 65%)',
-          }}
-        />
+        <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden">
+          <div
+            className="absolute -top-28 -left-24 w-[420px] h-[420px] rounded-full blur-3xl opacity-75 srn-aura-orb"
+            style={{
+              background: 'radial-gradient(circle, var(--ink-glow) 0%, transparent 70%)',
+            }}
+          />
+          <div
+            className="absolute -bottom-32 -right-24 w-[400px] h-[400px] rounded-full blur-3xl opacity-60 srn-aura-orb-reverse"
+            style={{
+              background: 'radial-gradient(circle, rgba(123,140,255,0.22) 0%, transparent 70%)',
+            }}
+          />
+        </div>
       )}
 
       {/* Left Sidebar (Desktop) */}
@@ -2296,10 +2306,18 @@ export function App() {
         <div className="space-y-5">
           {/* Brand + Back */}
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <SrnLogo size={38} className="shrink-0 drop-shadow-lg" />
+            <button
+              type="button"
+              onClick={() => {
+                setLoginModalMode('login');
+                setProfileModalOpen(true);
+              }}
+              className="flex items-center gap-2.5 text-left group srn-card-interactive"
+              title="Open SRN Login & Account Switcher"
+            >
+              <SrnLogo size={38} animated playing={isPlaying} className="shrink-0 drop-shadow-lg" />
               <div>
-                <div className="text-base font-black tracking-tight">SRN</div>
+                <div className="text-base font-black tracking-tight group-hover:text-[var(--ink-primary)] transition-colors">SRN</div>
                 <div className="text-[10px] uppercase tracking-widest opacity-55 flex items-center gap-1.5">
                   <span>{userProfile ? userProfile.name : 'Pro Stream'}</span>
                   {ytHubConnected && (
@@ -2307,7 +2325,7 @@ export function App() {
                   )}
                 </div>
               </div>
-            </div>
+            </button>
             {canGoBack && (
               <button
                 onClick={handleGoBack}
@@ -2432,7 +2450,7 @@ export function App() {
             </button>
           )}
           <div className="flex items-center gap-2.5 min-w-0">
-            <SrnLogo size={28} className="shrink-0" />
+            <SrnLogo size={28} animated playing={isPlaying} className="shrink-0" />
             <h1 className="text-2xl font-black tracking-tight truncate">
               {navItems.find((n) => n.id === activeTab)?.label ?? 'Home'}
             </h1>
@@ -2457,7 +2475,7 @@ export function App() {
           onClick={() => setAccountMenuOpen(false)}
         >
           <div
-            className="absolute top-[max(3.75rem,calc(env(safe-area-inset-top)+3.25rem))] right-3.5 w-72 rounded-3xl liquid-glass-sheet p-4 text-white space-y-3 srn-fade-in"
+            className="absolute top-[max(3.75rem,calc(env(safe-area-inset-top)+3.25rem))] right-3.5 w-72 rounded-3xl liquid-glass-sheet p-4 text-white space-y-3 srn-popover-in"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="text-sm font-extrabold px-1">Switch account</div>
@@ -2513,6 +2531,18 @@ export function App() {
               <button
                 onClick={() => {
                   setAccountMenuOpen(false);
+                  setLoginModalMode('login');
+                  setProfileModalOpen(true);
+                }}
+                className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
+              >
+                <UserCheck className="w-4 h-4 opacity-80 text-[var(--ink-primary)]" />
+                <span>Sign In / Switch Account</span>
+              </button>
+              <button
+                onClick={() => {
+                  setAccountMenuOpen(false);
+                  setLoginModalMode('studio');
                   setProfileModalOpen(true);
                 }}
                 className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
@@ -2592,7 +2622,7 @@ export function App() {
 
       {/* Main Content Area */}
       <main className="relative z-10 flex-1 min-w-0 px-3.5 sm:px-8 pt-4 lg:pt-6 pb-40 lg:pb-28">
-        <div className="max-w-6xl mx-auto space-y-6">
+        <div key={activeTab} className="max-w-6xl mx-auto space-y-6 srn-tab-enter">
           {ytEmbedTarget && (
             <div className="rounded-2xl overflow-hidden border border-rose-500/30 bg-black/85 shadow-xl text-white">
               <div className="px-4 py-2 bg-rose-600/20 border-b border-white/10 flex items-center justify-between text-xs">
@@ -2857,6 +2887,7 @@ export function App() {
           initialInkMode={settings.inkMode}
           initialFavoriteArtists={settings.favoriteArtists}
           previewTrack={currentTrack}
+          startMode={profileModalOpen ? loginModalMode : 'login'}
           onComplete={handleSaveUserProfile}
           onCancel={userProfile ? () => setProfileModalOpen(false) : undefined}
         />
@@ -2869,7 +2900,7 @@ export function App() {
           onClick={() => setQueueDrawerOpen(false)}
         >
           <div
-            className={`w-full max-w-md h-full border-l p-5 backdrop-blur-2xl shadow-2xl ${
+            className={`w-full max-w-md h-full border-l p-5 backdrop-blur-2xl shadow-2xl srn-drawer-right ${
               isLight
                 ? 'bg-white/95 text-zinc-900 border-zinc-200'
                 : 'bg-zinc-950/95 text-white border-white/15'
@@ -2956,7 +2987,7 @@ export function App() {
 
       {/* Toast Notification */}
       {toastMsg && (
-        <div className="fixed top-5 right-5 z-50 flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-zinc-900/95 text-white border border-white/15 shadow-2xl backdrop-blur-xl text-xs font-medium">
+        <div className="fixed top-5 right-5 z-50 flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-zinc-900/95 text-white border border-white/15 shadow-2xl backdrop-blur-xl text-xs font-medium srn-toast-in">
           <span>{toastMsg}</span>
           <button onClick={() => setToastMsg(null)} className="opacity-60 hover:opacity-100">
             <X className="w-3.5 h-3.5" />
