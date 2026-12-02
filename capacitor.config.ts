@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.auris.musicplayer',
-  appName: 'SRN - Web Audio Player',
+  appName: 'SNR',
   webDir: 'dist',
   server: {
     androidScheme: 'https',

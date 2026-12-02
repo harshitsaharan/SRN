@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">SRN - Web Audio Player</string>
-    <string name="title_activity_main">SRN - Web Audio Player</string>
+    <string name="app_name">SNR</string>
+    <string name="title_activity_main">SNR</string>
     <string name="package_name">com.auris.musicplayer</string>
     <string name="custom_url_scheme">com.auris.musicplayer</string>
 </resources>
