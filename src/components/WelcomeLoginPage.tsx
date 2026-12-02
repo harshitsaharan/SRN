@@ -1,22 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   Check,
   Disc3,
-  Eye,
-  EyeOff,
-  Headphones,
   Layers,
-  Lock,
   Pause,
   Play,
   Radio,
   Search,
-  ShieldCheck,
   Sparkles,
   User,
-  UserCheck,
   Volume2,
   X,
 } from 'lucide-react';
@@ -183,19 +177,11 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
   initialInkMode = 'auto',
   initialFavoriteArtists = [],
   previewTrack = null,
-  startMode = 'login',
   onComplete,
   onCancel,
 }) => {
-  const [mode, setMode] = useState<'login' | 'studio'>(startMode);
   const [step, setStep] = useState(0);
   const [name, setName] = useState(initialName);
-  const [pin, setPin] = useState('');
-  const [pinLockEnabled, setPinLockEnabled] = useState(false);
-  const [showPin, setShowPin] = useState(false);
-  const [selectedSavedProfile, setSelectedSavedProfile] = useState<UserProfile | null>(null);
-  const [savedProfiles, setSavedProfiles] = useState<UserProfile[]>(() => loadSavedProfiles());
-
   const [accent, setAccent] = useState(initialAccent);
   const [glassStyle, setGlassStyle] = useState<GlassStyle>(initialGlassStyle);
   const [audioQuality, setAudioQuality] = useState<AudioQualityTier>(initialAudioQuality);
@@ -207,27 +193,11 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
   const [error, setError] = useState('');
   const [entering, setEntering] = useState(false);
 
-  useEffect(() => {
-    setMode(startMode);
-  }, [startMode]);
-
   const trimmed = name.trim();
   const displayName = trimmed || 'Listener';
   const liveHandle = `@${displayName.toLowerCase().replace(/\s+/g, '').replace(/[^a-z0-9_]/g, '') || 'listener'}`;
   const passCode = useMemo(() => computePassCode(displayName), [displayName]);
   const matrixDots = useMemo(() => buildMatrixDots(displayName), [displayName]);
-
-  const matchedExisting = useMemo(() => {
-    const clean = trimmed.toLowerCase();
-    if (!clean) return null;
-    return (
-      savedProfiles.find(
-        (p) =>
-          p.name.trim().toLowerCase() === clean ||
-          (p.handle && p.handle.toLowerCase() === clean)
-      ) ?? null
-    );
-  }, [savedProfiles, trimmed]);
 
   const filteredArtists = useMemo(() => {
     const q = artistQuery.trim().toLowerCase();
@@ -252,8 +222,7 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
 
   const commitLogin = (profile: UserProfile) => {
     setEntering(true);
-    const updated = saveProfileToRegistry(profile);
-    setSavedProfiles(updated);
+    saveProfileToRegistry(profile);
     window.setTimeout(() => {
       onComplete(profile);
     }, 240);
@@ -261,11 +230,9 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
 
   const finishSetup = (overrideName?: string) => {
     const finalName = (overrideName ?? displayName).slice(0, 28) || 'Listener';
-    const cleanPin = pin.replace(/\D/g, '').slice(0, 4);
     commitLogin({
       name: finalName,
       handle: `@${finalName.toLowerCase().replace(/\s+/g, '').replace(/[^a-z0-9_]/g, '') || 'listener'}`,
-      pin: pinLockEnabled && cleanPin.length === 4 ? cleanPin : undefined,
       accentColor: accent,
       passCode: computePassCode(finalName),
       glassStyle,
@@ -274,54 +241,6 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
       inkMode,
       favoriteArtists: pickedArtists,
     });
-  };
-
-  const handleQuickSignIn = () => {
-    if (!trimmed) {
-      setError('Enter your name or @handle to sign in (or tap Guest)');
-      return;
-    }
-
-    const target = selectedSavedProfile || matchedExisting;
-    const cleanPin = pin.replace(/\D/g, '').slice(0, 4);
-
-    if (target?.pin && target.pin !== cleanPin) {
-      setPinLockEnabled(true);
-      setError(`Enter 4-digit PIN for ${target.name} to unlock`);
-      return;
-    }
-
-    if (target) {
-      commitLogin({
-        ...target,
-        accentColor: accent || target.accentColor,
-      });
-      return;
-    }
-
-    if (pinLockEnabled && cleanPin.length > 0 && cleanPin.length < 4) {
-      setError('Studio PIN must be 4 digits');
-      return;
-    }
-
-    finishSetup();
-  };
-
-  const handlePickSavedProfile = (profile: UserProfile) => {
-    setError('');
-    setName(profile.name);
-    setAccent(profile.accentColor || '#fa2d48');
-    if (profile.glassStyle) setGlassStyle(profile.glassStyle);
-    if (profile.audioQuality) setAudioQuality(profile.audioQuality);
-    if (profile.favoriteArtists) setPickedArtists(profile.favoriteArtists);
-
-    if (profile.pin) {
-      setSelectedSavedProfile(profile);
-      setPinLockEnabled(true);
-      setPin('');
-    } else {
-      commitLogin(profile);
-    }
   };
 
   const handleNext = () => {
@@ -378,304 +297,24 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
         />
       </div>
 
-      {/* ========================================================
-          MODE A: CINEMATIC LOGIN & ACCOUNT PORTAL
-         ======================================================== */}
-      {mode === 'login' ? (
-        <div className="relative z-10 w-full max-w-md mx-auto flex-1 flex flex-col justify-between py-2">
-          {/* Top Bar */}
-          <div className="flex items-center justify-between">
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.07] border border-white/15 text-[10px] font-extrabold uppercase tracking-[0.2em] text-white/85">
-              <span className="flex items-end gap-[2px] h-3">
-                <span className="w-[2px] h-2 bg-rose-400 rounded-full srn-eq-bar" />
-                <span className="w-[2px] h-3 bg-white rounded-full srn-eq-bar" style={{ animationDelay: '0.18s' }} />
-                <span className="w-[2px] h-2.5 bg-cyan-300 rounded-full srn-eq-bar" style={{ animationDelay: '0.35s' }} />
-              </span>
-              <span>SRN Audio OS</span>
-            </div>
-
-            {onCancel ? (
-              <button
-                type="button"
-                onClick={onCancel}
-                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/85 active:scale-90 transition"
-                aria-label="Close login"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => finishSetup('Guest')}
-                className="px-3 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 text-[11px] font-bold text-white/75 hover:text-white transition"
-              >
-                Guest Mode
-              </button>
-            )}
-          </div>
-
-          {/* Center Hero Stage */}
-          <div className="my-auto py-4 space-y-5">
-            {/* Hero Logo & Kinetic Title */}
-            <div className="text-center space-y-3 srn-fade-in">
-              <div className="relative inline-flex items-center justify-center">
-                <div
-                  className="absolute inset-[-14px] rounded-full blur-xl opacity-65 srn-breath-glow"
-                  style={{ background: `radial-gradient(circle, ${accent}aa, rgba(6,182,212,0.45))` }}
-                />
-                <div className="relative p-2.5 rounded-[34px] liquid-glass-pill shadow-2xl srn-float-soft">
-                  <SrnLogo size={72} animated playing />
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <h1 className="text-3xl sm:text-4xl font-black tracking-tight bg-gradient-to-r from-white via-rose-100 to-cyan-200 bg-clip-text text-transparent">
-                  Sign in to SRN
-                </h1>
-                <p className="text-xs sm:text-sm text-white/65 max-w-xs mx-auto leading-relaxed">
-                  320K catalog streaming, Spatial 10-band DSP &amp; Synced Lyrics crafted around your vibe.
-                </p>
-              </div>
-            </div>
-
-            {/* Saved On-Device Listener Quick Switcher */}
-            {savedProfiles.length > 0 && (
-              <div className="space-y-2 srn-fade-in srn-stagger-1">
-                <div className="flex items-center justify-between px-1 text-[10px] font-bold uppercase tracking-widest text-white/55">
-                  <span>Saved Listener Passes</span>
-                  <span>1-Tap Sign In</span>
-                </div>
-                <div className="flex gap-2.5 overflow-x-auto pb-1">
-                  {savedProfiles.map((p) => {
-                    const isSelected = selectedSavedProfile?.name === p.name;
-                    return (
-                      <button
-                        key={p.id || p.name}
-                        type="button"
-                        onClick={() => handlePickSavedProfile(p)}
-                        className={`shrink-0 flex items-center gap-2.5 px-3 py-2 rounded-2xl border text-left srn-card-interactive ${
-                          isSelected
-                            ? 'bg-white/15 border-white/45 shadow-lg'
-                            : 'bg-white/[0.06] border-white/12 hover:bg-white/[0.11]'
-                        }`}
-                      >
-                        <div
-                          className="w-8 h-8 rounded-full flex items-center justify-center font-black text-xs text-white shadow ring-1 ring-white/25"
-                          style={{ background: p.accentColor || '#fa2d48' }}
-                        >
-                          {p.name[0]?.toUpperCase() || 'S'}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold flex items-center gap-1.5 truncate max-w-[110px]">
-                            <span className="truncate">{p.name}</span>
-                            {p.pin && <Lock className="w-3 h-3 text-amber-300 shrink-0" />}
-                          </div>
-                          <div className="text-[10px] font-mono text-white/50">
-                            {p.passCode || computePassCode(p.name)}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Main Liquid Glass Login Card */}
-            <div className="rounded-3xl liquid-glass-sheet srn-shimmer-card p-5 space-y-4 srn-fade-in srn-stagger-2">
-              {/* Segmented Sign In vs Create New Studio Pass */}
-              <div className="grid grid-cols-2 p-1 rounded-full bg-black/45 border border-white/12 text-xs font-bold">
-                <div className="py-2 rounded-full bg-white text-black shadow text-center flex items-center justify-center gap-1.5">
-                  <UserCheck className="w-3.5 h-3.5" />
-                  <span>Quick Sign In</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setError('');
-                    setStep(0);
-                    setMode('studio');
-                  }}
-                  className="py-2 rounded-full text-white/75 hover:text-white transition flex items-center justify-center gap-1.5"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Studio Setup</span>
-                </button>
-              </div>
-
-              {/* Listener Name / Handle Input */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[11px] font-semibold text-white/65 px-1">
-                  <span>Listener Name or @handle</span>
-                  <span className="font-mono text-[10px] text-white/45">{liveHandle}</span>
-                </div>
-                <div className="relative">
-                  <User className="w-4 h-4 text-white/45 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    maxLength={28}
-                    value={name}
-                    onChange={(e) => {
-                      setName(e.target.value);
-                      setSelectedSavedProfile(null);
-                      if (error) setError('');
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleQuickSignIn();
-                    }}
-                    placeholder="Enter your name (e.g. Saharan)..."
-                    className="w-full pl-10 pr-4 py-3 rounded-2xl bg-black/40 border border-white/20 text-white placeholder:text-white/35 text-sm font-bold outline-none focus:border-white/60 transition"
-                  />
-                </div>
-              </div>
-
-              {/* Optional Studio PIN Lock */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between px-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPinLockEnabled((v) => !v);
-                      setError('');
-                    }}
-                    className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-white/70 hover:text-white transition"
-                  >
-                    <Lock className="w-3.5 h-3.5 text-white/60" />
-                    <span>
-                      {selectedSavedProfile?.pin || matchedExisting?.pin
-                        ? 'Enter 4-digit Profile PIN'
-                        : pinLockEnabled
-                        ? 'Studio Pass PIN Lock (Enabled)'
-                        : 'Protect with 4-digit PIN (Optional)'}
-                    </span>
-                  </button>
-                  {!selectedSavedProfile?.pin && !matchedExisting?.pin && (
-                    <span className="text-[10px] text-white/40 font-mono">
-                      {pinLockEnabled ? 'LOCKED' : 'OPEN'}
-                    </span>
-                  )}
-                </div>
-
-                {(pinLockEnabled || selectedSavedProfile?.pin || matchedExisting?.pin) && (
-                  <div className="relative srn-fade-in">
-                    <ShieldCheck className="w-4 h-4 text-white/45 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type={showPin ? 'text' : 'password'}
-                      inputMode="numeric"
-                      maxLength={4}
-                      value={pin}
-                      onChange={(e) => {
-                        setPin(e.target.value.replace(/\D/g, '').slice(0, 4));
-                        if (error) setError('');
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') handleQuickSignIn();
-                      }}
-                      placeholder="•••• (4-digit PIN)"
-                      className="w-full pl-10 pr-10 py-2.5 rounded-2xl bg-black/40 border border-white/20 text-white tracking-[0.4em] font-mono text-sm outline-none focus:border-white/60 transition"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPin((v) => !v)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-white/50 hover:text-white p-1"
-                      aria-label={showPin ? 'Hide PIN' : 'Show PIN'}
-                    >
-                      {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {error && (
-                <div className="px-3 py-2 rounded-xl bg-rose-500/20 border border-rose-400/35 text-xs text-rose-200 font-semibold srn-fade-in">
-                  {error}
-                </div>
-              )}
-
-              {/* Accent Vibe Swatches */}
-              <div className="flex items-center justify-between px-1 pt-0.5">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-white/55">
-                  Vibe Glow
-                </span>
-                <div className="flex items-center gap-2">
-                  {VIBE_COLORS.map((c) => {
-                    const selected = accent.toLowerCase() === c.hex.toLowerCase();
-                    return (
-                      <button
-                        key={c.hex}
-                        type="button"
-                        onClick={() => setAccent(c.hex)}
-                        aria-label={c.label}
-                        className={`w-6 h-6 rounded-full flex items-center justify-center transition-transform ${
-                          selected ? 'scale-125 ring-2 ring-white shadow-lg' : 'opacity-70 hover:opacity-100'
-                        }`}
-                        style={{ backgroundColor: c.hex }}
-                      >
-                        {selected && <Check className="w-3 h-3 text-white stroke-[3]" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Enter SRN CTA */}
-              <button
-                type="button"
-                onClick={handleQuickSignIn}
-                className="w-full py-3.5 px-5 rounded-full text-white font-extrabold text-sm shadow-xl flex items-center justify-center gap-2 srn-card-interactive"
-                style={{
-                  background: `linear-gradient(135deg, ${accent}, #8b5cf6)`,
-                  boxShadow: `0 12px 28px -6px ${accent}99`,
-                }}
-              >
-                <Headphones className="w-4 h-4" />
-                <span>Enter SRN Studio</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
-          {/* Footer Studio Customizer Trigger */}
-          <div className="text-center space-y-2 pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                setError('');
-                setStep(0);
-                setMode('studio');
-              }}
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-white/75 hover:text-white transition"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
-              <span>Customize Liquid Glass, Audio Engine &amp; Favorite Artists</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-            <div className="text-[10px] text-white/40 font-medium">
-              Stored privately on this device • Zero tracking • Always free
-            </div>
-          </div>
-        </div>
-      ) : (
-        /* ========================================================
-           MODE B: 5-STEP SRN STUDIO & HOLOGRAPHIC PASS CUSTOMIZER
-           ======================================================== */
-        <div className="relative z-10 flex-1 flex flex-col justify-between">
-          {/* Top Bar: Back + Stepped Progress Dots + Close/Skip */}
-          <div className="w-full max-w-md mx-auto flex items-center justify-between pt-2">
-            <button
-              type="button"
-              onClick={() => {
-                if (step > 0) {
-                  setStep((s) => s - 1);
-                } else {
-                  setMode('login');
-                }
-              }}
-              className="w-9 h-9 rounded-full flex items-center justify-center transition bg-white/10 hover:bg-white/20 text-white active:scale-90"
-              aria-label="Back"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
+      {/* SRN Pass Studio Customizer */}
+      <div className="relative z-10 flex-1 flex flex-col justify-between">
+        {/* Top Bar: Back + Stepped Progress Dots + Close/Skip */}
+        <div className="w-full max-w-md mx-auto flex items-center justify-between pt-2">
+          <button
+            type="button"
+            onClick={() => {
+              if (step > 0) {
+                setStep((s) => s - 1);
+              } else {
+                onCancel?.();
+              }
+            }}
+            className="w-9 h-9 rounded-full flex items-center justify-center transition bg-white/10 hover:bg-white/20 text-white active:scale-90"
+            aria-label="Back"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
 
             {/* Interactive Progress Dots */}
             <div className="flex items-center gap-1.5" role="tablist" aria-label="Setup steps">
@@ -990,7 +629,7 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
                       <div className="text-sm font-bold">Adaptive Artwork Ink</div>
                       <div className="text-[11px] text-white/65">
                         {inkMode === 'auto'
-                          ? 'Buttons & glows automatically pull colors from album covers.'
+                          ? 'Buttons and UI highlights automatically adapt to album covers.'
                           : `Locked to your custom ${accent} studio accent.`}
                       </div>
                     </div>
@@ -1258,7 +897,6 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
             )}
           </div>
         </div>
-      )}
     </div>
   );
 };

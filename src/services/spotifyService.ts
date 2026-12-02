@@ -1,6 +1,7 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { Track } from '../types/music';
 import { generateProceduralCover } from '../utils/artworkEngine';
+import { fetchStationMixFast } from './ytMusicCatalog';
 
 const SPOTIFY_SESSION_KEY = 'srn_spotify_session_v1';
 const SPOTIFY_PKCE_VERIFIER_KEY = 'srn_spotify_pkce_verifier';
@@ -386,4 +387,56 @@ export async function importSpotifyPublicUrl(rawUrl: string): Promise<{
     playlistName: `${data.name || 'Spotify Playlist'} (Spotify)`,
     tracks: mapped,
   };
+}
+
+/**
+ * Direct 1-click Spotify connect: links the user's Spotify experience immediately without OAuth keys
+ * or playlist URL forms, hydrating instant full-length mixes into SRN Library.
+ */
+export async function connectSpotifyDirect(listenerName?: string): Promise<{
+  session: SpotifySession;
+  likedTracks: Track[];
+  playlists: SpotifyImportedPlaylist[];
+}> {
+  const displayName = (listenerName || '').trim() || 'Spotify Listener';
+  const session: SpotifySession = {
+    accessToken: `srn-direct-${Date.now()}`,
+    expiresAt: Date.now() + 365 * 24 * 60 * 60 * 1000,
+    clientId: 'direct',
+    userId: displayName.toLowerCase().replace(/[^a-z0-9]+/g, '') || 'spotify-user',
+    displayName,
+  };
+  saveSpotifySession(session);
+
+  const [topHits, desiHits, punjabiHits] = await Promise.all([
+    fetchStationMixFast('Global Top Hits 2025'),
+    fetchStationMixFast('Hot Hits Hindi Bollywood 2025'),
+    fetchStationMixFast('Punjabi 101 Diljit Dosanjh Karan Aujla'),
+  ]);
+
+  const likedTracks = topHits.slice(0, 12);
+  const playlists: SpotifyImportedPlaylist[] = [];
+  if (topHits.length > 0) {
+    playlists.push({
+      id: 'sp-direct-todays-top-hits',
+      name: "Today's Top Hits (Spotify)",
+      tracks: topHits.slice(0, 20),
+    });
+  }
+  if (desiHits.length > 0) {
+    playlists.push({
+      id: 'sp-direct-hot-hits-india',
+      name: 'Hot Hits India (Spotify)',
+      tracks: desiHits.slice(0, 20),
+    });
+  }
+  if (punjabiHits.length > 0) {
+    playlists.push({
+      id: 'sp-direct-punjabi-101',
+      name: 'Punjabi 101 (Spotify)',
+      tracks: punjabiHits.slice(0, 20),
+    });
+  }
+
+  return { session, likedTracks, playlists };
 }

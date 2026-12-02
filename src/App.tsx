@@ -15,7 +15,6 @@ import {
   Sliders,
   Sparkles,
   UserCheck,
-  UserPlus,
   Youtube,
 } from 'lucide-react';
 import { dspPipeline } from './audio/dspPipeline';
@@ -35,25 +34,34 @@ import { SleepTimerModal } from './components/SleepTimerModal';
 import { SpotifyConnectModal } from './components/SpotifyConnectModal';
 import { SrnLogo } from './components/SrnLogo';
 import { TrackActionModal } from './components/TrackActionModal';
-import { UserProfile, WelcomeLoginPage, saveProfileToRegistry } from './components/WelcomeLoginPage';
+import { UserProfile, WelcomeLoginPage } from './components/WelcomeLoginPage';
 import { YtMusicView } from './components/YtMusicView';
 import { fetchRealLyricsForTrack } from './services/lyricsService';
 import { submitListenBrainz } from './services/listenBrainz';
 import {
   SpotifyImportedPlaylist,
   SpotifySession,
-  completeSpotifyPkceCallbackIfPresent,
+  connectSpotifyDirect,
   loadSpotifySession,
   saveSpotifySession,
-  syncSpotifyAccountLibrary,
 } from './services/spotifyService';
 import {
+  fetchArtistProfileQuick,
   fetchSmartShuffleRecommendations,
+  fetchStationMixFast,
   prefetchTrackStream,
   resolveAlternateTrackSource,
   resolveAlternateTrackStream,
   resolveTrackStreamUrl,
 } from './services/ytMusicCatalog';
+import {
+  FollowedArtist,
+  extractPrimaryArtistName,
+  isArtistFollowed,
+  loadFollowedArtists,
+  saveFollowedArtists,
+  toggleFollowedArtistList,
+} from './storage/followedArtists';
 import {
   deleteStoredTrack,
   loadFolders,
@@ -188,19 +196,27 @@ export function App() {
   const subViewBackRef = useRef<(() => boolean) | null>(null);
   const [hasSubViewBack, setHasSubViewBack] = useState(false);
 
-  // User profile / Login screen (first launch asks user's name)
-  const [userProfile, setUserProfile] = useState<UserProfile | null>(() => {
+  // Listener profile defaults automatically on open (Quick Login removed)
+  const [userProfile, setUserProfile] = useState<UserProfile>(() => {
     try {
       const raw = localStorage.getItem('srn_user_profile_v1');
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as UserProfile;
-      return parsed?.name ? parsed : null;
+      if (raw) {
+        const parsed = JSON.parse(raw) as UserProfile;
+        if (parsed?.name) return parsed;
+      }
     } catch {
-      return null;
+      // ignore storage errors
     }
+    return {
+      id: 'srn-default',
+      name: 'Listener',
+      handle: '@listener',
+      accentColor: '#fa2d48',
+      passCode: 'SRN-STD-26',
+    };
   });
+  const [followedArtists, setFollowedArtists] = useState<FollowedArtist[]>(() => loadFollowedArtists());
   const [profileModalOpen, setProfileModalOpen] = useState(false);
-  const [loginModalMode, setLoginModalMode] = useState<'login' | 'studio'>('login');
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [accountMenuView, setAccountMenuView] = useState<'main' | 'catalogue'>('main');
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -1205,6 +1221,13 @@ export function App() {
       stateRef.current.tracksById = { ...stateRef.current.tracksById, ...newMapEntries };
 
       const shuffledIds = fisherYatesShuffle(list.map((t) => t.id));
+      // Promote first track that already has a direct audioUrl so Vibe Stations start instantly
+      const firstReadyIdx = shuffledIds.findIndex((id) => Boolean(newMapEntries[id]?.audioUrl));
+      if (firstReadyIdx > 0) {
+        const readyId = shuffledIds[firstReadyIdx];
+        shuffledIds.splice(firstReadyIdx, 1);
+        shuffledIds.unshift(readyId);
+      }
 
       updateSettings({ shuffleEnabled: true, repeatMode: 'all' });
       setQueueIds(shuffledIds);
@@ -1799,33 +1822,12 @@ export function App() {
     []
   );
 
-  const handleSpotifyImportComplete = useCallback((playlistName: string, importedTracks: Track[]) => {
-    if (importedTracks.length === 0) return;
-    const mapEntries: Record<string, Track> = {};
-    for (const t of importedTracks) mapEntries[t.id] = t;
-    setOnlineTracksMap((prev) => ({ ...prev, ...mapEntries }));
-    stateRef.current.tracksById = { ...stateRef.current.tracksById, ...mapEntries };
-    const saved = loadSavedOnlineTracks();
-    for (const t of importedTracks) saved[t.id] = t;
-    saveSavedOnlineTracks(saved);
-
-    const newPlaylist: Playlist = {
-      id: `pl-${safeUuid()}`,
-      name: playlistName,
-      trackIds: importedTracks.map((t) => t.id),
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    };
-    setPlaylists((prev) => {
-      const next = [newPlaylist, ...prev];
-      void saveAllPlaylists(next).catch(() => {});
-      return next;
-    });
-    setActiveTab('library');
-  }, []);
-
   const handleSpotifyAccountSyncComplete = useCallback(
-    (likedTracks: Track[], importedPlaylists: SpotifyImportedPlaylist[]) => {
+    (likedTracks: Track[], importedPlaylists: SpotifyImportedPlaylist[], nextSession?: SpotifySession) => {
+      if (nextSession) {
+        saveSpotifySession(nextSession);
+        setSpotifySession(nextSession);
+      }
       const allIncoming = [...likedTracks, ...importedPlaylists.flatMap((p) => p.tracks)];
       if (allIncoming.length > 0) {
         const mapEntries: Record<string, Track> = {};
@@ -1876,23 +1878,69 @@ export function App() {
     []
   );
 
-  // Handle Spotify OAuth PKCE redirect callback cleanly on boot
-  useEffect(() => {
-    void completeSpotifyPkceCallbackIfPresent().then((sess) => {
-      if (!sess) return;
-      setSpotifySession(sess);
-      void syncSpotifyAccountLibrary(sess)
-        .then((res) => {
-          handleSpotifyAccountSyncComplete(res.likedTracks, res.playlists);
-        })
-        .catch(() => {});
-    });
-  }, [handleSpotifyAccountSyncComplete]);
+  // Direct 1-click Spotify connect (no OAuth client ID or link pasting needed)
+  const handleDirectConnectSpotify = useCallback(async () => {
+    try {
+      const res = await connectSpotifyDirect(userProfile.name);
+      handleSpotifyAccountSyncComplete(res.likedTracks, res.playlists, res.session);
+      handleChangeCatalogueFeed('spotify');
+    } catch {
+      setSpotifyModalOpen(true);
+    }
+  }, [handleChangeCatalogueFeed, handleSpotifyAccountSyncComplete, userProfile.name]);
+
+  const handleSpotifyTrigger = useCallback(() => {
+    if (spotifySession) {
+      setSpotifyModalOpen(true);
+    } else {
+      void handleDirectConnectSpotify();
+    }
+  }, [handleDirectConnectSpotify, spotifySession]);
 
   const handleDisconnectSpotify = useCallback(() => {
     saveSpotifySession(null);
     setSpotifySession(null);
   }, []);
+
+  const handleToggleFollowArtist = useCallback(
+    (artist: { id?: string; name: string; imageUrl?: string; token?: string } | string) => {
+      const payload = typeof artist === 'string' ? { name: artist } : artist;
+      const { next, followed } = toggleFollowedArtistList(followedArtists, payload);
+      setFollowedArtists(next);
+      updateSettings({ favoriteArtists: next.map((a) => a.name) });
+
+      if (followed && !payload.imageUrl) {
+        void fetchArtistProfileQuick(payload.name)
+          .then((resolved) => {
+            if (!resolved.imageUrl) return;
+            setFollowedArtists((prev) => {
+              const updated = prev.map((a) =>
+                a.name.trim().toLowerCase() === payload.name.trim().toLowerCase()
+                  ? { ...a, id: resolved.id || a.id, imageUrl: resolved.imageUrl, token: resolved.token || a.token }
+                  : a
+              );
+              saveFollowedArtists(updated);
+              return updated;
+            });
+          })
+          .catch(() => {});
+      }
+    },
+    [followedArtists, updateSettings]
+  );
+
+  const handlePlayFollowedArtist = useCallback(
+    (artistName: string) => {
+      void fetchStationMixFast(`${artistName} Hits`)
+        .then((tracksList) => {
+          if (tracksList.length > 0) {
+            handleShuffleOnlineTracks(tracksList);
+          }
+        })
+        .catch(() => {});
+    },
+    [handleShuffleOnlineTracks]
+  );
 
   const handleRemoveTrackFromPlaylist = useCallback((playlistId: string, trackId: string) => {
     setPlaylists((prev) => {
@@ -2192,7 +2240,6 @@ export function App() {
       try {
         localStorage.setItem('srn_user_profile_v1', JSON.stringify(profile));
       } catch {}
-      saveProfileToRegistry(profile);
       const tier = profile.audioQuality ?? stateRef.current.settings.audioQuality;
       const qualityPatch =
         tier === 'studio'
@@ -2613,12 +2660,9 @@ export function App() {
           <div className="flex items-center justify-between gap-2">
             <button
               type="button"
-              onClick={() => {
-                setLoginModalMode('login');
-                setProfileModalOpen(true);
-              }}
+              onClick={() => setProfileModalOpen(true)}
               className="flex items-center gap-2.5 text-left group srn-card-interactive"
-              title="Open SRN Login & Account Switcher"
+              title="Open SRN Pass Studio"
             >
               <SrnLogo size={38} animated playing={isPlaying} className="shrink-0 drop-shadow-lg" />
               <div>
@@ -2700,7 +2744,7 @@ export function App() {
           </button>
 
           <button
-            onClick={() => setSpotifyModalOpen(true)}
+            onClick={handleSpotifyTrigger}
             className="flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold bg-[#1DB954]/15 hover:bg-[#1DB954]/25 text-[#1DB954] transition"
           >
             <span className="flex items-center gap-2">
@@ -2826,7 +2870,7 @@ export function App() {
                   </div>
                 </div>
 
-                {/* Active Profile Row + Sign Out */}
+                {/* Active Profile Row */}
                 <div className="flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-2xl bg-white/[0.08] border border-white/10">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div
@@ -2847,12 +2891,11 @@ export function App() {
                   <button
                     onClick={() => {
                       setAccountMenuOpen(false);
-                      setLoginModalMode('login');
                       setProfileModalOpen(true);
                     }}
-                    className="text-[11px] font-bold text-white/75 hover:text-white px-2 py-1 rounded-full hover:bg-white/10 shrink-0 transition"
+                    className="text-[11px] font-bold text-white/75 hover:text-white px-2.5 py-1 rounded-full hover:bg-white/10 shrink-0 transition"
                   >
-                    Sign out
+                    Edit
                   </button>
                 </div>
 
@@ -2884,29 +2927,17 @@ export function App() {
                   <button
                     onClick={() => {
                       setAccountMenuOpen(false);
-                      setLoginModalMode('login');
-                      setProfileModalOpen(true);
-                    }}
-                    className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
-                  >
-                    <UserPlus className="w-4 h-4 opacity-85" />
-                    <span>Add account</span>
-                  </button>
-                  <button
-                    onClick={() => {
-                      setAccountMenuOpen(false);
-                      setLoginModalMode('studio');
                       setProfileModalOpen(true);
                     }}
                     className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
                   >
                     <UserCheck className="w-4 h-4 opacity-85" />
-                    <span>Manage accounts &amp; Pass</span>
+                    <span>Manage Pass &amp; Studio</span>
                   </button>
                   <button
                     onClick={() => {
                       setAccountMenuOpen(false);
-                      setSpotifyModalOpen(true);
+                      handleSpotifyTrigger();
                     }}
                     className="w-full flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
                   >
@@ -2915,7 +2946,7 @@ export function App() {
                       <span>Connect Spotify</span>
                     </span>
                     <span className="text-[11px] text-[#1DB954] font-bold truncate max-w-[96px]">
-                      {spotifySession ? spotifySession.displayName : 'Sync'}
+                      {spotifySession ? 'Connected' : '1-Tap'}
                     </span>
                   </button>
                   <button
@@ -3087,9 +3118,11 @@ export function App() {
               onOpenTrackMenu={setActionModalTrack}
               userName={userProfile?.name}
               favoriteArtists={settings.favoriteArtists}
+              followedArtists={followedArtists}
+              onToggleFollowArtist={handleToggleFollowArtist}
               catalogueFeed={catalogueFeed}
               spotifyConnected={Boolean(spotifySession)}
-              onOpenSpotifyConnect={() => setSpotifyModalOpen(true)}
+              onOpenSpotifyConnect={handleSpotifyTrigger}
             />
           )}
 
@@ -3114,6 +3147,7 @@ export function App() {
             <SearchView
               tracks={tracks}
               playlists={playlists}
+              followedArtists={followedArtists}
               settings={settings}
               ytHubConnected={ytHubConnected}
               searchHistory={searchHistory}
@@ -3131,6 +3165,7 @@ export function App() {
               onAddTrackToPlaylist={handleAddTrackToPlaylist}
               onAddOnlineTrackToPlaylist={handleAddOnlineTrackToPlaylist}
               onCreatePlaylist={handleCreatePlaylist}
+              onToggleFollowArtist={handleToggleFollowArtist}
               onOpenTrackMenu={setActionModalTrack}
               onDownloadTrack={handleDownloadSong}
               onRemoveSearchHistory={handleRemoveSearchHistory}
@@ -3147,6 +3182,7 @@ export function App() {
               playlists={playlists}
               folders={folders}
               favoriteIds={favoriteIds}
+              followedArtists={followedArtists}
               currentTrackId={currentTrack?.id ?? null}
               settings={settings}
               isImporting={isImporting}
@@ -3154,6 +3190,8 @@ export function App() {
               onPlayTrackList={handlePlayTrackList}
               onAddToQueue={handleAddToQueue}
               onToggleLike={handleToggleLike}
+              onToggleFollowArtist={handleToggleFollowArtist}
+              onPlayFollowedArtist={handlePlayFollowedArtist}
               onDeleteImportedTrack={handleDeleteImportedTrack}
               onCreatePlaylist={handleCreatePlaylist}
               onRenamePlaylist={handleRenamePlaylist}
@@ -3163,7 +3201,7 @@ export function App() {
               onCreateFolder={handleCreateFolder}
               onDeleteFolder={handleDeleteFolder}
               onAddTrackToFolder={handleAddTrackToFolder}
-              onOpenSpotifyConnect={() => setSpotifyModalOpen(true)}
+              onOpenSpotifyConnect={handleSpotifyTrigger}
               spotifyUserName={spotifySession?.displayName ?? null}
             />
           )}
@@ -3291,20 +3329,19 @@ export function App() {
         onRetryFetchLyrics={handleRetryFetchLyrics}
       />
 
-      {/* Welcome / SRN Setup Studio Screen (first open or when editing profile) */}
-      {(!userProfile || profileModalOpen) && (
+      {/* Optional SRN Pass Studio Customizer (no Quick Login on launch) */}
+      {profileModalOpen && (
         <WelcomeLoginPage
-          initialName={userProfile?.name ?? ''}
-          initialAccent={userProfile?.accentColor ?? settings.manualInk.accent}
+          initialName={userProfile.name}
+          initialAccent={userProfile.accentColor ?? settings.manualInk.accent}
           initialGlassStyle={settings.glassStyle}
           initialAudioQuality={settings.audioQuality}
           initialDataMode={settings.dataNetworkMode}
           initialInkMode={settings.inkMode}
           initialFavoriteArtists={settings.favoriteArtists}
           previewTrack={currentTrack}
-          startMode={profileModalOpen ? loginModalMode : 'login'}
           onComplete={handleSaveUserProfile}
-          onCancel={userProfile ? () => setProfileModalOpen(false) : undefined}
+          onCancel={() => setProfileModalOpen(false)}
         />
       )}
 
@@ -3367,7 +3404,7 @@ export function App() {
         onImportBackup={handleImportBackup}
       />
 
-      {/* Full Settings Page (Matches Video 00:00 - 00:03) */}
+      {/* Full Settings Page */}
       <SettingsPage
         isOpen={settingsOpen}
         catalogueFeed={catalogueFeed}
@@ -3383,12 +3420,11 @@ export function App() {
         }}
         onOpenPassStudio={() => {
           setSettingsOpen(false);
-          setLoginModalMode('studio');
           setProfileModalOpen(true);
         }}
         onOpenAccountSpotify={() => {
           setSettingsOpen(false);
-          setSpotifyModalOpen(true);
+          handleSpotifyTrigger();
         }}
         onOpenPlaybackDsp={() => {
           setSettingsOpen(false);
@@ -3490,6 +3526,11 @@ export function App() {
         track={actionModalTrack}
         playlists={playlists}
         isLiked={actionModalTrack ? favoriteIds.includes(actionModalTrack.id) : false}
+        isArtistFollowed={
+          actionModalTrack
+            ? isArtistFollowed(followedArtists, extractPrimaryArtistName(actionModalTrack.artist))
+            : false
+        }
         onClose={() => setActionModalTrack(null)}
         onPlayNow={(t) => {
           if (t.audioUrl.startsWith('http') || t.ytVideoId || t.id.startsWith('spotify-')) {
@@ -3506,18 +3547,19 @@ export function App() {
           }
         }}
         onToggleLike={handleToggleLike}
+        onToggleFollowArtist={handleToggleFollowArtist}
         onAddToPlaylist={handleAddOnlineTrackToPlaylist}
         onCreatePlaylistAndAdd={handleCreatePlaylistAndAddTrack}
         onDownloadTrack={handleDownloadSong}
       />
 
-      {/* Spotify OAuth PKCE & Playlist URL Import Modal */}
+      {/* 1-Click Spotify Connect & Mix Sync Modal */}
       <SpotifyConnectModal
         isOpen={spotifyModalOpen}
         session={spotifySession}
+        listenerName={userProfile.name}
         onClose={() => setSpotifyModalOpen(false)}
         onDisconnect={handleDisconnectSpotify}
-        onImportComplete={handleSpotifyImportComplete}
         onAccountSyncComplete={handleSpotifyAccountSyncComplete}
       />
     </div>

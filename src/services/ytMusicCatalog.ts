@@ -828,10 +828,12 @@ export async function resolveTrackStreamUrl(
       const sorted = [...streams]
         .filter((s) => Boolean(s.url))
         .sort((a, b) => {
+          const bDiff = (b.bitrate || 0) - (a.bitrate || 0);
+          if (Math.abs(bDiff) >= 32000) return bDiff;
           const aMp4 = (a.mimeType || '').includes('mp4') ? 1 : 0;
           const bMp4 = (b.mimeType || '').includes('mp4') ? 1 : 0;
           if (aMp4 !== bMp4) return bMp4 - aMp4;
-          return (b.bitrate || 0) - (a.bitrate || 0);
+          return bDiff;
         });
 
       const bestUrl = sorted[0]?.url;
@@ -859,10 +861,12 @@ export async function resolveTrackStreamUrl(
       const audioOnly = formats
         .filter((f) => Boolean(f.url) && (f.type || '').startsWith('audio/'))
         .sort((a, b) => {
+          const bDiff = Number(b.bitrate || 0) - Number(a.bitrate || 0);
+          if (Math.abs(bDiff) >= 32000) return bDiff;
           const aMp4 = (a.type || '').includes('audio/mp4') ? 1 : 0;
           const bMp4 = (b.type || '').includes('audio/mp4') ? 1 : 0;
           if (aMp4 !== bMp4) return bMp4 - aMp4;
-          return Number(b.bitrate || 0) - Number(a.bitrate || 0);
+          return bDiff;
         });
 
       const bestUrl = audioOnly[0]?.url;
@@ -1101,4 +1105,144 @@ export async function fetchSmartShuffleRecommendations(
   };
 
   return [...shuffleArr(withAudio), ...shuffleArr(withoutAudio)].slice(0, limit);
+}
+
+// Fast Station Mix Cache (avoids slow multi-provider blocking when switching to Vibe Stations mid-playback)
+const STATION_CACHE_TTL_MS = 20 * 60 * 1000;
+const stationMixCache = new Map<string, { tracks: Track[]; expiresAt: number }>();
+
+/**
+ * Fetches a station / mood / radio mix via the fastest single-hop 320kbps provider first,
+ * falling back to Audius / Piped only if needed, with 20-minute caching.
+ */
+export async function fetchStationMixFast(
+  rawQuery: string,
+  signal?: AbortSignal
+): Promise<Track[]> {
+  const cleanQuery = rawQuery.trim() || 'Global Top Hits';
+  const cacheKey = cleanQuery.toLowerCase();
+  const cached = stationMixCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now() && cached.tracks.length > 0) {
+    return cached.tracks;
+  }
+
+  const saavn = await fetchSaavnSongsPage(cleanQuery, 1, 24, signal);
+  let pool = saavn.tracks;
+
+  if (pool.length < 4 && !signal?.aborted) {
+    const [audius, globalRes] = await Promise.all([
+      searchAudiusCatalog(cleanQuery, 12, signal),
+      searchGlobalMusicProviders(cleanQuery, 12, signal),
+    ]);
+    const seen = new Set(pool.map((t) => t.id));
+    pool = [...pool, ...[...audius, ...globalRes].filter((t) => !seen.has(t.id))];
+  }
+
+  // Ensure tracks with instant direct 320kbps audioUrl come first
+  const ordered = [
+    ...pool.filter((t) => Boolean(t.audioUrl)),
+    ...pool.filter((t) => !t.audioUrl),
+  ];
+
+  if (ordered.length > 0) {
+    stationMixCache.set(cacheKey, {
+      tracks: ordered,
+      expiresAt: Date.now() + STATION_CACHE_TTL_MS,
+    });
+  }
+  return ordered;
+}
+
+/**
+ * Silently pre-warms station queries in the background so Vibe Stations start instantaneously on click.
+ */
+export function prewarmStationMixes(queries: string[]): void {
+  const unique = Array.from(new Set(queries.map((q) => q.trim()).filter(Boolean)));
+  unique.forEach((q, idx) => {
+    const cacheKey = q.toLowerCase();
+    const cached = stationMixCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) return;
+    setTimeout(() => {
+      void fetchStationMixFast(q).catch(() => {});
+    }, 600 + idx * 350);
+  });
+}
+
+// Persistent Artist PFP Cache
+const ARTIST_PFP_CACHE_KEY = 'srn_artist_pfp_cache_v1';
+const artistPfpMemCache = new Map<string, ArtistMatch>();
+
+function loadArtistPfpStorage(): Record<string, ArtistMatch> {
+  try {
+    const raw = localStorage.getItem(ARTIST_PFP_CACHE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, ArtistMatch>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveArtistPfpToStorage(key: string, match: ArtistMatch): void {
+  try {
+    const map = loadArtistPfpStorage();
+    map[key] = match;
+    localStorage.setItem(ARTIST_PFP_CACHE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export async function fetchArtistProfileQuick(
+  artistName: string,
+  signal?: AbortSignal
+): Promise<ArtistMatch> {
+  const clean = artistName.trim();
+  const key = clean.toLowerCase();
+  const mem = artistPfpMemCache.get(key);
+  if (mem && mem.imageUrl && !mem.imageUrl.startsWith('data:image/svg+xml')) {
+    return mem;
+  }
+
+  const stored = loadArtistPfpStorage()[key];
+  if (stored && stored.imageUrl && !stored.imageUrl.startsWith('data:image/svg+xml')) {
+    artistPfpMemCache.set(key, stored);
+    return stored;
+  }
+
+  const artists = await searchMatchingArtists(clean, 2, signal);
+  const first = artists[0];
+  if (first && first.imageUrl && !first.imageUrl.startsWith('data:image/svg+xml')) {
+    artistPfpMemCache.set(key, first);
+    saveArtistPfpToStorage(key, first);
+    return first;
+  }
+
+  // Fallback to top track cover if artist endpoint returned no photo
+  const saavn = await fetchSaavnSongsPage(clean, 1, 3, signal);
+  const trackImg = saavn.tracks[0]?.coverUrl || '';
+  const fallbackMatch: ArtistMatch = {
+    id: first?.id || `artist-${key}`,
+    name: first?.name || clean,
+    token: first?.token,
+    imageUrl: trackImg || generateProceduralCover(clean, 'Artist', { label: 'ARTIST' }),
+  };
+  artistPfpMemCache.set(key, fallbackMatch);
+  if (trackImg && !trackImg.startsWith('data:image/svg+xml')) {
+    saveArtistPfpToStorage(key, fallbackMatch);
+  }
+  return fallbackMatch;
+}
+
+export async function fetchArtistAvatarsBatch(
+  names: string[],
+  signal?: AbortSignal
+): Promise<Record<string, ArtistMatch>> {
+  const unique = Array.from(new Set(names.map((n) => n.trim()).filter(Boolean)));
+  const results = await Promise.all(
+    unique.map((n) => fetchArtistProfileQuick(n, signal).catch(() => null))
+  );
+  const map: Record<string, ArtistMatch> = {};
+  for (const r of results) {
+    if (r) map[r.name.toLowerCase()] = r;
+  }
+  return map;
 }

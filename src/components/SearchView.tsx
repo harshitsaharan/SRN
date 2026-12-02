@@ -11,6 +11,8 @@ import {
   Plus,
   Search as SearchIcon,
   User,
+  UserCheck,
+  UserPlus,
   X,
 } from 'lucide-react';
 import {
@@ -18,12 +20,14 @@ import {
   fetchArtistDiscographyBatch,
   searchOnlineCatalogPage,
 } from '../services/ytMusicCatalog';
+import { FollowedArtist, isArtistFollowed } from '../storage/followedArtists';
 import { AppSettings, Playlist, SearchHistoryItem, Track } from '../types/music';
 import { formatTime } from '../utils/lrcParser';
 
 interface SearchViewProps {
   tracks: Track[];
   playlists?: Playlist[];
+  followedArtists?: FollowedArtist[];
   settings: AppSettings;
   ytHubConnected: boolean;
   searchHistory?: SearchHistoryItem[];
@@ -34,6 +38,7 @@ interface SearchViewProps {
   onAddTrackToPlaylist?: (playlistId: string, trackId: string) => void;
   onAddOnlineTrackToPlaylist?: (playlistId: string, track: Track) => void;
   onCreatePlaylist?: (name: string) => string;
+  onToggleFollowArtist?: (artist: { id?: string; name: string; imageUrl?: string; token?: string }) => void;
   onOpenTrackMenu?: (track: Track) => void;
   onDownloadTrack?: (track: Track) => void;
   onRemoveSearchHistory?: (id: string) => void;
@@ -47,6 +52,7 @@ type SearchScope = 'online' | 'ytmusic' | 'library';
 export const SearchView: React.FC<SearchViewProps> = React.memo(({
   tracks,
   playlists = [],
+  followedArtists = [],
   settings,
   ytHubConnected,
   searchHistory = [],
@@ -57,6 +63,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
   onAddTrackToPlaylist,
   onAddOnlineTrackToPlaylist,
   onCreatePlaylist,
+  onToggleFollowArtist,
   onOpenTrackMenu,
   onDownloadTrack,
   onRemoveSearchHistory,
@@ -401,23 +408,47 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
 
       {/* Selected Artist Header */}
       {selectedArtist && (
-        <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-white/[0.06] border border-white/10">
-          <button
-            onClick={() => setSelectedArtist(null)}
-            className="p-2 rounded-full bg-white/10 hover:bg-white/20"
-            aria-label="Back to search results"
-          >
-            <ArrowLeft className="w-4 h-4" />
-          </button>
-          <img
-            src={selectedArtist.imageUrl}
-            alt={selectedArtist.name}
-            className="w-11 h-11 rounded-full object-cover"
-          />
-          <div className="min-w-0">
-            <div className="text-sm font-black truncate">{selectedArtist.name}</div>
-            <div className={`text-xs ${muted}`}>{filteredOnlineResults.length} tracks</div>
+        <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-white/[0.06] border border-white/10">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              onClick={() => setSelectedArtist(null)}
+              className="p-2 rounded-full bg-white/10 hover:bg-white/20 shrink-0"
+              aria-label="Back to search results"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            <img
+              src={selectedArtist.imageUrl}
+              alt={selectedArtist.name}
+              className="w-12 h-12 rounded-full object-cover shrink-0 ring-2 ring-white/20"
+            />
+            <div className="min-w-0">
+              <div className="text-sm font-black truncate">{selectedArtist.name}</div>
+              <div className={`text-xs ${muted}`}>{filteredOnlineResults.length} tracks</div>
+            </div>
           </div>
+          {onToggleFollowArtist && (
+            <button
+              onClick={() => onToggleFollowArtist(selectedArtist)}
+              className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-extrabold transition active:scale-95 ${
+                isArtistFollowed(followedArtists, selectedArtist.name)
+                  ? 'bg-white text-black'
+                  : 'border border-white/30 bg-white/10 hover:bg-white/20 text-white'
+              }`}
+            >
+              {isArtistFollowed(followedArtists, selectedArtist.name) ? (
+                <>
+                  <UserCheck className="w-3.5 h-3.5" />
+                  <span>Following</span>
+                </>
+              ) : (
+                <>
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Follow</span>
+                </>
+              )}
+            </button>
+          )}
         </div>
       )}
 
@@ -433,21 +464,43 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
             <>
               {!selectedArtist && onlineArtists.length > 0 && (
                 <div className="flex gap-2.5 overflow-x-auto pb-1">
-                  {onlineArtists.map((ar) => (
-                    <button
-                      key={ar.id}
-                      onClick={() => void handleOpenArtist(ar)}
-                      className="shrink-0 flex items-center gap-2.5 px-3 py-2 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/10 transition"
-                    >
-                      <img src={ar.imageUrl} alt={ar.name} className="w-8 h-8 rounded-full object-cover" />
-                      <div className="text-left">
-                        <div className="text-xs font-bold">{ar.name}</div>
-                        <div className="text-[10px] opacity-60 flex items-center gap-1">
-                          <User className="w-2.5 h-2.5" /> Artist
-                        </div>
+                  {onlineArtists.map((ar) => {
+                    const followed = isArtistFollowed(followedArtists, ar.name);
+                    return (
+                      <div
+                        key={ar.id}
+                        className="shrink-0 flex items-center gap-2.5 px-3 py-2 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/10 transition"
+                      >
+                        <button
+                          onClick={() => void handleOpenArtist(ar)}
+                          className="flex items-center gap-2.5 text-left"
+                        >
+                          <img src={ar.imageUrl} alt={ar.name} className="w-10 h-10 rounded-full object-cover ring-1 ring-white/20" />
+                          <div className="text-left">
+                            <div className="text-xs font-bold">{ar.name}</div>
+                            <div className="text-[10px] opacity-60 flex items-center gap-1">
+                              <User className="w-2.5 h-2.5" /> Artist
+                            </div>
+                          </div>
+                        </button>
+                        {onToggleFollowArtist && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onToggleFollowArtist(ar);
+                            }}
+                            className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold transition ${
+                              followed
+                                ? 'bg-white text-black'
+                                : 'bg-white/10 hover:bg-white/20 border border-white/20'
+                            }`}
+                          >
+                            {followed ? 'Following' : '+ Follow'}
+                          </button>
+                        )}
                       </div>
-                    </button>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
 

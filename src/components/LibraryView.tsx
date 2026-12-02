@@ -17,8 +17,11 @@ import {
   Trash2,
   Upload,
   User,
+  UserCheck,
+  UserPlus,
   X,
 } from 'lucide-react';
+import { FollowedArtist, isArtistFollowed } from '../storage/followedArtists';
 import { AppSettings, CustomFolder, Playlist, Track } from '../types/music';
 import { formatTime } from '../utils/lrcParser';
 
@@ -28,6 +31,7 @@ interface LibraryViewProps {
   playlists: Playlist[];
   folders: CustomFolder[];
   favoriteIds: string[];
+  followedArtists?: FollowedArtist[];
   currentTrackId: string | null;
   settings: AppSettings;
   isImporting: boolean;
@@ -35,6 +39,8 @@ interface LibraryViewProps {
   onPlayTrackList: (trackIds: string[], startIndex: number, shuffleAll?: boolean) => void;
   onAddToQueue: (trackId: string) => void;
   onToggleLike: (trackId: string) => void;
+  onToggleFollowArtist?: (artist: { id?: string; name: string; imageUrl?: string; token?: string }) => void;
+  onPlayFollowedArtist?: (artistName: string) => void;
   onDeleteImportedTrack: (trackId: string) => void;
   onCreatePlaylist: (name: string) => void;
   onRenamePlaylist: (id: string, name: string) => void;
@@ -56,6 +62,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   playlists,
   folders,
   favoriteIds,
+  followedArtists = [],
   currentTrackId,
   settings,
   isImporting,
@@ -63,6 +70,8 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   onPlayTrackList,
   onAddToQueue,
   onToggleLike,
+  onToggleFollowArtist,
+  onPlayFollowedArtist,
   onDeleteImportedTrack,
   onCreatePlaylist,
   onRenamePlaylist,
@@ -751,40 +760,100 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
         </section>
       )}
 
-      {/* TAB 3: ARTISTS */}
+      {/* TAB 3: ARTISTS (Followed Artists with PFPs + Saved Library Artists) */}
       {subTab === 'artists' && (
-        <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
-          {artistGroups.length === 0 ? (
-            <div className={`col-span-full rounded-2xl border p-8 text-center text-sm ${cardBg} ${muted}`}>
-              Like songs or save tracks to playlists to browse Artists here.
+        <section className="space-y-6">
+          {followedArtists.length > 0 && (
+            <div className="space-y-3">
+              <div className="text-xs font-extrabold uppercase tracking-wider text-white/55">
+                Following ({followedArtists.length})
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
+                {followedArtists.map((fa) => (
+                  <div
+                    key={fa.id}
+                    className={`rounded-2xl border p-3 text-center space-y-2.5 ${cardBg}`}
+                  >
+                    <button
+                      onClick={() => onPlayFollowedArtist?.(fa.name)}
+                      className="block w-full group srn-card-interactive"
+                    >
+                      <div className="w-24 h-24 rounded-full overflow-hidden bg-white/[0.06] border border-white/15 mx-auto shadow-lg">
+                        {fa.imageUrl ? (
+                          <img src={fa.imageUrl} alt={fa.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center">
+                            <User className="w-9 h-9 opacity-45" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="mt-2 text-xs font-bold truncate">{fa.name}</div>
+                    </button>
+                    {onToggleFollowArtist && (
+                      <button
+                        onClick={() => onToggleFollowArtist(fa)}
+                        className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white text-black text-[10px] font-extrabold hover:opacity-90 transition"
+                      >
+                        <UserCheck className="w-3 h-3" />
+                        <span>Following</span>
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
-          ) : (
-            artistGroups.map((ar) => (
-              <button
-                key={ar.name}
-                onClick={() =>
-                  setOpenGroup({
-                    title: ar.name,
-                    subtitle: `${ar.tracks.length} songs`,
-                    tracks: ar.tracks,
-                  })
-                }
-                className="text-center group srn-card-interactive"
-              >
-                <div className="aspect-square rounded-full overflow-hidden bg-white/[0.06] border border-white/12 mx-auto shadow-lg">
-                  {ar.coverUrl ? (
-                    <img src={ar.coverUrl} alt={ar.name} className="w-full h-full object-cover" />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center">
-                      <User className="w-10 h-10 opacity-45" />
-                    </div>
-                  )}
-                </div>
-                <div className="mt-2 text-xs font-bold truncate">{ar.name}</div>
-                <div className={`text-[11px] truncate ${muted}`}>{ar.tracks.length} songs</div>
-              </button>
-            ))
           )}
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
+            {artistGroups.length === 0 && followedArtists.length === 0 ? (
+              <div className={`col-span-full rounded-2xl border p-8 text-center text-sm ${cardBg} ${muted}`}>
+                Follow any artist or like songs to browse Artists here.
+              </div>
+            ) : (
+              artistGroups.map((ar) => {
+                const followed = isArtistFollowed(followedArtists, ar.name);
+                return (
+                  <div key={ar.name} className="text-center space-y-2">
+                    <button
+                      onClick={() =>
+                        setOpenGroup({
+                          title: ar.name,
+                          subtitle: `${ar.tracks.length} songs`,
+                          tracks: ar.tracks,
+                        })
+                      }
+                      className="block w-full group srn-card-interactive"
+                    >
+                      <div className="aspect-square rounded-full overflow-hidden bg-white/[0.06] border border-white/12 mx-auto shadow-lg">
+                        {ar.coverUrl ? (
+                          <img src={ar.coverUrl} alt={ar.name} className="w-full h-full object-cover" />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center">
+                            <User className="w-10 h-10 opacity-45" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="mt-2 text-xs font-bold truncate">{ar.name}</div>
+                      <div className={`text-[11px] truncate ${muted}`}>{ar.tracks.length} songs</div>
+                    </button>
+                    {onToggleFollowArtist && (
+                      <button
+                        onClick={() => onToggleFollowArtist({ name: ar.name, imageUrl: ar.coverUrl })}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-extrabold transition ${
+                          followed
+                            ? 'bg-white text-black'
+                            : 'bg-white/10 hover:bg-white/20 border border-white/15'
+                        }`}
+                      >
+                        {followed ? <UserCheck className="w-3 h-3" /> : <UserPlus className="w-3 h-3" />}
+                        <span>{followed ? 'Following' : 'Follow'}</span>
+                      </button>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
         </section>
       )}
 

@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   ChevronRight,
   Flame,
-  Globe,
   LayoutGrid,
   Loader2,
   MoreVertical,
@@ -12,18 +11,23 @@ import {
   Play,
   Plus,
   Radio,
-  Search,
   Shuffle,
   Sparkles,
   TrendingUp,
   User,
+  UserCheck,
+  UserPlus,
   X,
 } from 'lucide-react';
 import {
   ArtistMatch,
+  fetchArtistAvatarsBatch,
   fetchArtistDiscographyBatch,
+  fetchStationMixFast,
+  prewarmStationMixes,
   searchOnlineCatalogPage,
 } from '../services/ytMusicCatalog';
+import { FollowedArtist, isArtistFollowed } from '../storage/followedArtists';
 import { AppSettings, FlowTrackStats, Track } from '../types/music';
 import { formatTime } from '../utils/lrcParser';
 
@@ -229,6 +233,8 @@ interface HomeViewProps {
   onOpenTrackMenu?: (track: Track) => void;
   userName?: string;
   favoriteArtists?: string[];
+  followedArtists?: FollowedArtist[];
+  onToggleFollowArtist?: (artist: { id?: string; name: string; imageUrl?: string; token?: string }) => void;
   catalogueFeed?: 'youtube' | 'spotify';
   spotifyConnected?: boolean;
   onOpenSpotifyConnect?: () => void;
@@ -256,17 +262,20 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   onOpenTrackMenu,
   userName,
   favoriteArtists = [],
+  followedArtists = [],
+  onToggleFollowArtist,
   catalogueFeed = 'youtube',
   spotifyConnected = false,
   onOpenSpotifyConnect,
 }) => {
   const [trendingTracks, setTrendingTracks] = useState<Track[]>([]);
-  const [trendingLoading, setTrendingLoading] = useState(false);
+  const [trendingLoading, setTrendingLoading] = useState(true);
   const [recentsGridMode, setRecentsGridMode] = useState(false);
   const [selectedArtist, setSelectedArtist] = useState<ArtistMatch | null>(null);
   const [artistTracks, setArtistTracks] = useState<Track[]>([]);
   const [artistLoading, setArtistLoading] = useState(false);
   const [activeMoodId, setActiveMoodId] = useState('all');
+  const [artistAvatars, setArtistAvatars] = useState<Record<string, ArtistMatch>>({});
   const [hideSignInPrompt, setHideSignInPrompt] = useState<boolean>(() => {
     try {
       return localStorage.getItem(SIGNIN_PROMPT_HIDDEN_KEY) === '1';
@@ -286,14 +295,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
     setConfirmHideSignInOpen(false);
   };
 
-  // First-time clean empty state inline global search
-  const [emptySearchQuery, setEmptySearchQuery] = useState('');
-  const [emptySearchResults, setEmptySearchResults] = useState<Track[]>([]);
-  const [emptySearchLoading, setEmptySearchLoading] = useState(false);
   const homeFetchAbortRef = useRef<AbortController | null>(null);
-
-  const isFirstTimeEmpty =
-    tracks.length === 0 && recentIds.length === 0 && !currentTrackId;
 
   const isLight = settings.theme === 'light';
   const muted = isLight ? 'text-zinc-500' : 'text-zinc-400';
@@ -315,75 +317,77 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   }, [selectedArtist, registerBackHandler]);
 
   const orderedArtists = useMemo(() => {
-    const merged = [...favoriteArtists, ...SPOTLIGHT_ARTISTS];
+    const merged = [
+      ...followedArtists.map((fa) => fa.name),
+      ...favoriteArtists,
+      ...SPOTLIGHT_ARTISTS,
+    ];
     const seen = new Set<string>();
-    const list: { name: string; picked: boolean }[] = [];
+    const list: { name: string; followed: boolean; imageUrl: string; id?: string; token?: string }[] = [];
     for (const a of merged) {
       const key = a.trim().toLowerCase();
       if (!key || seen.has(key)) continue;
       seen.add(key);
+      const followedEntry = followedArtists.find((f) => f.name.trim().toLowerCase() === key);
+      const fetchedAvatar = artistAvatars[key];
       list.push({
         name: a.trim(),
-        picked: favoriteArtists.some((f) => f.toLowerCase() === key),
+        followed: Boolean(followedEntry) || isArtistFollowed(followedArtists, a),
+        imageUrl: followedEntry?.imageUrl || fetchedAvatar?.imageUrl || '',
+        id: followedEntry?.id || fetchedAvatar?.id,
+        token: followedEntry?.token || fetchedAvatar?.token,
       });
     }
     return list;
-  }, [favoriteArtists]);
+  }, [followedArtists, favoriteArtists, artistAvatars]);
 
+  // Always load playable songs on app launch & pre-warm Vibe Stations for instant switching
   useEffect(() => {
-    // Keep clean zero-preloaded state on first-time launch with no saved session
-    if (isFirstTimeEmpty) {
-      setTrendingTracks([]);
-      setTrendingLoading(false);
-      return;
-    }
     const controller = new AbortController();
     setTrendingLoading(true);
     const seedQuery =
-      favoriteArtists.length > 0
+      followedArtists.length > 0
+        ? `${followedArtists.slice(0, 2).map((a) => a.name).join(' ')} Hits`
+        : favoriteArtists.length > 0
         ? `${favoriteArtists.slice(0, 2).join(' ')} Hits`
-        : 'Global Top Hits';
-    searchOnlineCatalogPage(seedQuery, 1, controller.signal)
-      .then((res) => {
+        : MOOD_CHIPS[0].query;
+    fetchStationMixFast(seedQuery, controller.signal)
+      .then((list) => {
         if (controller.signal.aborted) return;
-        setTrendingTracks(res.tracks.slice(0, 24));
+        setTrendingTracks(list.slice(0, 24));
       })
       .finally(() => {
         if (!controller.signal.aborted) setTrendingLoading(false);
       });
-    return () => {
-      controller.abort();
-    };
-  }, [isFirstTimeEmpty, favoriteArtists.join('|')]);
 
-  // Live debounced global search inside the clean first-time empty state
-  useEffect(() => {
-    if (!isFirstTimeEmpty) return;
-    const clean = emptySearchQuery.trim();
-    if (!clean) {
-      setEmptySearchResults([]);
-      setEmptySearchLoading(false);
-      return;
-    }
-    const controller = new AbortController();
-    const timer = window.setTimeout(async () => {
-      setEmptySearchLoading(true);
-      try {
-        const res = await searchOnlineCatalogPage(clean, 1, controller.signal);
-        if (!controller.signal.aborted) {
-          setEmptySearchResults(res.tracks);
-        }
-      } finally {
-        if (!controller.signal.aborted) {
-          setEmptySearchLoading(false);
-        }
-      }
-    }, 260);
+    prewarmStationMixes([
+      ...VIBE_STATIONS.map((s) => s.query),
+      ...MOOD_CHIPS.slice(1, 5).map((m) => m.query),
+    ]);
+
     return () => {
-      window.clearTimeout(timer);
       controller.abort();
     };
-  }, [isFirstTimeEmpty, emptySearchQuery]);
+  }, [followedArtists.length, favoriteArtists.join('|')]);
+
+  // Load real artist profile pictures (PFPs) cleanly for Top Artists & Followed Artists
+  useEffect(() => {
+    const controller = new AbortController();
+    const names = Array.from(
+      new Set([
+        ...followedArtists.map((f) => f.name),
+        ...favoriteArtists,
+        ...SPOTLIGHT_ARTISTS,
+      ])
+    );
+    void fetchArtistAvatarsBatch(names, controller.signal).then((map) => {
+      if (controller.signal.aborted) return;
+      setArtistAvatars((prev) => ({ ...prev, ...map }));
+    });
+    return () => {
+      controller.abort();
+    };
+  }, [followedArtists.length, favoriteArtists.join('|')]);
 
   const { totalPlays, totalMinutes } = useMemo(() => {
     let plays = 0;
@@ -411,12 +415,14 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
     homeFetchAbortRef.current = controller;
     setTrendingLoading(true);
     try {
-      const res = await searchOnlineCatalogPage(query, 1, controller.signal);
+      const tracksFast = await fetchStationMixFast(query, controller.signal);
       if (controller.signal.aborted) return;
-      setTrendingTracks(res.tracks.slice(0, 24));
-      if (res.tracks.length > 0 && onShuffleOnlineTracks) {
-        onShuffleOnlineTracks(res.tracks);
-        if (label) onNotify?.(`Playing ${label} mix`);
+      if (tracksFast.length > 0) {
+        setTrendingTracks(tracksFast.slice(0, 24));
+        if (onShuffleOnlineTracks) {
+          onShuffleOnlineTracks(tracksFast);
+          if (label) onNotify?.(`Playing ${label} mix`);
+        }
       }
     } finally {
       if (!controller.signal.aborted) setTrendingLoading(false);
@@ -430,12 +436,14 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
     setActiveMoodId(mood.id);
     setTrendingLoading(true);
     try {
-      const res = await searchOnlineCatalogPage(mood.query, 1, controller.signal);
+      const tracksFast = await fetchStationMixFast(mood.query, controller.signal);
       if (controller.signal.aborted) return;
-      setTrendingTracks(res.tracks.slice(0, 24));
-      if (mood.id !== 'all' && res.tracks.length > 0 && onShuffleOnlineTracks) {
-        onShuffleOnlineTracks(res.tracks);
-        onNotify?.(`${mood.label} mix loaded`);
+      if (tracksFast.length > 0) {
+        setTrendingTracks(tracksFast.slice(0, 24));
+        if (mood.id !== 'all' && onShuffleOnlineTracks) {
+          onShuffleOnlineTracks(tracksFast);
+          onNotify?.(`${mood.label} mix loaded`);
+        }
       }
     } finally {
       if (!controller.signal.aborted) setTrendingLoading(false);
@@ -528,25 +536,50 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           )}
         </div>
 
-        <div className={`rounded-3xl border p-5 flex items-center gap-4 ${cardBg}`}>
-          {selectedArtist.imageUrl ? (
-            <img
-              src={selectedArtist.imageUrl}
-              alt={selectedArtist.name}
-              className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover shadow-lg"
-            />
-          ) : (
-            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[var(--ink-primary)]/20 flex items-center justify-center">
-              <User className="w-8 h-8 text-[var(--ink-primary)]" />
+        <div className={`rounded-3xl border p-5 flex flex-wrap items-center justify-between gap-4 ${cardBg}`}>
+          <div className="flex items-center gap-4 min-w-0">
+            {selectedArtist.imageUrl ? (
+              <img
+                src={selectedArtist.imageUrl}
+                alt={selectedArtist.name}
+                className="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover shadow-lg ring-2 ring-white/20 shrink-0"
+              />
+            ) : (
+              <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-[var(--ink-primary)]/20 flex items-center justify-center shrink-0">
+                <User className="w-8 h-8 text-[var(--ink-primary)]" />
+              </div>
+            )}
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold uppercase tracking-widest text-[var(--ink-primary)]">
+                Artist Profile
+              </div>
+              <h2 className="text-2xl font-black tracking-tight truncate">{selectedArtist.name}</h2>
+              <p className={`text-xs ${muted}`}>{artistTracks.length} playable tracks</p>
             </div>
-          )}
-          <div className="min-w-0">
-            <div className="text-[11px] font-bold uppercase tracking-widest text-[var(--ink-primary)]">
-              Artist Discography
-            </div>
-            <h2 className="text-2xl font-black tracking-tight truncate">{selectedArtist.name}</h2>
-            <p className={`text-xs ${muted}`}>{artistTracks.length} playable tracks</p>
           </div>
+
+          {onToggleFollowArtist && (
+            <button
+              onClick={() => onToggleFollowArtist(selectedArtist)}
+              className={`shrink-0 inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-extrabold transition active:scale-95 ${
+                isArtistFollowed(followedArtists, selectedArtist.name)
+                  ? 'bg-white text-black shadow-md'
+                  : 'border border-white/25 bg-white/10 hover:bg-white/20 text-white'
+              }`}
+            >
+              {isArtistFollowed(followedArtists, selectedArtist.name) ? (
+                <>
+                  <UserCheck className="w-3.5 h-3.5" />
+                  <span>Following</span>
+                </>
+              ) : (
+                <>
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Follow</span>
+                </>
+              )}
+            </button>
+          )}
         </div>
 
         {artistLoading ? (
@@ -624,144 +657,6 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
               );
             })}
           </div>
-        )}
-      </div>
-    );
-  }
-
-  if (isFirstTimeEmpty) {
-    return (
-      <div className="space-y-6 srn-fade-in">
-        {/* Clean First-Time Empty State with Active Global Search Bar */}
-        <section
-          className={`rounded-3xl border p-6 sm:p-8 space-y-5 text-center ${
-            isLight ? 'bg-white/95 border-black/10 shadow-lg' : 'liquid-glass-sheet srn-shimmer-card'
-          }`}
-        >
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider bg-[var(--ink-primary)]/15 text-[var(--ink-primary)] border border-[var(--ink-primary)]/25 mx-auto">
-            <Globe className="w-3.5 h-3.5" />
-            <span>Worldwide Music Player</span>
-          </div>
-
-          <div className="space-y-1.5 max-w-md mx-auto">
-            <h2 className="text-2xl sm:text-3xl font-black tracking-tight">
-              Search any song in the world to start playing
-            </h2>
-            <p className={`text-xs sm:text-sm ${muted}`}>
-              Hindi, Punjabi, English, K-Pop, Latin &amp; global full-length tracks — zero clutter, ready when you are.
-            </p>
-          </div>
-
-          {/* Active Search Bar */}
-          <div className="relative max-w-xl mx-auto">
-            <Search className={`w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 ${muted}`} />
-            <input
-              type="text"
-              autoFocus
-              value={emptySearchQuery}
-              onChange={(e) => setEmptySearchQuery(e.target.value)}
-              placeholder="Search song, artist, lyrics worldwide..."
-              className={`w-full pl-11 pr-10 py-3.5 rounded-full border text-sm font-semibold outline-none transition focus:ring-2 focus:ring-[var(--ink-primary)] ${
-                isLight
-                  ? 'bg-zinc-100 border-black/10 text-zinc-900 placeholder:text-zinc-500'
-                  : 'bg-black/45 border-white/20 text-white placeholder:text-zinc-400'
-              }`}
-            />
-            {emptySearchQuery && (
-              <button
-                onClick={() => setEmptySearchQuery('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 rounded-full hover:bg-white/10"
-                aria-label="Clear search"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
-          </div>
-
-          {/* Quick Language / Global Starters (only trigger search when clicked) */}
-          {!emptySearchQuery.trim() && (
-            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-              {['Arijit Singh', 'The Weeknd', 'Diljit Dosanjh', 'BTS', 'Bad Bunny', 'Taylor Swift'].map(
-                (tag) => (
-                  <button
-                    key={tag}
-                    onClick={() => setEmptySearchQuery(tag)}
-                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition srn-card-interactive ${
-                      isLight
-                        ? 'border-black/10 bg-zinc-100 hover:bg-zinc-200 text-zinc-800'
-                        : 'border-white/15 bg-white/[0.06] hover:bg-white/[0.14] text-white/85'
-                    }`}
-                  >
-                    {tag}
-                  </button>
-                )
-              )}
-            </div>
-          )}
-        </section>
-
-        {/* Live Search Results from Worldwide Catalog */}
-        {emptySearchQuery.trim() && (
-          <section className="space-y-3 srn-fade-in">
-            {emptySearchLoading ? (
-              <div className="flex items-center justify-center py-10 gap-2 text-sm opacity-75">
-                <Loader2 className="w-5 h-5 animate-spin text-[var(--ink-primary)]" />
-                Searching global music catalog...
-              </div>
-            ) : emptySearchResults.length === 0 ? (
-              <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-center text-xs opacity-70">
-                No tracks found for &ldquo;{emptySearchQuery}&rdquo;. Try another song or artist name.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                {emptySearchResults.slice(0, 24).map((track) => (
-                  <div
-                    key={track.id}
-                    className={`rounded-2xl p-2.5 flex items-center gap-3 border transition ${cardBg}`}
-                  >
-                    <button
-                      onClick={() => onPlayOnlineTrack?.(track, emptySearchResults)}
-                      className="flex items-center gap-3 min-w-0 flex-1 text-left"
-                    >
-                      <img
-                        src={track.coverUrl}
-                        alt={track.title}
-                        className="w-12 h-12 rounded-xl object-cover shrink-0 shadow"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="text-sm font-bold truncate">{track.title}</div>
-                        <div className={`text-xs truncate ${muted}`}>
-                          {track.artist} • {formatTime(track.duration)}
-                        </div>
-                      </div>
-                    </button>
-                    <div className="flex items-center gap-1 shrink-0">
-                      {onOpenTrackMenu ? (
-                        <button
-                          onClick={() => onOpenTrackMenu(track)}
-                          className="p-2 rounded-full opacity-70 hover:opacity-100 hover:bg-white/10 transition shrink-0"
-                          title="Track options & Add to Playlist"
-                          aria-label={`Options for ${track.title}`}
-                        >
-                          <MoreVertical className="w-4 h-4" />
-                        </button>
-                      ) : (
-                        onAddOnlineTrackToQueue && (
-                          <button
-                            onClick={() => onAddOnlineTrackToQueue(track)}
-                            className="p-2 rounded-full opacity-70 hover:opacity-100 hover:bg-white/10 shrink-0"
-                            title="Add to Queue"
-                          >
-                            <Plus className="w-4 h-4" />
-                          </button>
-                        )
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
         )}
       </div>
     );
@@ -846,23 +741,56 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         </div>
       )}
 
-      {/* Compact Video-Accurate Top Picks Header + Whisper Stats/Mood Strip */}
+      {/* Photo-Matched Greeting Card + Streak + Mood Chips Strip */}
       {catalogueFeed !== 'spotify' && (
-        <div className="flex items-center justify-between gap-2 text-[11px] font-semibold opacity-70 -mb-3">
-          <div className="flex items-center gap-2 truncate">
-            <span className="text-[var(--ink-primary)] font-bold uppercase tracking-wider truncate">
+        <div
+          className={`rounded-2xl border px-4 py-3 flex flex-col gap-1 ${
+            isLight
+              ? 'bg-white/85 border-black/10 text-zinc-900'
+              : 'bg-white/[0.04] border-white/10 text-white'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--ink-primary)] truncate">
               {greeting}{userName ? `, ${userName}` : ''}
             </span>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/15 text-amber-300 border border-amber-400/20 shrink-0">
-              <Flame className="w-2.5 h-2.5 text-amber-400 fill-amber-400" />
-              {streakDays}d
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/15 text-amber-300 border border-amber-400/20 shrink-0">
+              <Flame className="w-3 h-3 text-amber-400 fill-amber-400" />
+              {streakDays}d Streak
             </span>
           </div>
-          <span className="font-mono text-[10px] shrink-0">
-            {totalPlays} plays • {favoriteIds.length} liked
-          </span>
+          <div className={`text-xs font-medium ${muted}`}>
+            {totalPlays} plays • {totalMinutes}m listened • {favoriteIds.length} liked
+          </div>
         </div>
       )}
+
+      {/* Prominent Top Mood Filter Pills (Matches Screenshot) */}
+      <section className="flex gap-2 overflow-x-auto pb-1 -mt-2">
+        {MOOD_CHIPS.map((mood) => {
+          const active = activeMoodId === mood.id;
+          return (
+            <button
+              key={mood.id}
+              onClick={() => void handleSelectMood(mood)}
+              className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold border transition active:scale-95 ${
+                active
+                  ? 'border-transparent shadow-md'
+                  : isLight
+                  ? 'border-black/10 bg-white/75 text-zinc-700 hover:bg-white'
+                  : 'border-white/15 bg-white/[0.05] text-white/85 hover:bg-white/[0.12]'
+              }`}
+              style={
+                active
+                  ? { background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }
+                  : undefined
+              }
+            >
+              {mood.label}
+            </button>
+          );
+        })}
+      </section>
 
       {/* Top Picks / Trending songs horizontal cards */}
       <section className="space-y-3">
@@ -1163,33 +1091,6 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         </section>
       )}
 
-      {/* Quick Mood Mix Strip */}
-      <section className="flex gap-2 overflow-x-auto pb-1">
-        {MOOD_CHIPS.map((mood) => {
-          const active = activeMoodId === mood.id;
-          return (
-            <button
-              key={mood.id}
-              onClick={() => void handleSelectMood(mood)}
-              className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold border transition active:scale-95 ${
-                active
-                  ? 'border-transparent shadow-md'
-                  : isLight
-                  ? 'border-black/10 bg-white/75 text-zinc-700 hover:bg-white'
-                  : 'border-white/12 bg-white/[0.06] text-white/85 hover:bg-white/[0.12]'
-              }`}
-              style={
-                active
-                  ? { background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }
-                  : undefined
-              }
-            >
-              {mood.label}
-            </button>
-          );
-        })}
-      </section>
-
       {/* Instant Vibe Stations */}
       <section className="space-y-2.5">
         <div className="flex items-center justify-between">
@@ -1221,32 +1122,73 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         </div>
       </section>
 
-      {/* Top Artists Pills (Your Picked Artists First) */}
-      <section className="space-y-2.5">
+      {/* Top Artists & Following (With Real PFPs & 1-Tap Follow) */}
+      <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-extrabold tracking-tight">
-            {favoriteArtists.length > 0 ? 'Your Artists & Spotlight' : 'Top Artists'}
+            {followedArtists.length > 0 ? 'Following & Spotlight Artists' : 'Top Artists'}
           </h2>
         </div>
-        <div className="flex gap-2 overflow-x-auto pb-1">
+        <div className="flex gap-3 overflow-x-auto pb-1.5 snap-x">
           {orderedArtists.map((artist) => (
-            <button
+            <div
               key={artist.name}
-              onClick={() => void handleOpenSpotlightArtist(artist.name)}
-              className={`shrink-0 inline-flex items-center gap-2 px-3.5 py-2 rounded-full border text-xs font-semibold transition ${
-                artist.picked
-                  ? 'border-[var(--ink-primary)]/50 bg-[var(--ink-primary)]/15'
+              className={`snap-start shrink-0 w-32 rounded-2xl border p-2.5 flex flex-col items-center text-center gap-2 transition ${
+                artist.followed
+                  ? 'border-[var(--ink-primary)]/45 bg-[var(--ink-primary)]/10'
                   : cardBg
               }`}
             >
-              <User className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
-              <span>{artist.name}</span>
-              {artist.picked && (
-                <span className="text-[9px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-[var(--ink-primary)] text-[var(--ink-on-primary)]">
-                  Pick
-                </span>
+              <button
+                onClick={() => void handleOpenSpotlightArtist(artist.name)}
+                className="flex flex-col items-center gap-1.5 w-full group"
+              >
+                <div className="w-16 h-16 rounded-full overflow-hidden bg-white/10 border border-white/15 shadow-md shrink-0">
+                  {artist.imageUrl ? (
+                    <img
+                      src={artist.imageUrl}
+                      alt={artist.name}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center">
+                      <User className="w-7 h-7 text-[var(--ink-primary)]" />
+                    </div>
+                  )}
+                </div>
+                <div className="text-xs font-bold truncate w-full">{artist.name}</div>
+              </button>
+
+              {onToggleFollowArtist && (
+                <button
+                  onClick={() =>
+                    onToggleFollowArtist({
+                      id: artist.id,
+                      name: artist.name,
+                      imageUrl: artist.imageUrl,
+                      token: artist.token,
+                    })
+                  }
+                  className={`w-full py-1 px-2 rounded-full text-[10px] font-extrabold inline-flex items-center justify-center gap-1 transition active:scale-95 ${
+                    artist.followed
+                      ? 'bg-white text-black'
+                      : 'bg-white/10 hover:bg-white/20 text-white border border-white/15'
+                  }`}
+                >
+                  {artist.followed ? (
+                    <>
+                      <UserCheck className="w-3 h-3" />
+                      <span>Following</span>
+                    </>
+                  ) : (
+                    <>
+                      <UserPlus className="w-3 h-3" />
+                      <span>Follow</span>
+                    </>
+                  )}
+                </button>
               )}
-            </button>
+            </div>
           ))}
         </div>
       </section>
