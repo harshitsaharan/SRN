@@ -11,9 +11,11 @@ import {
   Music,
   Play,
   Plus,
+  Radio,
   Search,
   Shuffle,
   Sparkles,
+  TrendingUp,
   User,
   X,
 } from 'lucide-react';
@@ -24,6 +26,91 @@ import {
 } from '../services/ytMusicCatalog';
 import { AppSettings, FlowTrackStats, Track } from '../types/music';
 import { formatTime } from '../utils/lrcParser';
+
+const SIGNIN_PROMPT_HIDDEN_KEY = 'srn_hide_signin_prompt';
+
+const POPULAR_RADIOS = [
+  {
+    id: 'arijit-radio',
+    title: 'Arijit Singh Radio',
+    subtitle: 'With Sachin-Jigar, Atif Aslam, Pritam and more',
+    query: 'Arijit Singh Atif Aslam Pritam Best Hits',
+    badgeBg: 'from-emerald-400 to-teal-600',
+    accentBg: 'from-emerald-500/30 via-teal-500/20 to-zinc-900',
+    initials: ['AS', 'PR', 'AT', 'SJ'],
+  },
+  {
+    id: 'kk-radio',
+    title: 'KK Radio',
+    subtitle: 'With Pritam, Mohit Chauhan, Emraan Hashmi hits',
+    query: 'KK Pritam Mohit Chauhan Evergreen Hits',
+    badgeBg: 'from-sky-400 to-indigo-600',
+    accentBg: 'from-sky-500/30 via-indigo-500/20 to-zinc-900',
+    initials: ['KK', 'MC', 'PR', 'AR'],
+  },
+  {
+    id: 'shreya-radio',
+    title: 'Shreya Ghoshal Radio',
+    subtitle: 'With Sunidhi Chauhan, Sonu Nigam, A.R. Rahman',
+    query: 'Shreya Ghoshal Sonu Nigam A.R. Rahman Hits',
+    badgeBg: 'from-rose-400 to-fuchsia-600',
+    accentBg: 'from-rose-500/30 via-fuchsia-500/20 to-zinc-900',
+    initials: ['SG', 'SN', 'SC', 'AR'],
+  },
+  {
+    id: 'weeknd-radio',
+    title: 'The Weeknd Radio',
+    subtitle: 'With Bruno Mars, Dua Lipa, Travis Scott and more',
+    query: 'The Weeknd Dua Lipa Bruno Mars Pop Hits',
+    badgeBg: 'from-violet-400 to-purple-700',
+    accentBg: 'from-violet-500/30 via-purple-500/20 to-zinc-900',
+    initials: ['TW', 'DL', 'BM', 'TS'],
+  },
+  {
+    id: 'sidhu-radio',
+    title: 'Sidhu Moose Wala Radio',
+    subtitle: 'With Karan Aujla, AP Dhillon, Diljit Dosanjh',
+    query: 'Sidhu Moose Wala Karan Aujla Diljit Dosanjh Punjabi',
+    badgeBg: 'from-amber-400 to-orange-600',
+    accentBg: 'from-amber-500/30 via-orange-500/20 to-zinc-900',
+    initials: ['SM', 'KA', 'DD', 'AP'],
+  },
+];
+
+const FEATURED_CHARTS = [
+  {
+    id: 'top-global',
+    title: 'Top Songs Global',
+    subtitle: 'Your weekly update of the most played tracks globally',
+    query: 'Global Top 50 Songs Trending 2025',
+    gradient: 'from-indigo-500 via-fuchsia-500 to-rose-500',
+    tag: 'GLOBAL',
+  },
+  {
+    id: 'top-india',
+    title: 'Top Songs India',
+    subtitle: 'Your weekly update of the most played tracks in India',
+    query: 'Top 50 India Bollywood Punjabi Trending Songs',
+    gradient: 'from-emerald-400 via-teal-500 to-cyan-600',
+    tag: 'INDIA',
+  },
+  {
+    id: 'viral-global',
+    title: 'Viral 50 Global',
+    subtitle: 'Most viral songs climbing fast across charts worldwide',
+    query: 'Viral 50 Global Hit Songs 2025',
+    gradient: 'from-amber-400 via-orange-500 to-red-600',
+    tag: 'VIRAL 50',
+  },
+  {
+    id: 'punjabi-50',
+    title: 'Punjabi Top 50',
+    subtitle: 'Top Punjabi bangers and fresh chart toppers right now',
+    query: 'Punjabi Top 50 Diljit Karan Aujla AP Dhillon',
+    gradient: 'from-violet-500 via-purple-600 to-pink-600',
+    tag: 'PUNJABI 50',
+  },
+];
 
 const VIBE_STATIONS = [
   { label: 'Bollywood Hits', query: 'Trending Bollywood Hits 2025', gradient: 'from-rose-500 to-orange-500' },
@@ -142,6 +229,9 @@ interface HomeViewProps {
   onOpenTrackMenu?: (track: Track) => void;
   userName?: string;
   favoriteArtists?: string[];
+  catalogueFeed?: 'youtube' | 'spotify';
+  spotifyConnected?: boolean;
+  onOpenSpotifyConnect?: () => void;
 }
 
 export const HomeView: React.FC<HomeViewProps> = React.memo(({
@@ -166,6 +256,9 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   onOpenTrackMenu,
   userName,
   favoriteArtists = [],
+  catalogueFeed = 'youtube',
+  spotifyConnected = false,
+  onOpenSpotifyConnect,
 }) => {
   const [trendingTracks, setTrendingTracks] = useState<Track[]>([]);
   const [trendingLoading, setTrendingLoading] = useState(false);
@@ -174,6 +267,24 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   const [artistTracks, setArtistTracks] = useState<Track[]>([]);
   const [artistLoading, setArtistLoading] = useState(false);
   const [activeMoodId, setActiveMoodId] = useState('all');
+  const [hideSignInPrompt, setHideSignInPrompt] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SIGNIN_PROMPT_HIDDEN_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [confirmHideSignInOpen, setConfirmHideSignInOpen] = useState(false);
+
+  const handleConfirmHideSignIn = () => {
+    try {
+      localStorage.setItem(SIGNIN_PROMPT_HIDDEN_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
+    setHideSignInPrompt(true);
+    setConfirmHideSignInOpen(false);
+  };
 
   // First-time clean empty state inline global search
   const [emptySearchQuery, setEmptySearchQuery] = useState('');
@@ -658,68 +769,157 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
 
   return (
     <div className="space-y-6 srn-fade-in">
+      {catalogueFeed === 'spotify' && !spotifyConnected && !hideSignInPrompt && (
+        <div
+          className={`flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 border ${
+            isLight
+              ? 'bg-emerald-500/10 border-emerald-500/25 text-zinc-900'
+              : 'bg-white/[0.06] border-white/10 text-white'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-6 h-6 rounded-full bg-[#1DB954] flex items-center justify-center shrink-0 shadow">
+              <Music className="w-3.5 h-3.5 text-black" />
+            </span>
+            <span className="text-xs sm:text-sm font-bold truncate">Sign in to Spotify</span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              onClick={onOpenSpotifyConnect}
+              className="px-4 py-1.5 rounded-full bg-white text-black text-xs font-extrabold hover:scale-[1.03] active:scale-95 transition shadow-sm"
+            >
+              Sign in
+            </button>
+            <button
+              onClick={() => setConfirmHideSignInOpen(true)}
+              className="p-1.5 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10 transition"
+              title="Dismiss sign-in prompt"
+              aria-label="Dismiss sign-in prompt"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {catalogueFeed === 'spotify' && (
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            onClick={handlePlayReplayMix}
+            className={`flex items-center gap-2.5 rounded-xl p-2 pr-3 border text-left transition hover:scale-[1.01] active:scale-95 ${
+              isLight
+                ? 'bg-black/[0.04] border-black/10 hover:bg-black/[0.08]'
+                : 'bg-white/[0.07] border-white/10 hover:bg-white/[0.12]'
+            }`}
+          >
+            <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-amber-400 via-orange-500 to-fuchsia-600 flex items-center justify-center shrink-0 shadow">
+              <Music className="w-4 h-4 text-white" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-extrabold truncate">Replay</div>
+              <div className={`text-[10px] truncate ${muted}`}>Your top mix</div>
+            </div>
+          </button>
+
+          <button
+            onClick={onStartFlow}
+            className={`flex items-center gap-2.5 rounded-xl p-2 pr-3 border text-left transition hover:scale-[1.01] active:scale-95 ${
+              isLight
+                ? 'bg-black/[0.04] border-black/10 hover:bg-black/[0.08]'
+                : 'bg-white/[0.07] border-white/10 hover:bg-white/[0.12]'
+            }`}
+          >
+            <div
+              className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 shadow"
+              style={{
+                background:
+                  'linear-gradient(135deg, #d8d4e8 0%, #f5e1e6 42%, #b8c0e6 100%)',
+              }}
+            >
+              <span className="text-[10px] font-black tracking-wider text-zinc-900">FLOW</span>
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-extrabold truncate">FLOW</div>
+              <div className={`text-[10px] truncate ${muted}`}>Infinite vibe</div>
+            </div>
+          </button>
+        </div>
+      )}
+
       {/* Compact Video-Accurate Top Picks Header + Whisper Stats/Mood Strip */}
-      <div className="flex items-center justify-between gap-2 text-[11px] font-semibold opacity-70 -mb-3">
-        <div className="flex items-center gap-2 truncate">
-          <span className="text-[var(--ink-primary)] font-bold uppercase tracking-wider truncate">
-            {greeting}{userName ? `, ${userName}` : ''}
-          </span>
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/15 text-amber-300 border border-amber-400/20 shrink-0">
-            <Flame className="w-2.5 h-2.5 text-amber-400 fill-amber-400" />
-            {streakDays}d
+      {catalogueFeed !== 'spotify' && (
+        <div className="flex items-center justify-between gap-2 text-[11px] font-semibold opacity-70 -mb-3">
+          <div className="flex items-center gap-2 truncate">
+            <span className="text-[var(--ink-primary)] font-bold uppercase tracking-wider truncate">
+              {greeting}{userName ? `, ${userName}` : ''}
+            </span>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/15 text-amber-300 border border-amber-400/20 shrink-0">
+              <Flame className="w-2.5 h-2.5 text-amber-400 fill-amber-400" />
+              {streakDays}d
+            </span>
+          </div>
+          <span className="font-mono text-[10px] shrink-0">
+            {totalPlays} plays • {favoriteIds.length} liked
           </span>
         </div>
-        <span className="font-mono text-[10px] shrink-0">
-          {totalPlays} plays • {favoriteIds.length} liked
-        </span>
-      </div>
+      )}
 
-      {/* Top Picks for You — Video-Accurate Replay + Holographic FLOW + Album Cards */}
+      {/* Top Picks / Trending songs horizontal cards */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-lg sm:text-xl font-extrabold tracking-tight flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-white/95" />
-            <span>Top Picks for You</span>
-            <ChevronRight className="w-4 h-4 opacity-55" />
+            {catalogueFeed === 'spotify' ? (
+              <span>Trending songs</span>
+            ) : (
+              <>
+                <Sparkles className="w-4 h-4 text-white/95" />
+                <span>Top Picks for You</span>
+                <ChevronRight className="w-4 h-4 opacity-55" />
+              </>
+            )}
           </h2>
         </div>
 
         <div className="flex gap-3.5 overflow-x-auto pb-2 snap-x">
-          {/* Card 1: Replay Gradient Card (Matches Video Frame 00:00) */}
-          <button
-            onClick={handlePlayReplayMix}
-            className="snap-start shrink-0 w-40 sm:w-44 text-left group srn-card-interactive"
-          >
-            <div className="relative w-40 h-40 sm:w-44 sm:h-44 rounded-2xl overflow-hidden p-4 flex flex-col justify-end shadow-xl bg-gradient-to-br from-amber-400 via-orange-500 to-fuchsia-600 srn-shimmer-card">
-              <Music className="w-4 h-4 text-white/90 absolute top-3.5 right-3.5 srn-float-soft" />
-              <div className="text-xl font-black text-white leading-tight drop-shadow">Replay</div>
-              <div className="text-[11px] font-semibold text-white/90 leading-snug mt-1">
-                Your top songs, artists, albums and genres
-              </div>
-            </div>
-            <div className="mt-2 text-[13px] font-bold truncate">Replay</div>
-            <div className={`text-[11px] truncate ${muted}`}>Your top songs, artists, ...</div>
-          </button>
+          {catalogueFeed !== 'spotify' && (
+            <>
+              {/* Card 1: Replay Gradient Card */}
+              <button
+                onClick={handlePlayReplayMix}
+                className="snap-start shrink-0 w-40 sm:w-44 text-left group srn-card-interactive"
+              >
+                <div className="relative w-40 h-40 sm:w-44 sm:h-44 rounded-2xl overflow-hidden p-4 flex flex-col justify-end shadow-xl bg-gradient-to-br from-amber-400 via-orange-500 to-fuchsia-600 srn-shimmer-card">
+                  <Music className="w-4 h-4 text-white/90 absolute top-3.5 right-3.5 srn-float-soft" />
+                  <div className="text-xl font-black text-white leading-tight drop-shadow">Replay</div>
+                  <div className="text-[11px] font-semibold text-white/90 leading-snug mt-1">
+                    Your top songs, artists, albums and genres
+                  </div>
+                </div>
+                <div className="mt-2 text-[13px] font-bold truncate">Replay</div>
+                <div className={`text-[11px] truncate ${muted}`}>Your top songs, artists, ...</div>
+              </button>
 
-          {/* Card 2: FLOW Iridescent Holographic Card (Matches Video Frame 00:00) */}
-          <button
-            onClick={onStartFlow}
-            className="snap-start shrink-0 w-40 sm:w-44 text-left group srn-card-interactive"
-          >
-            <div
-              className="relative w-40 h-40 sm:w-44 sm:h-44 rounded-2xl overflow-hidden flex flex-col items-center justify-center shadow-xl srn-shimmer-card"
-              style={{
-                background:
-                  'radial-gradient(circle at 22% 20%, rgba(255,214,230,0.96), transparent 55%), radial-gradient(circle at 80% 78%, rgba(196,181,253,0.94), transparent 55%), linear-gradient(135deg, #d8d4e8 0%, #f5e1e6 42%, #b8c0e6 100%)',
-              }}
-            >
-              <span className="text-3xl font-black tracking-[0.14em] text-zinc-900/90 drop-shadow-sm select-none group-hover:scale-105 transition-transform">
-                FLOW
-              </span>
-            </div>
-            <div className="mt-2 text-[13px] font-bold truncate">Flow</div>
-            <div className={`text-[11px] truncate ${muted}`}>Your personal soundtrack...</div>
-          </button>
+              {/* Card 2: FLOW Iridescent Holographic Card */}
+              <button
+                onClick={onStartFlow}
+                className="snap-start shrink-0 w-40 sm:w-44 text-left group srn-card-interactive"
+              >
+                <div
+                  className="relative w-40 h-40 sm:w-44 sm:h-44 rounded-2xl overflow-hidden flex flex-col items-center justify-center shadow-xl srn-shimmer-card"
+                  style={{
+                    background:
+                      'radial-gradient(circle at 22% 20%, rgba(255,214,230,0.96), transparent 55%), radial-gradient(circle at 80% 78%, rgba(196,181,253,0.94), transparent 55%), linear-gradient(135deg, #d8d4e8 0%, #f5e1e6 42%, #b8c0e6 100%)',
+                  }}
+                >
+                  <span className="text-3xl font-black tracking-[0.14em] text-zinc-900/90 drop-shadow-sm select-none group-hover:scale-105 transition-transform">
+                    FLOW
+                  </span>
+                </div>
+                <div className="mt-2 text-[13px] font-bold truncate">Flow</div>
+                <div className={`text-[11px] truncate ${muted}`}>Your personal soundtrack...</div>
+              </button>
+            </>
+          )}
 
           {/* Card 3+: Live Trending Online Picks */}
           {trendingLoading
@@ -1050,6 +1250,129 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           ))}
         </div>
       </section>
+
+      {/* Popular radio & Featured Charts (Spotify Catalogue feed sections) */}
+      {catalogueFeed === 'spotify' && (
+        <>
+          <section className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg sm:text-xl font-extrabold tracking-tight">Popular radio</h2>
+            </div>
+            <div className="flex gap-3.5 overflow-x-auto pb-2 snap-x">
+              {POPULAR_RADIOS.map((radio) => (
+                <button
+                  key={radio.id}
+                  onClick={() => void handleLoadStation(radio.query, radio.title)}
+                  className="snap-start shrink-0 w-40 sm:w-44 text-left group srn-card-interactive"
+                >
+                  <div
+                    className={`relative w-40 h-40 sm:w-44 sm:h-44 rounded-xl overflow-hidden p-3.5 flex flex-col justify-between shadow-xl bg-gradient-to-br ${radio.accentBg} border border-white/10`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1 text-[9px] font-extrabold uppercase tracking-widest text-white/80">
+                        <Radio className="w-3 h-3" />
+                        Radio
+                      </span>
+                      <span
+                        className={`w-6 h-6 rounded-full bg-gradient-to-br ${radio.badgeBg} flex items-center justify-center text-[9px] font-black text-black shadow`}
+                      >
+                        {radio.initials[0]}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5 my-1">
+                      {radio.initials.slice(1).map((init) => (
+                        <div
+                          key={init}
+                          className="h-11 rounded-lg bg-white/10 border border-white/10 flex items-center justify-center text-xs font-extrabold text-white/90"
+                        >
+                          {init}
+                        </div>
+                      ))}
+                    </div>
+                    <div className="text-xs font-black text-white truncate">{radio.title}</div>
+                  </div>
+                  <div className="mt-2 text-[13px] font-bold truncate">{radio.title}</div>
+                  <div className={`text-[11px] line-clamp-2 leading-snug ${muted}`}>
+                    {radio.subtitle}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg sm:text-xl font-extrabold tracking-tight flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-[var(--ink-primary)]" />
+                <span>Featured Charts</span>
+              </h2>
+            </div>
+            <div className="flex gap-3.5 overflow-x-auto pb-2 snap-x">
+              {FEATURED_CHARTS.map((chart) => (
+                <button
+                  key={chart.id}
+                  onClick={() => void handleLoadStation(chart.query, chart.title)}
+                  className="snap-start shrink-0 w-40 sm:w-44 text-left group srn-card-interactive"
+                >
+                  <div
+                    className={`relative w-40 h-40 sm:w-44 sm:h-44 rounded-xl overflow-hidden p-4 flex flex-col justify-between shadow-xl bg-gradient-to-br ${chart.gradient}`}
+                  >
+                    <div className="text-[10px] font-black uppercase tracking-widest text-white/85">
+                      {chart.tag}
+                    </div>
+                    <div>
+                      <div className="text-lg font-black text-white leading-tight drop-shadow">
+                        {chart.title}
+                      </div>
+                      <div className="mt-2 inline-block px-2 py-0.5 rounded-md bg-black/30 text-[9px] font-extrabold uppercase tracking-wider text-white/90">
+                        Weekly Music Charts
+                      </div>
+                    </div>
+                  </div>
+                  <div className="mt-2 text-[13px] font-bold truncate">{chart.title}</div>
+                  <div className={`text-[11px] line-clamp-2 leading-snug ${muted}`}>
+                    {chart.subtitle}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </section>
+        </>
+      )}
+
+      {/* Hide Sign-In Prompt Confirmation Modal (Matches Video Frame 00:08) */}
+      {confirmHideSignInOpen && (
+        <div
+          className="fixed inset-0 z-[95] flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
+          onClick={() => setConfirmHideSignInOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xs rounded-3xl p-5 bg-[#1c1d22] border border-white/10 text-white shadow-2xl space-y-4"
+          >
+            <div className="space-y-1.5">
+              <h3 className="text-base font-extrabold">Hide sign-in prompt?</h3>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                You can always connect Spotify later from Settings or the Library tab.
+              </p>
+            </div>
+            <div className="flex flex-col gap-2">
+              <button
+                onClick={handleConfirmHideSignIn}
+                className="w-full py-2.5 rounded-full bg-white text-black text-xs font-extrabold hover:opacity-95 active:scale-[0.98] transition"
+              >
+                Dismiss
+              </button>
+              <button
+                onClick={() => setConfirmHideSignInOpen(false)}
+                className="w-full py-2.5 rounded-full bg-white/10 text-white text-xs font-bold hover:bg-white/15 active:scale-[0.98] transition"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 });

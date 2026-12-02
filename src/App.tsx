@@ -29,6 +29,7 @@ import { MiniPlayer } from './components/MiniPlayer';
 import { NowPlayingOverlay } from './components/NowPlayingOverlay';
 import { QueuePanel } from './components/QueueDrawer';
 import { SearchView } from './components/SearchView';
+import { CatalogueFeed, SettingsPage } from './components/SettingsPage';
 import { SignalTelemetryModal } from './components/SignalTelemetryModal';
 import { SleepTimerModal } from './components/SleepTimerModal';
 import { SpotifyConnectModal } from './components/SpotifyConnectModal';
@@ -202,6 +203,22 @@ export function App() {
   const [loginModalMode, setLoginModalMode] = useState<'login' | 'studio'>('login');
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [accountMenuView, setAccountMenuView] = useState<'main' | 'catalogue'>('main');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [catalogueFeed, setCatalogueFeed] = useState<CatalogueFeed>(() => {
+    try {
+      return localStorage.getItem('srn_catalogue_feed_v1') === 'spotify' ? 'spotify' : 'youtube';
+    } catch {
+      return 'youtube';
+    }
+  });
+  const handleChangeCatalogueFeed = useCallback((feed: CatalogueFeed) => {
+    setCatalogueFeed(feed);
+    try {
+      localStorage.setItem('srn_catalogue_feed_v1', feed);
+    } catch {
+      // Ignore storage write errors
+    }
+  }, []);
   const [catalogueMode, setCatalogueMode] = useState<'worldwide' | 'hires'>(() => {
     try {
       return localStorage.getItem('srn_catalogue_mode') === 'hires' ? 'hires' : 'worldwide';
@@ -2061,6 +2078,10 @@ export function App() {
       setSpotifyModalOpen(false);
       return true;
     }
+    if (settingsOpen) {
+      setSettingsOpen(false);
+      return true;
+    }
     if (accountMenuOpen) {
       setAccountMenuOpen(false);
       return true;
@@ -2527,6 +2548,7 @@ export function App() {
 
   const canGoBack =
     nowPlayingOpen ||
+    settingsOpen ||
     queueDrawerOpen ||
     dspDrawerOpen ||
     customDrawerOpen ||
@@ -2696,6 +2718,19 @@ export function App() {
           </button>
 
           <button
+            onClick={() => setSettingsOpen(true)}
+            className="flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold bg-zinc-500/10 hover:bg-zinc-500/15 transition"
+          >
+            <span className="flex items-center gap-2">
+              <Settings className="w-4 h-4 text-[var(--ink-primary)]" />
+              Settings
+            </span>
+            <span className="text-[10px] opacity-65">
+              {catalogueFeed === 'spotify' ? 'Spotify' : 'YT Music'}
+            </span>
+          </button>
+
+          <button
             onClick={() => setCustomDrawerOpen(true)}
             className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold bg-zinc-500/10 hover:bg-zinc-500/15 transition"
           >
@@ -2744,8 +2779,13 @@ export function App() {
           )}
           <div className="flex items-center gap-2.5 min-w-0">
             <SrnLogo size={28} animated playing={isPlaying} className="shrink-0" />
-            <h1 className="text-[28px] leading-none font-black tracking-tight truncate">
-              {navItems.find((n) => n.id === activeTab)?.label ?? 'Home'}
+            <h1 className="text-[26px] sm:text-[28px] leading-none font-black tracking-tight truncate">
+              {activeTab === 'home' && catalogueFeed === 'spotify'
+                ? (() => {
+                    const h = new Date().getHours();
+                    return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+                  })()
+                : navItems.find((n) => n.id === activeTab)?.label ?? 'Home'}
             </h1>
           </div>
         </div>
@@ -2879,15 +2919,18 @@ export function App() {
                     </span>
                   </button>
                   <button
-                    onClick={() => setAccountMenuView('catalogue')}
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      setSettingsOpen(true);
+                    }}
                     className="w-full flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
                   >
                     <span className="flex items-center gap-3">
                       <Disc3 className="w-4 h-4 opacity-85" />
                       <span>Music catalogue</span>
                     </span>
-                    <span className="text-[11px] text-white/55">
-                      {catalogueMode === 'hires' ? '320K Hi-Res' : 'Worldwide'}
+                    <span className="text-[11px] text-white/65 font-semibold">
+                      {catalogueFeed === 'spotify' ? 'Spotify' : 'YouTube Music'}
                     </span>
                   </button>
                   <button
@@ -2925,7 +2968,7 @@ export function App() {
                   <button
                     onClick={() => {
                       setAccountMenuOpen(false);
-                      setCustomDrawerOpen(true);
+                      setSettingsOpen(true);
                     }}
                     className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
                   >
@@ -3044,6 +3087,9 @@ export function App() {
               onOpenTrackMenu={setActionModalTrack}
               userName={userProfile?.name}
               favoriteArtists={settings.favoriteArtists}
+              catalogueFeed={catalogueFeed}
+              spotifyConnected={Boolean(spotifySession)}
+              onOpenSpotifyConnect={() => setSpotifyModalOpen(true)}
             />
           )}
 
@@ -3319,6 +3365,48 @@ export function App() {
         onUpdateSettings={updateSettings}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
+      />
+
+      {/* Full Settings Page (Matches Video 00:00 - 00:03) */}
+      <SettingsPage
+        isOpen={settingsOpen}
+        catalogueFeed={catalogueFeed}
+        settings={settings}
+        spotifyUserName={spotifySession?.displayName}
+        userName={userProfile?.name}
+        onClose={() => setSettingsOpen(false)}
+        onChangeCatalogueFeed={(feed) => {
+          handleChangeCatalogueFeed(feed);
+          if (feed === 'spotify') {
+            setActiveTab('home');
+          }
+        }}
+        onOpenPassStudio={() => {
+          setSettingsOpen(false);
+          setLoginModalMode('studio');
+          setProfileModalOpen(true);
+        }}
+        onOpenAccountSpotify={() => {
+          setSettingsOpen(false);
+          setSpotifyModalOpen(true);
+        }}
+        onOpenPlaybackDsp={() => {
+          setSettingsOpen(false);
+          setDspDrawerOpen(true);
+        }}
+        onOpenAppearance={() => {
+          setSettingsOpen(false);
+          setCustomDrawerOpen(true);
+        }}
+        onOpenSleepTimer={() => {
+          setSettingsOpen(false);
+          setSleepModalOpen(true);
+        }}
+        onOpenTelemetry={() => {
+          setSettingsOpen(false);
+          setTelemetryOpen(true);
+        }}
+        onUpdateSettings={updateSettings}
       />
 
       {/* Sleep Timer Modal */}
