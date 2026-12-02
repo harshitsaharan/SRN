@@ -630,73 +630,34 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
 
   return (
     <div className="space-y-6 srn-fade-in">
-      {/* Daily Streak & Listening Pulse Strip */}
-      <section
-        className={`rounded-3xl border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${
-          isLight
-            ? 'bg-white/90 border-black/10 shadow-sm'
-            : 'liquid-glass-pill'
-        }`}
-      >
-        <div className="space-y-1.5 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-primary)]">
-              {greeting}{userName ? `, ${userName}` : ''}
-            </span>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/20 text-amber-300 border border-amber-400/25">
-              <Flame className="w-3 h-3 text-amber-400 fill-amber-400" />
-              {streakDays}d Streak
-            </span>
-          </div>
-          <div className={`flex items-center gap-3 text-xs font-medium flex-wrap ${muted}`}>
-            <span>{totalPlays} plays</span>
-            <span className="opacity-40">•</span>
-            <span>{totalMinutes}m listened</span>
-            <span className="opacity-40">•</span>
-            <span>{favoriteIds.length} liked</span>
-          </div>
+      {/* Compact Video-Accurate Top Picks Header + Whisper Stats/Mood Strip */}
+      <div className="flex items-center justify-between gap-2 text-[11px] font-semibold opacity-70 -mb-3">
+        <div className="flex items-center gap-2 truncate">
+          <span className="text-[var(--ink-primary)] font-bold uppercase tracking-wider truncate">
+            {greeting}{userName ? `, ${userName}` : ''}
+          </span>
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/15 text-amber-300 border border-amber-400/20 shrink-0">
+            <Flame className="w-2.5 h-2.5 text-amber-400 fill-amber-400" />
+            {streakDays}d
+          </span>
         </div>
-      </section>
+        <span className="font-mono text-[10px] shrink-0">
+          {totalPlays} plays • {favoriteIds.length} liked
+        </span>
+      </div>
 
-      {/* Interactive One-Tap Mood Filter Strip */}
-      <section className="flex gap-2 overflow-x-auto pb-1">
-        {MOOD_CHIPS.map((mood) => {
-          const active = activeMoodId === mood.id;
-          return (
-            <button
-              key={mood.id}
-              onClick={() => void handleSelectMood(mood)}
-              className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold border transition active:scale-95 ${
-                active
-                  ? 'border-transparent shadow-md'
-                  : isLight
-                  ? 'border-black/10 bg-white/75 text-zinc-700 hover:bg-white'
-                  : 'border-white/12 bg-white/[0.05] text-white/80 hover:bg-white/[0.12]'
-              }`}
-              style={
-                active
-                  ? { background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }
-                  : undefined
-              }
-            >
-              {mood.label}
-            </button>
-          );
-        })}
-      </section>
-
-      {/* Top Picks for You — Apple Music Style Gradient + Album Cards */}
+      {/* Top Picks for You — Video-Accurate Replay + Holographic FLOW + Album Cards */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-lg sm:text-xl font-extrabold tracking-tight flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-white/90" />
+            <Sparkles className="w-4 h-4 text-white/95" />
             <span>Top Picks for You</span>
             <ChevronRight className="w-4 h-4 opacity-55" />
           </h2>
         </div>
 
         <div className="flex gap-3.5 overflow-x-auto pb-2 snap-x">
-          {/* Card 1: Replay Gradient Card */}
+          {/* Card 1: Replay Gradient Card (Matches Video Frame 00:00) */}
           <button
             onClick={handlePlayReplayMix}
             className="snap-start shrink-0 w-40 sm:w-44 text-left group srn-card-interactive"
@@ -712,13 +673,21 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
             <div className={`text-[11px] truncate ${muted}`}>Your top songs, artists, ...</div>
           </button>
 
-          {/* Card 2: Flow Personal Soundtrack Card */}
+          {/* Card 2: FLOW Iridescent Holographic Card (Matches Video Frame 00:00) */}
           <button
             onClick={onStartFlow}
             className="snap-start shrink-0 w-40 sm:w-44 text-left group srn-card-interactive"
           >
-            <div className="relative w-40 h-40 sm:w-44 sm:h-44 rounded-2xl overflow-hidden flex items-center justify-center shadow-xl bg-gradient-to-br from-indigo-500 via-purple-600 to-rose-500 srn-shimmer-card">
-              <Music className="w-14 h-14 text-white drop-shadow-lg group-hover:scale-110 transition-transform srn-float-soft" />
+            <div
+              className="relative w-40 h-40 sm:w-44 sm:h-44 rounded-2xl overflow-hidden flex flex-col items-center justify-center shadow-xl srn-shimmer-card"
+              style={{
+                background:
+                  'radial-gradient(circle at 22% 20%, rgba(255,214,230,0.96), transparent 55%), radial-gradient(circle at 80% 78%, rgba(196,181,253,0.94), transparent 55%), linear-gradient(135deg, #d8d4e8 0%, #f5e1e6 42%, #b8c0e6 100%)',
+              }}
+            >
+              <span className="text-3xl font-black tracking-[0.14em] text-zinc-900/90 drop-shadow-sm select-none group-hover:scale-105 transition-transform">
+                FLOW
+              </span>
             </div>
             <div className="mt-2 text-[13px] font-bold truncate">Flow</div>
             <div className={`text-[11px] truncate ${muted}`}>Your personal soundtrack...</div>
@@ -907,6 +876,87 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
             ))}
           </div>
         )}
+      </section>
+
+      {/* Listen Again (Matches Video Frame 00:04: User eyebrow + Horizontal Big Square Cards) */}
+      {displayRecentPool.length > 0 && (
+        <section className="space-y-3">
+          <div>
+            {userName && (
+              <div className={`text-[11px] font-bold uppercase tracking-wider ${muted}`}>
+                {userName}
+              </div>
+            )}
+            <h2 className="text-lg sm:text-xl font-extrabold tracking-tight">Listen again</h2>
+          </div>
+
+          <div className="flex gap-3.5 overflow-x-auto pb-2 snap-x">
+            {displayRecentPool.slice(0, 10).map((track) => {
+              const isCurrent = track.id === currentTrackId;
+              return (
+                <button
+                  key={`listen-${track.id}`}
+                  onClick={() =>
+                    (track.audioUrl.startsWith('http') || track.ytVideoId) && onPlayOnlineTrack
+                      ? onPlayOnlineTrack(track, displayRecentPool)
+                      : onPlayTrack(track.id)
+                  }
+                  className="snap-start shrink-0 w-36 sm:w-40 text-left group srn-card-interactive"
+                >
+                  <div
+                    className={`relative w-36 h-36 sm:w-40 sm:h-40 rounded-2xl overflow-hidden shadow-xl ${
+                      isCurrent ? 'ring-2 ring-[var(--ink-primary)]' : ''
+                    }`}
+                  >
+                    <img
+                      src={track.coverUrl}
+                      alt={track.title}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    />
+                    <div className="absolute bottom-2 right-2 w-8 h-8 rounded-full bg-black/65 backdrop-blur-sm flex items-center justify-center shadow">
+                      <Play className="w-3.5 h-3.5 text-white fill-white ml-0.5" />
+                    </div>
+                  </div>
+                  <div
+                    className={`mt-2 text-[13px] font-bold truncate ${
+                      isCurrent ? 'text-[var(--ink-primary)]' : ''
+                    }`}
+                  >
+                    {track.title}
+                  </div>
+                  <div className={`text-[11px] truncate ${muted}`}>Song • {track.artist}</div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Quick Mood Mix Strip */}
+      <section className="flex gap-2 overflow-x-auto pb-1">
+        {MOOD_CHIPS.map((mood) => {
+          const active = activeMoodId === mood.id;
+          return (
+            <button
+              key={mood.id}
+              onClick={() => void handleSelectMood(mood)}
+              className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold border transition active:scale-95 ${
+                active
+                  ? 'border-transparent shadow-md'
+                  : isLight
+                  ? 'border-black/10 bg-white/75 text-zinc-700 hover:bg-white'
+                  : 'border-white/12 bg-white/[0.06] text-white/85 hover:bg-white/[0.12]'
+              }`}
+              style={
+                active
+                  ? { background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }
+                  : undefined
+              }
+            >
+              {mood.label}
+            </button>
+          );
+        })}
       </section>
 
       {/* Instant Vibe Stations */}
