@@ -3,6 +3,7 @@ package com.auris.musicplayer;
 import android.Manifest;
 import android.app.DownloadManager;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
@@ -15,12 +16,15 @@ import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
+import java.lang.ref.WeakReference;
 
 public class MainActivity extends BridgeActivity {
+    private static volatile WeakReference<MainActivity> activeInstance = new WeakReference<>(null);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        activeInstance = new WeakReference<>(this);
         EdgeToEdge.enable(this);
         configureWebViewAudio();
         registerHardwareBackHandler();
@@ -38,15 +42,31 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onStart() {
         super.onStart();
+        activeInstance = new WeakReference<>(this);
         configureWebViewAudio();
     }
 
     @Override
     public void onResume() {
         super.onResume();
+        activeInstance = new WeakReference<>(this);
         if (getBridge() != null && getBridge().getWebView() != null) {
             getBridge().getWebView().resumeTimers();
         }
+    }
+
+    public static void dispatchMediaAction(final String action, final long value) {
+        MainActivity activity = activeInstance.get();
+        if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            WebView webView = activity.getBridge() != null ? activity.getBridge().getWebView() : null;
+            if (webView == null) return;
+            String safeAction = action.replace("'", "");
+            webView.evaluateJavascript(
+                "(function(){if(window.__srnMediaAction){window.__srnMediaAction('" + safeAction + "', " + value + ");}})()",
+                null
+            );
+        });
     }
 
     private boolean enqueueSystemDownload(String url, String fileName, String title) {
@@ -73,6 +93,37 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private void pushMediaServiceUpdate(
+        String title,
+        String artist,
+        String album,
+        String coverUrl,
+        boolean isPlaying,
+        long positionMs,
+        long durationMs,
+        float playbackRate
+    ) {
+        Intent svc = new Intent(this, SrnMediaService.class);
+        svc.setAction(SrnMediaService.ACTION_UPDATE);
+        svc.putExtra("title", title != null ? title : "SNR");
+        svc.putExtra("artist", artist != null ? artist : "");
+        svc.putExtra("album", album != null ? album : "SNR");
+        svc.putExtra("coverUrl", coverUrl != null ? coverUrl : "");
+        svc.putExtra("isPlaying", isPlaying);
+        svc.putExtra("positionMs", Math.max(0L, positionMs));
+        svc.putExtra("durationMs", Math.max(0L, durationMs));
+        svc.putExtra("playbackRate", playbackRate > 0 ? playbackRate : 1.0f);
+        try {
+            if (isPlaying && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(svc);
+            } else {
+                startService(svc);
+            }
+        } catch (Exception ignored) {
+            // Fallback gracefully if background launch restriction triggers
+        }
+    }
+
     private void configureWebViewAudio() {
         if (getBridge() != null && getBridge().getWebView() != null) {
             WebView webView = getBridge().getWebView();
@@ -86,6 +137,33 @@ public class MainActivity extends BridgeActivity {
                 @JavascriptInterface
                 public boolean downloadTrack(String url, String fileName, String title) {
                     return enqueueSystemDownload(url, fileName, title);
+                }
+
+                @JavascriptInterface
+                public void updateMediaSession(
+                    String title,
+                    String artist,
+                    String album,
+                    String coverUrl,
+                    boolean isPlaying,
+                    long positionMs,
+                    long durationMs,
+                    float playbackRate
+                ) {
+                    runOnUiThread(() ->
+                        pushMediaServiceUpdate(title, artist, album, coverUrl, isPlaying, positionMs, durationMs, playbackRate)
+                    );
+                }
+
+                @JavascriptInterface
+                public void stopMediaSession() {
+                    runOnUiThread(() -> {
+                        Intent stop = new Intent(MainActivity.this, SrnMediaService.class);
+                        stop.setAction(SrnMediaService.ACTION_STOP);
+                        try {
+                            startService(stop);
+                        } catch (Exception ignored) {}
+                    });
                 }
             }, "SrnNative");
             webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
@@ -108,7 +186,7 @@ public class MainActivity extends BridgeActivity {
                     "(function(){return window.__srnHandleBack ? !!window.__srnHandleBack() : false;})()",
                     value -> {
                         if (!"true".equals(value)) {
-                            // Minimize instead of killing process so background audio continues
+                            // Minimize instead of killing process so background audio & lock screen controls continue
                             moveTaskToBack(true);
                         }
                     }

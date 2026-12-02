@@ -245,6 +245,7 @@ export function App() {
   const lastUiTimeRef = useRef<number>(0);
   const lastPlaybackSaveRef = useRef<number>(0);
   const lastMediaPosSyncRef = useRef<number>(0);
+  const resolvedMediaArtworkRef = useRef<string>('');
   const pendingSecondsRef = useRef<Record<string, number>>({});
   const lastStatsFlushRef = useRef<number>(Date.now());
 
@@ -836,21 +837,51 @@ export function App() {
           lastPlaybackSaveRef.current = nowMsTick;
           persistCurrentPlaybackState(time);
         }
-        if (
-          nowMsTick - lastMediaPosSyncRef.current >= 4000 &&
-          'mediaSession' in navigator &&
-          typeof navigator.mediaSession.setPositionState === 'function' &&
-          dur > 0 &&
-          Number.isFinite(dur)
-        ) {
+        if (nowMsTick - lastMediaPosSyncRef.current >= 4000 && dur > 0 && Number.isFinite(dur)) {
           lastMediaPosSyncRef.current = nowMsTick;
-          try {
-            navigator.mediaSession.setPositionState({
-              duration: dur,
-              playbackRate: stateRef.current.settings.playbackRate || 1,
-              position: Math.max(0, Math.min(dur, time)),
-            });
-          } catch {}
+          const nativeBridge = (
+            window as unknown as {
+              SrnNative?: {
+                updateMediaSession?: (
+                  title: string,
+                  artist: string,
+                  album: string,
+                  coverUrl: string,
+                  isPlaying: boolean,
+                  positionMs: number,
+                  durationMs: number,
+                  playbackRate: number
+                ) => void;
+              };
+            }
+          ).SrnNative;
+          const activeTrack =
+            stateRef.current.currentIndex >= 0
+              ? stateRef.current.tracksById[stateRef.current.queueIds[stateRef.current.currentIndex]]
+              : undefined;
+          if (nativeBridge?.updateMediaSession && activeTrack) {
+            nativeBridge.updateMediaSession(
+              activeTrack.title,
+              activeTrack.artist,
+              activeTrack.album || 'SNR',
+              resolvedMediaArtworkRef.current || activeTrack.coverUrl || '',
+              stateRef.current.isPlaying,
+              Math.round(Math.max(0, time) * 1000),
+              Math.round(dur * 1000),
+              stateRef.current.settings.playbackRate || 1
+            );
+          } else if (
+            'mediaSession' in navigator &&
+            typeof navigator.mediaSession.setPositionState === 'function'
+          ) {
+            try {
+              navigator.mediaSession.setPositionState({
+                duration: dur,
+                playbackRate: stateRef.current.settings.playbackRate || 1,
+                position: Math.max(0, Math.min(dur, time)),
+              });
+            } catch {}
+          }
         }
 
         const {
@@ -1900,8 +1931,39 @@ export function App() {
     stateRef.current.currentTime = t;
     setCurrentTime(t);
     persistCurrentPlaybackState(t);
-    if ('mediaSession' in navigator && typeof navigator.mediaSession.setPositionState === 'function') {
-      const dur = dspPipeline.getDuration() || stateRef.current.duration;
+    const dur = dspPipeline.getDuration() || stateRef.current.duration;
+    const nativeBridge = (
+      window as unknown as {
+        SrnNative?: {
+          updateMediaSession?: (
+            title: string,
+            artist: string,
+            album: string,
+            coverUrl: string,
+            isPlaying: boolean,
+            positionMs: number,
+            durationMs: number,
+            playbackRate: number
+          ) => void;
+        };
+      }
+    ).SrnNative;
+    const activeTrack =
+      stateRef.current.currentIndex >= 0
+        ? stateRef.current.tracksById[stateRef.current.queueIds[stateRef.current.currentIndex]]
+        : undefined;
+    if (nativeBridge?.updateMediaSession && activeTrack && dur > 0) {
+      nativeBridge.updateMediaSession(
+        activeTrack.title,
+        activeTrack.artist,
+        activeTrack.album || 'SNR',
+        resolvedMediaArtworkRef.current || activeTrack.coverUrl || '',
+        stateRef.current.isPlaying,
+        Math.round(Math.max(0, t) * 1000),
+        Math.round(dur * 1000),
+        stateRef.current.settings.playbackRate || 1
+      );
+    } else if ('mediaSession' in navigator && typeof navigator.mediaSession.setPositionState === 'function') {
       if (dur > 0 && Number.isFinite(dur)) {
         try {
           navigator.mediaSession.setPositionState({
@@ -1989,13 +2051,51 @@ export function App() {
     };
   }, [persistCurrentPlaybackState]);
 
-  // Android / browser lockscreen & notification MediaSession metadata + artwork + position sync
+  // Native Android (SrnMediaService) + Web Browser MediaSession lock screen metadata, artwork & seekbar sync
   useEffect(() => {
-    if (!('mediaSession' in navigator) || !currentTrack) return;
+    if (!currentTrack) return;
     let cancelled = false;
+
+    const nativeBridge = (
+      window as unknown as {
+        SrnNative?: {
+          updateMediaSession?: (
+            title: string,
+            artist: string,
+            album: string,
+            coverUrl: string,
+            isPlaying: boolean,
+            positionMs: number,
+            durationMs: number,
+            playbackRate: number
+          ) => void;
+        };
+      }
+    ).SrnNative;
 
     const applyMetadata = (artworkSrc: string | null) => {
       if (cancelled) return;
+      resolvedMediaArtworkRef.current = artworkSrc || '';
+      const dur = duration > 0 ? duration : currentTrack.duration ?? 0;
+      const pos = dspPipeline.hasActiveSource()
+        ? dspPipeline.getCurrentTime()
+        : stateRef.current.currentTime;
+
+      if (nativeBridge?.updateMediaSession) {
+        nativeBridge.updateMediaSession(
+          currentTrack.title,
+          currentTrack.artist,
+          currentTrack.album || 'SNR - Web Audio Player',
+          artworkSrc || '',
+          isPlaying,
+          Math.round(Math.max(0, pos) * 1000),
+          Math.round(Math.max(0, dur) * 1000),
+          settings.playbackRate || 1
+        );
+        return;
+      }
+
+      if (!('mediaSession' in navigator)) return;
       try {
         const artwork = artworkSrc
           ? [
@@ -2017,7 +2117,7 @@ export function App() {
 
     const rawCover = currentTrack.coverUrl;
     if (rawCover && rawCover.startsWith('data:image/svg+xml')) {
-      // Android notification shade often ignores SVG data URLs — rasterize cleanly to PNG
+      // Rasterize SVG data URLs to PNG cleanly for Android/OS lock screen artwork
       const img = new Image();
       img.onload = () => {
         if (cancelled) return;
@@ -2043,7 +2143,37 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.album, currentTrack?.coverUrl, isPlaying]);
+  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.album, currentTrack?.coverUrl, duration, isPlaying, settings.playbackRate]);
+
+  // Native Android Lock Screen Action Dispatcher (window.__srnMediaAction)
+  useEffect(() => {
+    const win = window as unknown as {
+      __srnMediaAction?: (action: string, value?: number) => void;
+    };
+    win.__srnMediaAction = (action: string, value = 0) => {
+      if (action === 'play') {
+        void handleExplicitPlay();
+      } else if (action === 'pause') {
+        handleExplicitPause();
+      } else if (action === 'toggle') {
+        if (stateRef.current.isPlaying) {
+          handleExplicitPause();
+        } else {
+          void handleExplicitPlay();
+        }
+      } else if (action === 'next') {
+        advanceNext(stateRef.current.settings.automixEnabled, true);
+      } else if (action === 'prev') {
+        handlePrev();
+      } else if (action === 'seekto') {
+        const targetSec = Math.max(0, value / 1000);
+        handleSeekTrack(targetSec);
+      }
+    };
+    return () => {
+      delete win.__srnMediaAction;
+    };
+  }, [advanceNext, handleExplicitPause, handleExplicitPlay, handlePrev, handleSeekTrack]);
 
   useEffect(() => {
     if (!('mediaSession' in navigator) || typeof navigator.mediaSession.setPositionState !== 'function') {
