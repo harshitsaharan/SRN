@@ -438,7 +438,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
               value={currentTime}
               onChange={(e) => onSeek(parseFloat(e.target.value))}
               aria-label="Seek track position"
-              className="auris-slider w-full"
+              className="srn-slider w-full"
               style={{
                 background: `linear-gradient(to right, #ffffff ${progressPct}%, rgba(255,255,255,0.22) ${progressPct}%)`,
               }}
@@ -543,7 +543,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 onUpdateSettings({ volume: parseFloat(e.target.value), muted: false })
               }
               aria-label="Master volume"
-              className="auris-slider flex-1"
+              className="srn-slider flex-1"
               style={{
                 background: `linear-gradient(to right, #ffffff ${
                   (settings.muted ? 0 : settings.volume) * 100

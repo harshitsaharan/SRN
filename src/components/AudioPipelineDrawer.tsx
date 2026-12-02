@@ -197,7 +197,7 @@ export const AudioPipelineDrawer: React.FC<AudioPipelineDrawerProps> = ({
                         value={gain}
                         onChange={(e) => handleBandChange(idx, parseFloat(e.target.value))}
                         aria-label={`${EQ_LABELS[idx]} Hz gain`}
-                        className="auris-slider w-24 -rotate-90 origin-center"
+                        className="srn-slider w-24 -rotate-90 origin-center"
                         style={{
                           background: `linear-gradient(to right, var(--ink-primary) ${
                             ((gain + 12) / 24) * 100
@@ -427,7 +427,7 @@ export const AudioPipelineDrawer: React.FC<AudioPipelineDrawerProps> = ({
                 step={1}
                 value={settings.automixDuration}
                 onChange={(e) => onUpdateSettings({ automixDuration: parseInt(e.target.value, 10) })}
-                className="auris-slider w-full"
+                className="srn-slider w-full"
                 style={{
                   background: `linear-gradient(to right, var(--ink-primary) ${
                     ((settings.automixDuration - 2) / 8) * 100

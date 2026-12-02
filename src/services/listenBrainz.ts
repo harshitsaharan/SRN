@@ -5,8 +5,8 @@ const API_URL = 'https://api.listenbrainz.org/1/submit-listens';
 function buildPayload(track: Track, listenType: 'playing_now' | 'single', listenedAt?: number) {
   const durationMs = Math.round((track.duration || 0) * 1000);
   const additionalInfo: Record<string, unknown> = {
-    submission_client: 'Auris Web',
-    media_player: 'Auris Web DSP',
+    submission_client: 'SRN - Web Audio Player',
+    media_player: 'SRN - Web Audio Player DSP',
   };
   if (durationMs > 0) {
     additionalInfo.duration_ms = durationMs;

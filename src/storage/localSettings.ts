@@ -1,14 +1,52 @@
 import { EQ_PRESETS } from '../audio/dspPipeline';
 import { AppSettings, FlowTrackStats, SearchHistoryItem, ShelfId, Track } from '../types/music';
 
-const KEY_SETTINGS = 'auris_settings_v1';
-const KEY_FAVORITES = 'auris_favorites_v1';
-const KEY_BANNED = 'auris_banned_v1';
-const KEY_RECENT = 'auris_recent_v1';
-const KEY_FLOW_STATS = 'auris_flow_stats_v1';
-const KEY_OFFLINE_BUILTIN = 'auris_offline_builtin_v1';
-const KEY_SEARCH_HISTORY = 'auris_search_history_v1';
+const KEY_SETTINGS = 'srn_settings_v1';
+const KEY_FAVORITES = 'srn_favorites_v1';
+const KEY_BANNED = 'srn_banned_v1';
+const KEY_RECENT = 'srn_recent_v1';
+const KEY_FLOW_STATS = 'srn_flow_stats_v1';
+const KEY_SEARCH_HISTORY = 'srn_search_history_v1';
 const KEY_SAVED_ONLINE_TRACKS = 'srn_saved_online_tracks_v1';
+const KEY_PLAYBACK_STATE = 'srn_playback_state_v1';
+
+const LEGACY_KEYS: Record<string, string> = {
+  [KEY_SETTINGS]: 'auris_settings_v1',
+  [KEY_FAVORITES]: 'auris_favorites_v1',
+  [KEY_BANNED]: 'auris_banned_v1',
+  [KEY_RECENT]: 'auris_recent_v1',
+  [KEY_FLOW_STATS]: 'auris_flow_stats_v1',
+  [KEY_SEARCH_HISTORY]: 'auris_search_history_v1',
+};
+
+function readStorageItem(key: string): string | null {
+  try {
+    const val = localStorage.getItem(key);
+    if (val !== null) return val;
+    const legacyKey = LEGACY_KEYS[key];
+    if (legacyKey) {
+      const legacyVal = localStorage.getItem(legacyKey);
+      if (legacyVal !== null) {
+        localStorage.setItem(key, legacyVal);
+        return legacyVal;
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return null;
+}
+
+export interface PersistedPlaybackState {
+  queueIds: string[];
+  queueTracks: Record<string, Track>;
+  currentIndex: number;
+  currentTrackId: string | null;
+  currentTime: number;
+  flowActive: boolean;
+  playlistMode: boolean;
+  savedAt: number;
+}
 
 export const DEFAULT_SHELF_ORDER: ShelfId[] = ['flow', 'quickPicks', 'recent', 'stats'];
 
@@ -65,7 +103,7 @@ function safeJsonParse<T>(raw: string | null, fallback: T): T {
 }
 
 export function loadSettings(): AppSettings {
-  const parsed = safeJsonParse<Partial<AppSettings>>(localStorage.getItem(KEY_SETTINGS), {});
+  const parsed = safeJsonParse<Partial<AppSettings>>(readStorageItem(KEY_SETTINGS), {});
   return {
     ...DEFAULT_SETTINGS,
     ...parsed,
@@ -100,7 +138,7 @@ export function saveSettings(settings: AppSettings): void {
 }
 
 export function loadIdList(key: string): string[] {
-  const parsed = safeJsonParse<unknown>(localStorage.getItem(key), []);
+  const parsed = safeJsonParse<unknown>(readStorageItem(key), []);
   return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
 }
 
@@ -113,14 +151,8 @@ export const saveBanned = (ids: string[]) => localStorage.setItem(KEY_BANNED, JS
 export const loadRecent = () => loadIdList(KEY_RECENT);
 export const saveRecent = (ids: string[]) => localStorage.setItem(KEY_RECENT, JSON.stringify(ids.slice(0, 30)));
 
-export const loadOfflineBuiltinOverrides = (): Record<string, boolean> =>
-  safeJsonParse<Record<string, boolean>>(localStorage.getItem(KEY_OFFLINE_BUILTIN), {});
-
-export const saveOfflineBuiltinOverrides = (map: Record<string, boolean>) =>
-  localStorage.setItem(KEY_OFFLINE_BUILTIN, JSON.stringify(map));
-
 export function loadFlowStats(): Record<string, FlowTrackStats> {
-  return safeJsonParse<Record<string, FlowTrackStats>>(localStorage.getItem(KEY_FLOW_STATS), {});
+  return safeJsonParse<Record<string, FlowTrackStats>>(readStorageItem(KEY_FLOW_STATS), {});
 }
 
 export function saveFlowStats(stats: Record<string, FlowTrackStats>): void {
@@ -128,7 +160,7 @@ export function saveFlowStats(stats: Record<string, FlowTrackStats>): void {
 }
 
 export function loadSearchHistory(): SearchHistoryItem[] {
-  const parsed = safeJsonParse<unknown>(localStorage.getItem(KEY_SEARCH_HISTORY), []);
+  const parsed = safeJsonParse<unknown>(readStorageItem(KEY_SEARCH_HISTORY), []);
   return Array.isArray(parsed) ? (parsed as SearchHistoryItem[]).slice(0, 20) : [];
 }
 
@@ -137,7 +169,7 @@ export function saveSearchHistory(items: SearchHistoryItem[]): void {
 }
 
 export function loadSavedOnlineTracks(): Record<string, Track> {
-  const parsed = safeJsonParse<Record<string, Track>>(localStorage.getItem(KEY_SAVED_ONLINE_TRACKS), {});
+  const parsed = safeJsonParse<Record<string, Track>>(readStorageItem(KEY_SAVED_ONLINE_TRACKS), {});
   return parsed && typeof parsed === 'object' ? parsed : {};
 }
 
@@ -145,6 +177,36 @@ export function saveSavedOnlineTracks(map: Record<string, Track>): void {
   try {
     const entries = Object.entries(map).slice(-200);
     localStorage.setItem(KEY_SAVED_ONLINE_TRACKS, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadPlaybackState(): PersistedPlaybackState | null {
+  const parsed = safeJsonParse<Partial<PersistedPlaybackState> | null>(
+    readStorageItem(KEY_PLAYBACK_STATE),
+    null
+  );
+  if (!parsed || !Array.isArray(parsed.queueIds) || parsed.queueIds.length === 0) {
+    return null;
+  }
+  return {
+    queueIds: parsed.queueIds.filter((x): x is string => typeof x === 'string'),
+    queueTracks: parsed.queueTracks && typeof parsed.queueTracks === 'object' ? parsed.queueTracks : {},
+    currentIndex: typeof parsed.currentIndex === 'number' ? parsed.currentIndex : 0,
+    currentTrackId: typeof parsed.currentTrackId === 'string' ? parsed.currentTrackId : null,
+    currentTime: typeof parsed.currentTime === 'number' && Number.isFinite(parsed.currentTime)
+      ? Math.max(0, parsed.currentTime)
+      : 0,
+    flowActive: Boolean(parsed.flowActive),
+    playlistMode: Boolean(parsed.playlistMode),
+    savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
+  };
+}
+
+export function savePlaybackState(state: PersistedPlaybackState): void {
+  try {
+    localStorage.setItem(KEY_PLAYBACK_STATE, JSON.stringify(state));
   } catch {
     // Ignore storage quota errors
   }

@@ -128,19 +128,19 @@ body {
 }
 
 /* Custom range slider styling */
-input[type="range"].auris-slider {
+input[type="range"].srn-slider {
   -webkit-appearance: none;
   appearance: none;
   background: transparent;
   cursor: pointer;
 }
 
-input[type="range"].auris-slider::-webkit-slider-runnable-track {
+input[type="range"].srn-slider::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 9999px;
 }
 
-input[type="range"].auris-slider::-webkit-slider-thumb {
+input[type="range"].srn-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
   width: 14px;
@@ -153,7 +153,7 @@ input[type="range"].auris-slider::-webkit-slider-thumb {
   transition: transform 0.15s ease;
 }
 
-input[type="range"].auris-slider:hover::-webkit-slider-thumb {
+input[type="range"].srn-slider:hover::-webkit-slider-thumb {
   transform: scale(1.18);
 }
 

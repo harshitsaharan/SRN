@@ -414,7 +414,7 @@ async function searchAudiusCatalog(cleanQuery: string, limit = 15): Promise<Trac
   try {
     const url = `https://discoveryprovider.audius.co/v1/tracks/search?query=${encodeURIComponent(
       cleanQuery
-    )}&app_name=Auris`;
+    )}&app_name=SRN`;
     let data: { data?: Record<string, unknown>[] } | null = null;
 
     if (Capacitor.isNativePlatform()) {
@@ -457,7 +457,7 @@ async function searchAudiusCatalog(cleanQuery: string, limit = 15): Promise<Trac
             artwork?.['480x480'] ||
             artwork?.['150x150'] ||
             generateProceduralCover(title, artist, { label: 'AUDIUS' }),
-          audioUrl: `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(id)}/stream?app_name=Auris`,
+          audioUrl: `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(id)}/stream?app_name=SRN`,
           rawLrc: '',
           lyrics: [],
           isBuiltIn: false,

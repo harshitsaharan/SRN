@@ -61,7 +61,7 @@ export const ClassipodView: React.FC<ClassipodViewProps> = ({
 }) => {
   const [shellStyle, setShellStyle] = useState<PodShellStyle>('silver');
   const [stack, setStack] = useState<ScreenEntry[]>([
-    { id: 'root', title: 'Auris iPod', selectedIndex: 0 },
+    { id: 'root', title: 'SRN Pod', selectedIndex: 0 },
   ]);
   const [npWheelMode, setNpWheelMode] = useState<'volume' | 'scrub'>('scrub');
 

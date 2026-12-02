@@ -1,4 +1,4 @@
-name: Build Auris Android APK
+name: Build SRN - Web Audio Player APK
 
 on:
   push:

@@ -1,7 +1,7 @@
 import { CustomFolder, Playlist, Track } from '../types/music';
 import { parseLrc } from '../utils/lrcParser';
 
-const DB_NAME = 'auris_audiophile_db';
+const DB_NAME = 'srn_web_audio_db';
 const DB_VERSION = 1;
 const STORE_TRACKS = 'tracks';
 const STORE_PLAYLISTS = 'playlists';

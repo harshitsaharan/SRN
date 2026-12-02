@@ -46,7 +46,7 @@ function createImpulseResponse(ctx: AudioContext, durationSec = 1.6, decay = 3.2
   return impulse;
 }
 
-export class AurisDspPipeline {
+export class SrnDspPipeline {
   private ctx: AudioContext | null = null;
   private deckA: HTMLAudioElement;
   private deckB: HTMLAudioElement;
@@ -111,7 +111,27 @@ export class AurisDspPipeline {
     this.deckB.preload = 'auto';
     this.fallbackDeck.preload = 'auto';
 
+    const syncNativeMediaState = (state: 'playing' | 'paused') => {
+      if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+        try {
+          navigator.mediaSession.playbackState = state;
+        } catch {
+          // Ignore MediaSession errors
+        }
+      }
+    };
+
     const bindEvents = (deck: HTMLAudioElement, id: 'A' | 'B') => {
+      deck.addEventListener('play', () => {
+        if (!this.usingFallback && this.activeDeck === id) {
+          syncNativeMediaState('playing');
+        }
+      });
+      deck.addEventListener('pause', () => {
+        if (!this.usingFallback && this.activeDeck === id && !this.isCrossfadingState) {
+          syncNativeMediaState('paused');
+        }
+      });
       deck.addEventListener('timeupdate', () => {
         if (!this.usingFallback && this.activeDeck === id) {
           this.onDeckTimeUpdate?.(deck.currentTime, Number.isFinite(deck.duration) ? deck.duration : 0);
@@ -140,6 +160,12 @@ export class AurisDspPipeline {
       });
     };
 
+    this.fallbackDeck.addEventListener('play', () => {
+      if (this.usingFallback) syncNativeMediaState('playing');
+    });
+    this.fallbackDeck.addEventListener('pause', () => {
+      if (this.usingFallback) syncNativeMediaState('paused');
+    });
     this.fallbackDeck.addEventListener('timeupdate', () => {
       if (this.usingFallback) {
         this.onDeckTimeUpdate?.(
@@ -622,6 +648,33 @@ export class AurisDspPipeline {
     return Boolean(el.src);
   }
 
+  /**
+   * Loads a restored track URL onto the active deck WITHOUT auto-playing and seeks to `seekSeconds`
+   * once metadata is ready, so reopened sessions immediately show and resume at the saved timestamp.
+   */
+  public prepareTrack(audioUrl: string, seekSeconds = 0): void {
+    if (!audioUrl) return;
+    this.cancelCrossfade();
+    this.usingFallback = false;
+    this.fallbackDeck.pause();
+    this.fallbackDeck.src = '';
+
+    const active = this.getActiveElement();
+    active.src = audioUrl;
+    this.applyPlaybackProperties(active);
+    if (seekSeconds > 0 && Number.isFinite(seekSeconds)) {
+      const applySeek = () => {
+        const max = Number.isFinite(active.duration) ? active.duration : seekSeconds;
+        active.currentTime = Math.max(0, Math.min(max, seekSeconds));
+      };
+      if (active.readyState >= 1) {
+        applySeek();
+      } else {
+        active.addEventListener('loadedmetadata', applySeek, { once: true });
+      }
+    }
+  }
+
   public async play(): Promise<void> {
     if (this.usingFallback) {
       if (this.fallbackDeck.src) await this.fallbackDeck.play();
@@ -855,4 +908,4 @@ export class AurisDspPipeline {
   }
 }
 
-export const dspPipeline = new AurisDspPipeline();
+export const dspPipeline = new SrnDspPipeline();

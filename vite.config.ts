@@ -12,7 +12,7 @@ function parseDurationText(text?: string): number {
 
 function ytSearchMiddleware(): Plugin {
   return {
-    name: 'auris-yt-search-api',
+    name: 'srn-yt-search-api',
     configureServer(server) {
       server.middlewares.use('/api/yt-search', async (req, res) => {
         try {

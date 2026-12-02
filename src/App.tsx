@@ -51,6 +51,7 @@ import {
   loadBanned,
   loadFavorites,
   loadFlowStats,
+  loadPlaybackState,
   loadRecent,
   loadSavedOnlineTracks,
   loadSearchHistory,
@@ -58,6 +59,7 @@ import {
   saveBanned,
   saveFavorites,
   saveFlowStats,
+  savePlaybackState,
   saveRecent,
   saveSavedOnlineTracks,
   saveSearchHistory,
@@ -134,6 +136,8 @@ export function App() {
 
   const [ytHubConnected, setYtHubConnected] = useState<boolean>(() => {
     try {
+      const srnVal = localStorage.getItem('srn_yt_connected');
+      if (srnVal !== null) return srnVal !== 'false';
       return localStorage.getItem('auris_yt_connected') !== 'false';
     } catch {
       return true;
@@ -149,13 +153,13 @@ export function App() {
   const playedInCycleRef = useRef<Set<string>>(new Set());
   const playlistModeRef = useRef<boolean>(false);
 
-  // Sleep Timer state (deadline-based like OreoMuncher45/Auris SleepTimer.kt)
+  // Deadline-based Sleep Timer state
   const [sleepDeadlineMs, setSleepDeadlineMs] = useState<number | null>(null);
   const [sleepAfterTrack, setSleepAfterTrack] = useState(false);
   const [sleepRemainingSec, setSleepRemainingSec] = useState<number | null>(null);
   const [sleepModalOpen, setSleepModalOpen] = useState(false);
 
-  // Entity Search History state (OreoMuncher45/Auris SearchHistory.kt)
+  // Search history state
   const [searchHistory, setSearchHistory] = useState<SearchHistoryItem[]>(() => loadSearchHistory());
 
   // Navigation history + sub-view back stack (Android hardware Back & UI Back button)
@@ -212,6 +216,8 @@ export function App() {
     tracksById,
     queueIds,
     currentIndex,
+    currentTime,
+    duration,
     settings,
     flowActive,
     favoriteIds,
@@ -224,6 +230,8 @@ export function App() {
     tracksById,
     queueIds,
     currentIndex,
+    currentTime,
+    duration,
     settings,
     flowActive,
     favoriteIds,
@@ -235,8 +243,48 @@ export function App() {
   const crossfadeTriggeredForIndexRef = useRef<number>(-1);
   const lastTimeTickRef = useRef<number>(0);
   const lastUiTimeRef = useRef<number>(0);
+  const lastPlaybackSaveRef = useRef<number>(0);
+  const lastMediaPosSyncRef = useRef<number>(0);
   const pendingSecondsRef = useRef<Record<string, number>>({});
   const lastStatsFlushRef = useRef<number>(Date.now());
+
+  const persistCurrentPlaybackState = useCallback((explicitTime?: number) => {
+    const {
+      queueIds: q,
+      currentIndex: idx,
+      tracksById: map,
+      flowActive: isFlow,
+      currentTime: curTime,
+    } = stateRef.current;
+    if (q.length === 0) return;
+
+    const queueTracks: Record<string, Track> = {};
+    for (const id of q.slice(0, 60)) {
+      const t = map[id];
+      if (t && !t.isBuiltIn) {
+        queueTracks[id] = t;
+      }
+    }
+
+    const safeIdx = Math.max(0, Math.min(q.length - 1, idx >= 0 ? idx : 0));
+    const activeId = q[safeIdx] ?? null;
+    const livePos = dspPipeline.hasActiveSource() ? dspPipeline.getCurrentTime() : curTime;
+    const savedPos =
+      typeof explicitTime === 'number' && Number.isFinite(explicitTime)
+        ? Math.max(0, explicitTime)
+        : Math.max(0, Number.isFinite(livePos) ? livePos : curTime);
+
+    savePlaybackState({
+      queueIds: q,
+      queueTracks,
+      currentIndex: safeIdx,
+      currentTrackId: activeId,
+      currentTime: savedPos,
+      flowActive: isFlow,
+      playlistMode: playlistModeRef.current,
+      savedAt: Date.now(),
+    });
+  }, []);
 
   const handleOpenCustomisation = useCallback(() => setCustomDrawerOpen(true), []);
 
@@ -324,6 +372,58 @@ export function App() {
       }
 
       setFolders(savedFolders);
+
+      const savedPlayback = loadPlaybackState();
+      const restoredOnlineTracks: Record<string, Track> = {
+        ...loadSavedOnlineTracks(),
+        ...(savedPlayback?.queueTracks ?? {}),
+      };
+      if (Object.keys(restoredOnlineTracks).length > 0) {
+        setOnlineTracksMap((prev) => ({ ...restoredOnlineTracks, ...prev }));
+      }
+
+      const fullMap: Record<string, Track> = { ...restoredOnlineTracks };
+      for (const t of merged) fullMap[t.id] = t;
+      stateRef.current.tracksById = fullMap;
+
+      if (savedPlayback && savedPlayback.queueIds.length > 0) {
+        const validQueue = savedPlayback.queueIds.filter((id) => Boolean(fullMap[id]));
+        if (validQueue.length > 0) {
+          let restoredIdx = savedPlayback.currentIndex;
+          if (savedPlayback.currentTrackId) {
+            const byIdIdx = validQueue.indexOf(savedPlayback.currentTrackId);
+            if (byIdIdx >= 0) restoredIdx = byIdIdx;
+          }
+          restoredIdx = Math.max(0, Math.min(validQueue.length - 1, restoredIdx));
+          const restoredTrack = fullMap[validQueue[restoredIdx]];
+          const resumeSec =
+            restoredTrack && savedPlayback.currentTime > 0 && savedPlayback.currentTime < restoredTrack.duration - 1
+              ? savedPlayback.currentTime
+              : 0;
+
+          playlistModeRef.current = savedPlayback.playlistMode;
+          setFlowActive(savedPlayback.flowActive);
+          setQueueIds(validQueue);
+          stateRef.current.queueIds = validQueue;
+          setCurrentIndex(restoredIdx);
+          stateRef.current.currentIndex = restoredIdx;
+          setCurrentTime(resumeSec);
+          stateRef.current.currentTime = resumeSec;
+          setDuration(restoredTrack?.duration ?? 0);
+
+          if (restoredTrack) {
+            let prepUrl = restoredTrack.audioUrl;
+            if (!prepUrl && restoredTrack.isBuiltIn) {
+              const synth = ensureDemoTrackAudioUrl(restoredTrack.id);
+              if (synth) prepUrl = synth.audioUrl;
+            }
+            if (prepUrl) {
+              dspPipeline.prepareTrack(prepUrl, resumeSec);
+            }
+          }
+          return;
+        }
+      }
 
       if (merged.length > 0) {
         setQueueIds(merged.map((t) => t.id));
@@ -487,7 +587,7 @@ export function App() {
       const track = map[q[idx]];
       if (!track) return;
 
-      // AI Upload Strict Mode (OreoMuncher45/Auris)
+      // AI Upload Strict Mode
       if (cfg.aiStrictMode && isLikelyAiTrack(track)) {
         showToast(`Skipped AI-flagged track: "${track.title}"`);
         if (idx + 1 < q.length) {
@@ -502,11 +602,13 @@ export function App() {
       lastTimeTickRef.current = 0;
       scrobbledTrackRef.current = null;
       stateRef.current.currentIndex = idx;
+      stateRef.current.currentTime = seekAfterLoad ?? 0;
       playedInCycleRef.current.add(track.id);
       setCurrentIndex(idx);
       setCurrentTime(seekAfterLoad ?? 0);
       setDuration(track.duration);
       setIsPlaying(true);
+      persistCurrentPlaybackState(seekAfterLoad ?? 0);
       recordPlaySession(track.id, 0, true);
 
       if (cfg.listenBrainzToken.trim()) {
@@ -721,12 +823,35 @@ export function App() {
   useEffect(() => {
     dspPipeline.setCallbacks({
       onTimeUpdate: (time, dur) => {
+        stateRef.current.currentTime = time;
         const isPageHidden = typeof document !== 'undefined' && document.hidden;
         if (!isPageHidden && (Math.abs(time - lastUiTimeRef.current) >= 0.45 || time === 0)) {
           lastUiTimeRef.current = time;
           setCurrentTime(time);
         }
         if (!isPageHidden && dur > 0) setDuration(dur);
+
+        const nowMsTick = Date.now();
+        if (nowMsTick - lastPlaybackSaveRef.current >= 2000) {
+          lastPlaybackSaveRef.current = nowMsTick;
+          persistCurrentPlaybackState(time);
+        }
+        if (
+          nowMsTick - lastMediaPosSyncRef.current >= 4000 &&
+          'mediaSession' in navigator &&
+          typeof navigator.mediaSession.setPositionState === 'function' &&
+          dur > 0 &&
+          Number.isFinite(dur)
+        ) {
+          lastMediaPosSyncRef.current = nowMsTick;
+          try {
+            navigator.mediaSession.setPositionState({
+              duration: dur,
+              playbackRate: stateRef.current.settings.playbackRate || 1,
+              position: Math.max(0, Math.min(dur, time)),
+            });
+          } catch {}
+        }
 
         const {
           settings: cfg,
@@ -829,15 +954,17 @@ export function App() {
     if (isPlaying) {
       dspPipeline.pause();
       setIsPlaying(false);
+      persistCurrentPlaybackState();
     } else {
       if (!dspPipeline.hasActiveSource()) {
-        await playAtQueueIndex(currentIndex >= 0 ? currentIndex : 0, false);
+        const resumeAt = stateRef.current.currentTime > 0.5 ? stateRef.current.currentTime : undefined;
+        await playAtQueueIndex(currentIndex >= 0 ? currentIndex : 0, false, resumeAt);
       } else {
         await dspPipeline.play();
         setIsPlaying(true);
       }
     }
-  }, [currentIndex, currentTrack, isPlaying, playAtQueueIndex, queueIds.length]);
+  }, [currentIndex, currentTrack, isPlaying, persistCurrentPlaybackState, playAtQueueIndex, queueIds.length]);
 
   // Smooth progress ticker for embedded YouTube Music tracks
   useEffect(() => {
@@ -857,7 +984,7 @@ export function App() {
   const handleConnectYtMusic = useCallback(() => {
     setYtHubConnected(true);
     try {
-      localStorage.setItem('auris_yt_connected', 'true');
+      localStorage.setItem('srn_yt_connected', 'true');
     } catch {}
     showToast('Connected to YouTube Music');
   }, [showToast]);
@@ -866,7 +993,7 @@ export function App() {
     setYtHubConnected(false);
     setYtEmbedTarget(null);
     try {
-      localStorage.setItem('auris_yt_connected', 'false');
+      localStorage.setItem('srn_yt_connected', 'false');
     } catch {}
     showToast('Disconnected from YouTube Music');
   }, [showToast]);
@@ -1770,8 +1897,22 @@ export function App() {
 
   const handleSeekTrack = useCallback((t: number) => {
     dspPipeline.seek(t);
+    stateRef.current.currentTime = t;
     setCurrentTime(t);
-  }, []);
+    persistCurrentPlaybackState(t);
+    if ('mediaSession' in navigator && typeof navigator.mediaSession.setPositionState === 'function') {
+      const dur = dspPipeline.getDuration() || stateRef.current.duration;
+      if (dur > 0 && Number.isFinite(dur)) {
+        try {
+          navigator.mediaSession.setPositionState({
+            duration: dur,
+            playbackRate: stateRef.current.settings.playbackRate || 1,
+            position: Math.max(0, Math.min(dur, t)),
+          });
+        } catch {}
+      }
+    }
+  }, [persistCurrentPlaybackState]);
 
   const handleExpandNowPlaying = useCallback(() => setNowPlayingOpen(true), []);
   const handleCloseNowPlaying = useCallback(() => setNowPlayingOpen(false), []);
@@ -1797,7 +1938,7 @@ export function App() {
   const handleOpenSearchTab = useCallback(() => navigateTab('search'), [navigateTab]);
 
   const handleExplicitPlay = useCallback(async () => {
-    const { queueIds: q, currentIndex: idx, tracksById: map } = stateRef.current;
+    const { queueIds: q, currentIndex: idx, tracksById: map, currentTime: resumeSec } = stateRef.current;
     const active = idx >= 0 ? map[q[idx]] : undefined;
     if (!active) {
       if (q.length > 0) await playAtQueueIndex(0);
@@ -1808,7 +1949,8 @@ export function App() {
       return;
     }
     if (!dspPipeline.hasActiveSource()) {
-      await playAtQueueIndex(idx >= 0 ? idx : 0, false);
+      const seekAt = resumeSec > 0.5 ? resumeSec : undefined;
+      await playAtQueueIndex(idx >= 0 ? idx : 0, false, seekAt);
     } else {
       await dspPipeline.play();
       setIsPlaying(true);
@@ -1818,7 +1960,34 @@ export function App() {
   const handleExplicitPause = useCallback(() => {
     dspPipeline.pause();
     setIsPlaying(false);
-  }, []);
+    persistCurrentPlaybackState();
+  }, [persistCurrentPlaybackState]);
+
+  // Save queue & timestamp continuously on queue shifts, pause, app minimize, or tab/app close
+  useEffect(() => {
+    if (queueIds.length > 0 && currentIndex >= 0) {
+      persistCurrentPlaybackState();
+    }
+  }, [currentIndex, queueIds, persistCurrentPlaybackState]);
+
+  useEffect(() => {
+    const handleSaveEvent = () => {
+      persistCurrentPlaybackState();
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        persistCurrentPlaybackState();
+      }
+    };
+    window.addEventListener('beforeunload', handleSaveEvent);
+    window.addEventListener('pagehide', handleSaveEvent);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('beforeunload', handleSaveEvent);
+      window.removeEventListener('pagehide', handleSaveEvent);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [persistCurrentPlaybackState]);
 
   // Android / browser lockscreen & notification MediaSession metadata + artwork + position sync
   useEffect(() => {
@@ -1837,7 +2006,7 @@ export function App() {
         navigator.mediaSession.metadata = new MediaMetadata({
           title: currentTrack.title,
           artist: currentTrack.artist,
-          album: currentTrack.album || 'SRN Music',
+          album: currentTrack.album || 'SRN - Web Audio Player',
           artwork,
         });
         navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';

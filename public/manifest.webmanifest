@@ -1,7 +1,7 @@
 {
-  "name": "SRN — Pro Music Player",
+  "name": "SRN - Web Audio Player",
   "short_name": "SRN",
-  "description": "Pro online & offline music player with 320kbps streaming, Smart Shuffle, 10-band EQ, Sing Karaoke, Automix V2, and Classipod.",
+  "description": "SRN - Web Audio Player with 320kbps streaming, Liquid Glass UI, 10-band DSP EQ, Sing Karaoke, Automix V2, and Synced Lyrics.",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
@@ -9,7 +9,7 @@
   "theme_color": "#ff375f",
   "icons": [
     {
-      "src": "/auris-icon.svg",
+      "src": "/srn-icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"

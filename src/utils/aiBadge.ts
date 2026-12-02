@@ -14,7 +14,7 @@ const AI_UPLOAD_PATTERNS = [
 ];
 
 /**
- * Flags likely AI-generated uploads (matching OreoMuncher45/Auris AI badge + Strict Mode).
+ * Flags likely AI-generated uploads (AI badge + Strict Mode).
  * Built-in procedural studio masters are excluded so local demos aren't falsely flagged.
  */
 export function isLikelyAiTrack(track: Track | null | undefined): boolean {
@@ -35,7 +35,7 @@ export async function saveCoverArtwork(track: Track): Promise<void> {
   const triggerDownload = (href: string, ext: string) => {
     const a = document.createElement('a');
     a.href = href;
-    a.download = `${safeName || 'auris-cover'}.${ext}`;
+    a.download = `${safeName || 'srn-cover'}.${ext}`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
