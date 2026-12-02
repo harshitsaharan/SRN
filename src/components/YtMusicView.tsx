@@ -5,6 +5,7 @@ import {
   ExternalLink,
   Heart,
   Loader2,
+  MoreVertical,
   Play,
   Plus,
   Search,
@@ -32,6 +33,7 @@ interface YtMusicViewProps {
   onShuffleOnlineTracks: (tracks: Track[]) => void;
   onAddOnlineTrackToQueue: (track: Track) => void;
   onToggleLike: (trackId: string) => void;
+  onOpenTrackMenu?: (track: Track) => void;
   registerBackHandler?: (fn: (() => boolean) | null) => void;
 }
 
@@ -55,6 +57,7 @@ export const YtMusicView: React.FC<YtMusicViewProps> = React.memo(({
   onShuffleOnlineTracks,
   onAddOnlineTrackToQueue,
   onToggleLike,
+  onOpenTrackMenu,
   registerBackHandler,
 }) => {
   const [query, setQuery] = useState('');
@@ -431,13 +434,24 @@ export const YtMusicView: React.FC<YtMusicViewProps> = React.memo(({
                       }`}
                     />
                   </button>
-                  <button
-                    onClick={() => onAddOnlineTrackToQueue(track)}
-                    className="p-1.5 rounded-lg hover:bg-zinc-500/15"
-                    title="Add to Queue"
-                  >
-                    <Plus className="w-4 h-4" />
-                  </button>
+                  {onOpenTrackMenu ? (
+                    <button
+                      onClick={() => onOpenTrackMenu(track)}
+                      className="p-1.5 rounded-lg hover:bg-zinc-500/15"
+                      title="Add to Playlist & Options"
+                      aria-label={`Options for ${track.title}`}
+                    >
+                      <MoreVertical className="w-4 h-4" />
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => onAddOnlineTrackToQueue(track)}
+                      className="p-1.5 rounded-lg hover:bg-zinc-500/15"
+                      title="Add to Queue"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               </div>
             );

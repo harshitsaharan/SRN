@@ -115,6 +115,61 @@ function ytSearchMiddleware(): Plugin {
           res.end(JSON.stringify({ error: String(err) }));
         }
       });
+
+      server.middlewares.use('/api/spotify-import', async (req, res) => {
+        try {
+          const urlObj = new URL(req.url || '/', 'http://localhost');
+          const type = urlObj.searchParams.get('type') || 'playlist';
+          const id = (urlObj.searchParams.get('id') || '').replace(/[^a-zA-Z0-9]/g, '');
+          if (!id) {
+            res.statusCode = 400;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ tracks: [] }));
+            return;
+          }
+          const embedUrl = `https://open.spotify.com/embed/${type}/${id}`;
+          const upstream = await fetch(embedUrl, {
+            headers: {
+              'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+            },
+          });
+          const html = await upstream.text();
+          const match = html.match(/<script id="__NEXT_DATA__" type="application\/json">(.*?)<\/script>/);
+          let name = 'Spotify Playlist';
+          let tracks: { title: string; artist: string; durationSec: number; coverUrl: string }[] = [];
+          if (match) {
+            const nextJson = JSON.parse(match[1]);
+            const entity = nextJson?.props?.pageProps?.state?.data?.entity;
+            if (entity) {
+              name = String(entity.name || entity.title || name);
+              const cover =
+                entity?.visualIdentity?.image?.[0]?.url ||
+                entity?.coverArt?.sources?.[0]?.url ||
+                '';
+              const list = Array.isArray(entity.trackList)
+                ? entity.trackList
+                : entity.name
+                ? [entity]
+                : [];
+              tracks = list
+                .filter((t: Record<string, unknown>) => t?.title || t?.name)
+                .map((t: Record<string, unknown>) => ({
+                  title: String(t.title || t.name || 'Track'),
+                  artist: String(t.subtitle || entity.subtitle || 'Artist').replace(/\s+•\s+/g, ', '),
+                  durationSec: Math.max(40, Math.round(Number(t.duration || 210000) / 1000)),
+                  coverUrl: cover,
+                }));
+            }
+          }
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.end(JSON.stringify({ name, tracks }));
+        } catch (err) {
+          res.statusCode = 502;
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.end(JSON.stringify({ tracks: [], error: String(err) }));
+        }
+      });
     },
   };
 }

@@ -6,6 +6,7 @@ import {
   Globe,
   ListPlus,
   Loader2,
+  MoreVertical,
   Play,
   Plus,
   Search as SearchIcon,
@@ -33,6 +34,7 @@ interface SearchViewProps {
   onAddTrackToPlaylist?: (playlistId: string, trackId: string) => void;
   onAddOnlineTrackToPlaylist?: (playlistId: string, track: Track) => void;
   onCreatePlaylist?: (name: string) => string;
+  onOpenTrackMenu?: (track: Track) => void;
   onDownloadTrack?: (track: Track) => void;
   onRemoveSearchHistory?: (id: string) => void;
   onClearSearchHistory?: () => void;
@@ -55,6 +57,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
   onAddTrackToPlaylist,
   onAddOnlineTrackToPlaylist,
   onCreatePlaylist,
+  onOpenTrackMenu,
   onDownloadTrack,
   onRemoveSearchHistory,
   onClearSearchHistory,
@@ -474,34 +477,47 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                         </div>
                       </button>
                       <div className="flex items-center gap-0.5 shrink-0">
-                        {(onAddOnlineTrackToPlaylist || onAddTrackToPlaylist) && (
+                        {onOpenTrackMenu ? (
                           <button
-                            onClick={() => setPlaylistTargetTrack(track)}
-                            className="p-2 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10 shrink-0"
-                            title="Add to Playlist"
-                            aria-label={`Add ${track.title} to playlist`}
+                            onClick={() => onOpenTrackMenu(track)}
+                            className="p-2 rounded-full opacity-70 hover:opacity-100 hover:bg-white/10 shrink-0"
+                            title="Add to Playlist & Options"
+                            aria-label={`Options for ${track.title}`}
                           >
-                            <ListPlus className="w-4 h-4" />
+                            <MoreVertical className="w-4 h-4" />
                           </button>
+                        ) : (
+                          <>
+                            {(onAddOnlineTrackToPlaylist || onAddTrackToPlaylist) && (
+                              <button
+                                onClick={() => setPlaylistTargetTrack(track)}
+                                className="p-2 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10 shrink-0"
+                                title="Add to Playlist"
+                                aria-label={`Add ${track.title} to playlist`}
+                              >
+                                <ListPlus className="w-4 h-4" />
+                              </button>
+                            )}
+                            {onDownloadTrack && track.audioUrl && (
+                              <button
+                                onClick={() => onDownloadTrack(track)}
+                                className="p-2 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10 shrink-0"
+                                title="Download Song to Device"
+                                aria-label={`Download ${track.title}`}
+                              >
+                                <ArrowDownToLine className="w-4 h-4" />
+                              </button>
+                            )}
+                            <button
+                              onClick={() => onAddOnlineTrackToQueue(track)}
+                              className="p-2 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10 shrink-0"
+                              title="Add to Queue"
+                              aria-label={`Queue ${track.title}`}
+                            >
+                              <Plus className="w-4 h-4" />
+                            </button>
+                          </>
                         )}
-                        {onDownloadTrack && track.audioUrl && (
-                          <button
-                            onClick={() => onDownloadTrack(track)}
-                            className="p-2 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10 shrink-0"
-                            title="Download Song to Device"
-                            aria-label={`Download ${track.title}`}
-                          >
-                            <ArrowDownToLine className="w-4 h-4" />
-                          </button>
-                        )}
-                        <button
-                          onClick={() => onAddOnlineTrackToQueue(track)}
-                          className="p-2 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10 shrink-0"
-                          title="Add to Queue"
-                          aria-label={`Queue ${track.title}`}
-                        >
-                          <Plus className="w-4 h-4" />
-                        </button>
                       </div>
                     </div>
                   ))}
@@ -557,22 +573,35 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                   </div>
                 </button>
                 <div className="flex items-center gap-1 shrink-0">
-                  {onAddTrackToPlaylist && (
+                  {onOpenTrackMenu ? (
                     <button
-                      onClick={() => setPlaylistTargetTrack(track)}
-                      className="p-2 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10"
-                      title="Add to Playlist"
+                      onClick={() => onOpenTrackMenu(track)}
+                      className="p-2 rounded-full opacity-70 hover:opacity-100 hover:bg-white/10"
+                      title="Add to Playlist & Options"
+                      aria-label={`Options for ${track.title}`}
                     >
-                      <ListPlus className="w-4 h-4" />
+                      <MoreVertical className="w-4 h-4" />
                     </button>
+                  ) : (
+                    <>
+                      {onAddTrackToPlaylist && (
+                        <button
+                          onClick={() => setPlaylistTargetTrack(track)}
+                          className="p-2 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10"
+                          title="Add to Playlist"
+                        >
+                          <ListPlus className="w-4 h-4" />
+                        </button>
+                      )}
+                      <button
+                        onClick={() => onAddToQueue(track.id)}
+                        className="p-2 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10"
+                        title="Add to Queue"
+                      >
+                        <Plus className="w-4 h-4" />
+                      </button>
+                    </>
                   )}
-                  <button
-                    onClick={() => onAddToQueue(track.id)}
-                    className="p-2 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10"
-                    title="Add to Queue"
-                  >
-                    <Plus className="w-4 h-4" />
-                  </button>
                 </div>
               </div>
             ))}

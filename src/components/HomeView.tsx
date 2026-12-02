@@ -139,6 +139,7 @@ interface HomeViewProps {
   registerBackHandler?: (fn: (() => boolean) | null) => void;
   onNotify?: (message: string) => void;
   onDownloadTrack?: (track: Track) => void;
+  onOpenTrackMenu?: (track: Track) => void;
   userName?: string;
   favoriteArtists?: string[];
 }
@@ -162,6 +163,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   registerBackHandler,
   onNotify,
   onDownloadTrack,
+  onOpenTrackMenu,
   userName,
   favoriteArtists = [],
 }) => {
@@ -474,24 +476,37 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                     </div>
                   </button>
                   <div className="flex items-center gap-1 shrink-0">
-                    {onDownloadTrack && track.audioUrl && (
+                    {onOpenTrackMenu ? (
                       <button
-                        onClick={() => onDownloadTrack(track)}
-                        className="p-2 rounded-xl opacity-65 hover:opacity-100 hover:bg-white/10"
-                        title="Download Song to Device"
-                        aria-label={`Download ${track.title}`}
+                        onClick={() => onOpenTrackMenu(track)}
+                        className="p-2 rounded-xl opacity-70 hover:opacity-100 hover:bg-white/10"
+                        title="Add to Playlist & Options"
+                        aria-label={`Options for ${track.title}`}
                       >
-                        <ArrowDownToLine className="w-4 h-4" />
+                        <MoreVertical className="w-4 h-4" />
                       </button>
-                    )}
-                    {onAddOnlineTrackToQueue && (
-                      <button
-                        onClick={() => onAddOnlineTrackToQueue(track)}
-                        className="p-2 rounded-xl opacity-65 hover:opacity-100 hover:bg-white/10"
-                        title="Add to Queue"
-                      >
-                        <Plus className="w-4 h-4" />
-                      </button>
+                    ) : (
+                      <>
+                        {onDownloadTrack && track.audioUrl && (
+                          <button
+                            onClick={() => onDownloadTrack(track)}
+                            className="p-2 rounded-xl opacity-65 hover:opacity-100 hover:bg-white/10"
+                            title="Download Song to Device"
+                            aria-label={`Download ${track.title}`}
+                          >
+                            <ArrowDownToLine className="w-4 h-4" />
+                          </button>
+                        )}
+                        {onAddOnlineTrackToQueue && (
+                          <button
+                            onClick={() => onAddOnlineTrackToQueue(track)}
+                            className="p-2 rounded-xl opacity-65 hover:opacity-100 hover:bg-white/10"
+                            title="Add to Queue"
+                          >
+                            <Plus className="w-4 h-4" />
+                          </button>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
@@ -609,15 +624,28 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                         </div>
                       </div>
                     </button>
-                    {onAddOnlineTrackToQueue && (
-                      <button
-                        onClick={() => onAddOnlineTrackToQueue(track)}
-                        className="p-2 rounded-full opacity-70 hover:opacity-100 hover:bg-white/10 shrink-0"
-                        title="Add to Queue"
-                      >
-                        <Plus className="w-4 h-4" />
-                      </button>
-                    )}
+                    <div className="flex items-center gap-1 shrink-0">
+                      {onOpenTrackMenu ? (
+                        <button
+                          onClick={() => onOpenTrackMenu(track)}
+                          className="p-2 rounded-full opacity-70 hover:opacity-100 hover:bg-white/10 transition shrink-0"
+                          title="Track options & Add to Playlist"
+                          aria-label={`Options for ${track.title}`}
+                        >
+                          <MoreVertical className="w-4 h-4" />
+                        </button>
+                      ) : (
+                        onAddOnlineTrackToQueue && (
+                          <button
+                            onClick={() => onAddOnlineTrackToQueue(track)}
+                            className="p-2 rounded-full opacity-70 hover:opacity-100 hover:bg-white/10 shrink-0"
+                            title="Add to Queue"
+                          >
+                            <Plus className="w-4 h-4" />
+                          </button>
+                        )
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -856,7 +884,9 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                       </button>
                       <button
                         onClick={() => {
-                          if (t.audioUrl.startsWith('http') && onAddOnlineTrackToQueue) {
+                          if (onOpenTrackMenu) {
+                            onOpenTrackMenu(t);
+                          } else if (t.audioUrl.startsWith('http') && onAddOnlineTrackToQueue) {
                             onAddOnlineTrackToQueue(t);
                           } else if (isLiked) {
                             onAddToQueue(t.id);
@@ -864,8 +894,9 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                             onToggleLike(t.id);
                           }
                         }}
-                        className="p-2 rounded-full opacity-55 hover:opacity-100 hover:bg-white/10 transition shrink-0"
-                        title="Add to Queue"
+                        className="p-2 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10 transition shrink-0"
+                        title="Add to Playlist & Options"
+                        aria-label={`Options for ${t.title}`}
                       >
                         <MoreVertical className="w-4 h-4" />
                       </button>

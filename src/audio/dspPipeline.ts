@@ -741,6 +741,14 @@ export class SrnDspPipeline {
   }
 
   /**
+   * Pre-warms and resumes AudioContext on the earliest user pointer interaction so clicking Play
+   * starts audio immediately without cold AudioContext construction delay.
+   */
+  public warmUp(): void {
+    void this.ensureContext().catch(() => {});
+  }
+
+  /**
    * Loads a restored track URL onto the active deck WITHOUT auto-playing and seeks to `seekSeconds`
    * once metadata is ready, so reopened sessions immediately show and resume at the saved timestamp.
    */

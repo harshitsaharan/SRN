@@ -138,7 +138,14 @@ export async function loadImportedTracks(): Promise<Track[]> {
   }));
 }
 
+const KEY_PLAYLISTS_LS = 'srn_playlists_v1';
+
 export async function saveAllPlaylists(playlists: Playlist[]): Promise<void> {
+  try {
+    localStorage.setItem(KEY_PLAYLISTS_LS, JSON.stringify(playlists));
+  } catch {
+    // Ignore storage quota issues
+  }
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE_PLAYLISTS, 'readwrite');
@@ -153,13 +160,39 @@ export async function saveAllPlaylists(playlists: Playlist[]): Promise<void> {
 }
 
 export async function loadPlaylists(): Promise<Playlist[]> {
-  const db = await openDb();
-  return new Promise<Playlist[]>((resolve, reject) => {
-    const tx = db.transaction(STORE_PLAYLISTS, 'readonly');
-    const req = tx.objectStore(STORE_PLAYLISTS).getAll();
-    req.onsuccess = () => resolve((req.result as Playlist[]) || []);
-    req.onerror = () => reject(req.error);
-  });
+  let lsPlaylists: Playlist[] = [];
+  try {
+    const raw = localStorage.getItem(KEY_PLAYLISTS_LS);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) lsPlaylists = parsed as Playlist[];
+    }
+  } catch {
+    // Ignore JSON parse error
+  }
+
+  try {
+    const db = await openDb();
+    const dbPlaylists = await new Promise<Playlist[]>((resolve, reject) => {
+      const tx = db.transaction(STORE_PLAYLISTS, 'readonly');
+      const req = tx.objectStore(STORE_PLAYLISTS).getAll();
+      req.onsuccess = () => resolve((req.result as Playlist[]) || []);
+      req.onerror = () => reject(req.error);
+    });
+    if (dbPlaylists.length > 0) {
+      try {
+        localStorage.setItem(KEY_PLAYLISTS_LS, JSON.stringify(dbPlaylists));
+      } catch {}
+      return dbPlaylists;
+    }
+    if (lsPlaylists.length > 0) {
+      void saveAllPlaylists(lsPlaylists).catch(() => {});
+      return lsPlaylists;
+    }
+    return [];
+  } catch {
+    return lsPlaylists;
+  }
 }
 
 export async function saveAllFolders(folders: CustomFolder[]): Promise<void> {

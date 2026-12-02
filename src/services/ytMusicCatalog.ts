@@ -898,29 +898,41 @@ export async function prefetchTrackStream(
 }
 
 /**
- * Fallback lookup if a stream URL expires or returns an HTTP decode error:
- * finds an alternate playable source by searching title + artist across providers.
+ * Fallback lookup for tracks without direct URLs (e.g. Spotify imports or expired CDN URLs):
+ * returns either a direct audioUrl or a fallback ytVideoId for the hidden YT background engine.
  */
-export async function resolveAlternateTrackStream(
+export async function resolveAlternateTrackSource(
   track: Track,
   signal?: AbortSignal
-): Promise<string | null> {
+): Promise<{ audioUrl?: string; ytVideoId?: string } | null> {
   if (signal?.aborted) return null;
   const query = `${track.title} ${track.artist}`.trim();
   const [saavn, globalList] = await Promise.all([
     fetchSaavnSongsPage(query, 1, 6, signal),
     searchGlobalMusicProviders(query, 6, signal),
   ]);
+  let fallbackYtId: string | undefined;
   for (const cand of [...saavn.tracks, ...globalList]) {
     if (signal?.aborted) return null;
     if (cand.id === track.id) continue;
-    if (cand.audioUrl && cand.audioUrl !== track.audioUrl) return cand.audioUrl;
+    if (cand.audioUrl && cand.audioUrl !== track.audioUrl) {
+      return { audioUrl: cand.audioUrl, ytVideoId: cand.ytVideoId };
+    }
     if (cand.ytVideoId && cand.ytVideoId !== track.ytVideoId) {
+      if (!fallbackYtId) fallbackYtId = cand.ytVideoId;
       const resolved = await resolveTrackStreamUrl(cand, signal);
-      if (resolved) return resolved;
+      if (resolved) return { audioUrl: resolved, ytVideoId: cand.ytVideoId };
     }
   }
-  return null;
+  return fallbackYtId ? { ytVideoId: fallbackYtId } : null;
+}
+
+export async function resolveAlternateTrackStream(
+  track: Track,
+  signal?: AbortSignal
+): Promise<string | null> {
+  const res = await resolveAlternateTrackSource(track, signal);
+  return res?.audioUrl ?? null;
 }
 
 function normalizeTitleKey(title: string): string {

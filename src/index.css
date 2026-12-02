@@ -238,17 +238,6 @@ input[type="range"].srn-slider:hover::-webkit-slider-thumb {
   }
 }
 
-@keyframes srnToastIn {
-  from {
-    opacity: 0;
-    transform: translate3d(16px, -8px, 0) scale(0.95);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
 @keyframes srnEqBounce {
   0%, 100% {
     transform: scaleY(0.28);
@@ -374,11 +363,6 @@ input[type="range"].srn-slider:hover::-webkit-slider-thumb {
 
 .srn-popover-in {
   animation: srnPopoverIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
-  will-change: transform, opacity;
-}
-
-.srn-toast-in {
-  animation: srnToastIn 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
   will-change: transform, opacity;
 }
 

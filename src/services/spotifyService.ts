@@ -1,0 +1,389 @@
+import { Capacitor, CapacitorHttp } from '@capacitor/core';
+import { Track } from '../types/music';
+import { generateProceduralCover } from '../utils/artworkEngine';
+
+const SPOTIFY_SESSION_KEY = 'srn_spotify_session_v1';
+const SPOTIFY_PKCE_VERIFIER_KEY = 'srn_spotify_pkce_verifier';
+const SPOTIFY_CLIENT_ID_KEY = 'srn_spotify_client_id';
+
+export interface SpotifySession {
+  accessToken: string;
+  refreshToken?: string;
+  expiresAt: number;
+  clientId: string;
+  userId: string;
+  displayName: string;
+  avatarUrl?: string;
+}
+
+export interface SpotifyImportedPlaylist {
+  id: string;
+  name: string;
+  tracks: Track[];
+}
+
+export function getSavedSpotifyClientId(): string {
+  try {
+    return localStorage.getItem(SPOTIFY_CLIENT_ID_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveSpotifyClientId(clientId: string): void {
+  try {
+    localStorage.setItem(SPOTIFY_CLIENT_ID_KEY, clientId.trim());
+  } catch {}
+}
+
+export function loadSpotifySession(): SpotifySession | null {
+  try {
+    const raw = localStorage.getItem(SPOTIFY_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SpotifySession;
+    return parsed?.accessToken ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSpotifySession(session: SpotifySession | null): void {
+  try {
+    if (!session) {
+      localStorage.removeItem(SPOTIFY_SESSION_KEY);
+    } else {
+      localStorage.setItem(SPOTIFY_SESSION_KEY, JSON.stringify(session));
+    }
+  } catch {}
+}
+
+function generateRandomString(length = 64): string {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
+  const arr = new Uint8Array(length);
+  crypto.getRandomValues(arr);
+  return Array.from(arr, (b) => chars[b % chars.length]).join('');
+}
+
+async function sha256Base64Url(plain: string): Promise<string> {
+  const data = new TextEncoder().encode(plain);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  const bytes = new Uint8Array(digest);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export function getSpotifyRedirectUri(): string {
+  if (typeof window === 'undefined') return 'http://localhost:5173/';
+  return `${window.location.origin}${window.location.pathname}`;
+}
+
+/**
+ * Initiates Spotify Web API OAuth 2.0 PKCE authentication.
+ */
+export async function startSpotifyPkceAuth(clientId: string): Promise<void> {
+  const cleanClientId = clientId.trim();
+  if (!cleanClientId) throw new Error('Spotify Client ID is required');
+  saveSpotifyClientId(cleanClientId);
+
+  const verifier = generateRandomString(64);
+  const challenge = await sha256Base64Url(verifier);
+  try {
+    localStorage.setItem(SPOTIFY_PKCE_VERIFIER_KEY, verifier);
+  } catch {}
+
+  const params = new URLSearchParams({
+    client_id: cleanClientId,
+    response_type: 'code',
+    redirect_uri: getSpotifyRedirectUri(),
+    scope:
+      'user-read-private user-library-read playlist-read-private playlist-read-collaborative',
+    code_challenge_method: 'S256',
+    code_challenge: challenge,
+    state: 'srn-spotify-pkce',
+  });
+
+  window.location.assign(`https://accounts.spotify.com/authorize?${params.toString()}`);
+}
+
+/**
+ * Completes the PKCE token exchange when redirected back with `?code=...&state=srn-spotify-pkce`.
+ */
+export async function completeSpotifyPkceCallbackIfPresent(): Promise<SpotifySession | null> {
+  if (typeof window === 'undefined') return null;
+  const url = new URL(window.location.href);
+  const code = url.searchParams.get('code');
+  const state = url.searchParams.get('state');
+  if (!code || state !== 'srn-spotify-pkce') return null;
+
+  // Remove auth params cleanly from URL bar without reload
+  url.searchParams.delete('code');
+  url.searchParams.delete('state');
+  window.history.replaceState({}, '', url.toString());
+
+  let verifier = '';
+  let clientId = '';
+  try {
+    verifier = localStorage.getItem(SPOTIFY_PKCE_VERIFIER_KEY) || '';
+    clientId = localStorage.getItem(SPOTIFY_CLIENT_ID_KEY) || '';
+    localStorage.removeItem(SPOTIFY_PKCE_VERIFIER_KEY);
+  } catch {}
+
+  if (!verifier || !clientId) return null;
+
+  const body = new URLSearchParams({
+    client_id: clientId,
+    grant_type: 'authorization_code',
+    code,
+    redirect_uri: getSpotifyRedirectUri(),
+    code_verifier: verifier,
+  });
+
+  const tokenRes = await fetch('https://accounts.spotify.com/api/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+  });
+  if (!tokenRes.ok) return null;
+  const tokenJson = (await tokenRes.json()) as {
+    access_token?: string;
+    refresh_token?: string;
+    expires_in?: number;
+  };
+  if (!tokenJson.access_token) return null;
+
+  const meRes = await fetch('https://api.spotify.com/v1/me', {
+    headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+  });
+  const meJson = meRes.ok
+    ? ((await meRes.json()) as {
+        id?: string;
+        display_name?: string;
+        images?: { url?: string }[];
+      })
+    : {};
+
+  const session: SpotifySession = {
+    accessToken: tokenJson.access_token,
+    refreshToken: tokenJson.refresh_token,
+    expiresAt: Date.now() + (tokenJson.expires_in ?? 3600) * 1000,
+    clientId,
+    userId: meJson.id || 'spotify-user',
+    displayName: meJson.display_name || meJson.id || 'Spotify Listener',
+    avatarUrl: meJson.images?.[0]?.url,
+  };
+  saveSpotifySession(session);
+  return session;
+}
+
+function mapSpotifyApiTrack(item: Record<string, unknown>, idx: number): Track | null {
+  const id = String(item.id || `sp-${idx}-${Date.now()}`);
+  const title = String(item.name || '').trim();
+  if (!title) return null;
+  const artistsArr = Array.isArray(item.artists)
+    ? (item.artists as { name?: string }[])
+    : [];
+  const artist = artistsArr.map((a) => a.name).filter(Boolean).join(', ') || 'Spotify Artist';
+  const albumObj = item.album as { name?: string; images?: { url?: string }[] } | undefined;
+  const album = albumObj?.name || 'Spotify Sync';
+  const duration = Math.max(30, Math.round(Number(item.duration_ms || 210000) / 1000));
+  const coverUrl =
+    albumObj?.images?.[0]?.url || generateProceduralCover(title, artist, { label: 'SPOTIFY' });
+
+  return {
+    id: `spotify-${id}`,
+    title,
+    artist,
+    album,
+    genre: 'Spotify Import',
+    duration,
+    bitrateKbps: 320,
+    sampleRate: 44100,
+    channels: 2,
+    fileSizeBytes: Math.round((320 * 1000 * duration) / 8),
+    format: 'SRN Auto-Match 320k',
+    coverUrl,
+    audioUrl: '',
+    rawLrc: '',
+    lyrics: [],
+    isBuiltIn: false,
+    cachedOffline: false,
+    addedAt: Date.now(),
+    sourceTier: 'ytmusic',
+    sourceLabel: 'Spotify Sync',
+  };
+}
+
+/**
+ * Fetches all saved Liked Songs + user Playlists from the authenticated Spotify account.
+ */
+export async function syncSpotifyAccountLibrary(
+  session: SpotifySession
+): Promise<{
+  likedTracks: Track[];
+  playlists: SpotifyImportedPlaylist[];
+}> {
+  const headers = { Authorization: `Bearer ${session.accessToken}` };
+
+  const [savedRes, playlistsRes] = await Promise.all([
+    fetch('https://api.spotify.com/v1/me/tracks?limit=50', { headers }),
+    fetch('https://api.spotify.com/v1/me/playlists?limit=20', { headers }),
+  ]);
+
+  if (savedRes.status === 401 || playlistsRes.status === 401) {
+    throw new Error('Spotify session expired — please reconnect your account.');
+  }
+
+  const likedTracks: Track[] = [];
+  if (savedRes.ok) {
+    const savedJson = (await savedRes.json()) as {
+      items?: { track?: Record<string, unknown> }[];
+    };
+    (savedJson.items ?? []).forEach((entry, idx) => {
+      if (entry.track) {
+        const mapped = mapSpotifyApiTrack(entry.track, idx);
+        if (mapped) likedTracks.push(mapped);
+      }
+    });
+  }
+
+  const playlists: SpotifyImportedPlaylist[] = [];
+  if (playlistsRes.ok) {
+    const plJson = (await playlistsRes.json()) as {
+      items?: { id?: string; name?: string }[];
+    };
+    const listItems = (plJson.items ?? []).filter((p) => p.id && p.name).slice(0, 12);
+
+    const fetched = await Promise.all(
+      listItems.map(async (pl): Promise<SpotifyImportedPlaylist | null> => {
+        const trRes = await fetch(
+          `https://api.spotify.com/v1/playlists/${encodeURIComponent(pl.id!)}/tracks?limit=50`,
+          { headers }
+        );
+        if (!trRes.ok) return null;
+        const trJson = (await trRes.json()) as {
+          items?: { track?: Record<string, unknown> }[];
+        };
+        const tracks = (trJson.items ?? [])
+          .map((e, i) => (e.track ? mapSpotifyApiTrack(e.track, i) : null))
+          .filter((t): t is Track => t !== null);
+        return {
+          id: `pl-sp-${pl.id}`,
+          name: `${pl.name} (Spotify)`,
+          tracks,
+        };
+      })
+    );
+    for (const item of fetched) {
+      if (item && item.tracks.length > 0) playlists.push(item);
+    }
+  }
+
+  return { likedTracks, playlists };
+}
+
+function parseSpotifyResource(rawInput: string): { type: 'playlist' | 'album' | 'track'; id: string } | null {
+  const s = rawInput.trim();
+  const urlMatch = s.match(/open\.spotify\.com\/(?:intl-[a-z-]+\/)?(playlist|album|track)\/([a-zA-Z0-9]+)/i);
+  if (urlMatch) {
+    return { type: urlMatch[1].toLowerCase() as 'playlist' | 'album' | 'track', id: urlMatch[2] };
+  }
+  const uriMatch = s.match(/spotify:(playlist|album|track):([a-zA-Z0-9]+)/i);
+  if (uriMatch) {
+    return { type: uriMatch[1].toLowerCase() as 'playlist' | 'album' | 'track', id: uriMatch[2] };
+  }
+  return null;
+}
+
+/**
+ * Imports any public Spotify playlist/album/track share link cleanly with zero API key needed
+ * by parsing Spotify's official embed JSON (`__NEXT_DATA__`), working across Android APK & Web dev.
+ */
+export async function importSpotifyPublicUrl(rawUrl: string): Promise<{
+  playlistName: string;
+  tracks: Track[];
+}> {
+  const parsed = parseSpotifyResource(rawUrl);
+  if (!parsed) {
+    throw new Error('Paste a valid Spotify playlist, album, or track URL (open.spotify.com/...)');
+  }
+
+  const embedUrl = `https://open.spotify.com/embed/${parsed.type}/${parsed.id}`;
+  let data: {
+    name?: string;
+    tracks?: { title: string; artist: string; durationSec: number; coverUrl?: string }[];
+  } | null = null;
+
+  if (Capacitor.isNativePlatform()) {
+    const res = await CapacitorHttp.get({
+      url: embedUrl,
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+      },
+      connectTimeout: 8000,
+      readTimeout: 8000,
+    });
+    const html = typeof res.data === 'string' ? res.data : '';
+    const nextMatch = html.match(/<script id="__NEXT_DATA__" type="application\/json">(.*?)<\/script>/);
+    if (nextMatch) {
+      const nextJson = JSON.parse(nextMatch[1]);
+      const entity = nextJson?.props?.pageProps?.state?.data?.entity;
+      if (entity) {
+        const cover = entity?.visualIdentity?.image?.[0]?.url || entity?.coverArt?.sources?.[0]?.url || '';
+        const trackList = Array.isArray(entity.trackList) ? entity.trackList : entity.name ? [entity] : [];
+        data = {
+          name: String(entity.name || entity.title || 'Spotify Playlist'),
+          tracks: trackList
+            .filter((t: Record<string, unknown>) => t?.title || t?.name)
+            .map((t: Record<string, unknown>) => ({
+              title: String(t.title || t.name || 'Track'),
+              artist: String(t.subtitle || entity.subtitle || 'Artist').replace(/\s+•\s+/g, ', '),
+              durationSec: Math.max(40, Math.round(Number(t.duration || 210000) / 1000)),
+              coverUrl: cover,
+            })),
+        };
+      }
+    }
+  } else {
+    const res = await fetch(
+      `/api/spotify-import?type=${encodeURIComponent(parsed.type)}&id=${encodeURIComponent(parsed.id)}`
+    );
+    if (res.ok) {
+      data = await res.json();
+    }
+  }
+
+  if (!data || !data.tracks || data.tracks.length === 0) {
+    throw new Error('Could not read tracks from that Spotify link. Make sure the playlist is Public.');
+  }
+
+  const mapped: Track[] = data.tracks.map((item, idx) => ({
+    id: `spotify-url-${parsed.id}-${idx}`,
+    title: item.title,
+    artist: item.artist,
+    album: data.name || 'Spotify Playlist',
+    genre: 'Spotify Import',
+    duration: item.durationSec,
+    bitrateKbps: 320,
+    sampleRate: 44100,
+    channels: 2,
+    fileSizeBytes: Math.round((320 * 1000 * item.durationSec) / 8),
+    format: 'SRN Auto-Match 320k',
+    coverUrl:
+      item.coverUrl || generateProceduralCover(item.title, item.artist, { label: 'SPOTIFY' }),
+    audioUrl: '',
+    rawLrc: '',
+    lyrics: [],
+    isBuiltIn: false,
+    cachedOffline: false,
+    addedAt: Date.now(),
+    sourceTier: 'ytmusic',
+    sourceLabel: 'Spotify Import',
+  }));
+
+  return {
+    playlistName: `${data.name || 'Spotify Playlist'} (Spotify)`,
+    tracks: mapped,
+  };
+}

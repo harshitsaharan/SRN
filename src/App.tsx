@@ -16,13 +16,13 @@ import {
   Sparkles,
   UserCheck,
   UserPlus,
-  X,
   Youtube,
 } from 'lucide-react';
 import { dspPipeline } from './audio/dspPipeline';
 import { AudioPipelineDrawer } from './components/AudioPipelineDrawer';
 import { ClassipodView } from './components/ClassipodView';
 import { CustomisationDrawer } from './components/CustomisationDrawer';
+import { HiddenYtAudioEngine, HiddenYtHandle } from './components/HiddenYtAudioEngine';
 import { HomeView } from './components/HomeView';
 import { LibraryView } from './components/LibraryView';
 import { MiniPlayer } from './components/MiniPlayer';
@@ -31,14 +31,25 @@ import { QueuePanel } from './components/QueueDrawer';
 import { SearchView } from './components/SearchView';
 import { SignalTelemetryModal } from './components/SignalTelemetryModal';
 import { SleepTimerModal } from './components/SleepTimerModal';
+import { SpotifyConnectModal } from './components/SpotifyConnectModal';
 import { SrnLogo } from './components/SrnLogo';
+import { TrackActionModal } from './components/TrackActionModal';
 import { UserProfile, WelcomeLoginPage, saveProfileToRegistry } from './components/WelcomeLoginPage';
 import { YtMusicView } from './components/YtMusicView';
 import { fetchRealLyricsForTrack } from './services/lyricsService';
 import { submitListenBrainz } from './services/listenBrainz';
 import {
+  SpotifyImportedPlaylist,
+  SpotifySession,
+  completeSpotifyPkceCallbackIfPresent,
+  loadSpotifySession,
+  saveSpotifySession,
+  syncSpotifyAccountLibrary,
+} from './services/spotifyService';
+import {
   fetchSmartShuffleRecommendations,
   prefetchTrackStream,
+  resolveAlternateTrackSource,
   resolveAlternateTrackStream,
   resolveTrackStreamUrl,
 } from './services/ytMusicCatalog';
@@ -137,7 +148,6 @@ export function App() {
   const [queueDrawerOpen, setQueueDrawerOpen] = useState(false);
   const [telemetryOpen, setTelemetryOpen] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [autoInkPalette, setAutoInkPalette] = useState<InkPalette>(DEFAULT_INK);
 
   const [ytHubConnected, setYtHubConnected] = useState<boolean>(() => {
@@ -149,7 +159,11 @@ export function App() {
       return true;
     }
   });
-  const [ytEmbedTarget, setYtEmbedTarget] = useState<{ videoId: string; title: string } | null>(null);
+  const hiddenYtRef = useRef<HiddenYtHandle | null>(null);
+  const usingHiddenYtRef = useRef(false);
+  const [actionModalTrack, setActionModalTrack] = useState<Track | null>(null);
+  const [spotifyModalOpen, setSpotifyModalOpen] = useState(false);
+  const [spotifySession, setSpotifySession] = useState<SpotifySession | null>(() => loadSpotifySession());
   const [onlineTracksMap, setOnlineTracksMap] = useState<Record<string, Track>>(() =>
     loadSavedOnlineTracks()
   );
@@ -286,7 +300,11 @@ export function App() {
 
     const safeIdx = Math.max(0, Math.min(q.length - 1, idx >= 0 ? idx : 0));
     const activeId = q[safeIdx] ?? null;
-    const livePos = dspPipeline.hasActiveSource() ? dspPipeline.getCurrentTime() : curTime;
+    const livePos = usingHiddenYtRef.current
+      ? hiddenYtRef.current?.getCurrentTime() ?? curTime
+      : dspPipeline.hasActiveSource()
+      ? dspPipeline.getCurrentTime()
+      : curTime;
     const savedPos =
       typeof explicitTime === 'number' && Number.isFinite(explicitTime)
         ? Math.max(0, explicitTime)
@@ -306,15 +324,21 @@ export function App() {
 
   const handleOpenCustomisation = useCallback(() => setCustomDrawerOpen(true), []);
 
-  const showToast = useCallback((msg: string) => {
-    setToastMsg(msg);
-  }, []);
+  // Top header overlap toast banner intentionally removed per UI spec
+  const showToast = useCallback((_msg: string) => {}, []);
 
+  // Pre-warm Web Audio API context on earliest user interaction to eliminate Play delay
   useEffect(() => {
-    if (!toastMsg) return;
-    const timer = setTimeout(() => setToastMsg(null), 3200);
-    return () => clearTimeout(timer);
-  }, [toastMsg]);
+    const warm = () => {
+      dspPipeline.warmUp();
+    };
+    window.addEventListener('pointerdown', warm, { once: true, passive: true });
+    window.addEventListener('keydown', warm, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', warm);
+      window.removeEventListener('keydown', warm);
+    };
+  }, []);
 
   // Apply initial DSP settings on mount
   useEffect(() => {
@@ -326,6 +350,8 @@ export function App() {
     dspPipeline.setSpatialEnabled(settings.spatialEnabled);
     dspPipeline.setVolume(settings.volume, settings.muted);
     dspPipeline.setPlaybackRate(settings.playbackRate, settings.preservesPitch);
+    hiddenYtRef.current?.setVolume(settings.volume, settings.muted);
+    hiddenYtRef.current?.setPlaybackRate(settings.playbackRate);
   }, []);
 
   // Sleep Timer deadline watcher
@@ -482,9 +508,11 @@ export function App() {
       saveSettings(next);
       if (patch.volume !== undefined || patch.muted !== undefined) {
         dspPipeline.setVolume(next.volume, next.muted);
+        hiddenYtRef.current?.setVolume(next.volume, next.muted);
       }
       if (patch.playbackRate !== undefined || patch.preservesPitch !== undefined) {
         dspPipeline.setPlaybackRate(next.playbackRate, next.preservesPitch);
+        hiddenYtRef.current?.setPlaybackRate(next.playbackRate);
       }
       return next;
     });
@@ -617,7 +645,6 @@ export function App() {
       setDuration(track.duration);
       setIsPlaying(true);
       setIsBuffering(!track.audioUrl || !track.audioUrl.startsWith('blob:'));
-      setYtEmbedTarget(null);
       persistCurrentPlaybackState(seekAfterLoad ?? 0);
       recordPlaySession(track.id, 0, true);
 
@@ -636,22 +663,39 @@ export function App() {
         }
       }
 
-      // Clean fallback to embedded YT stream only if direct audio extractors are unavailable on this network
+      // Clean hidden background YT audio fallback if direct audio extractors are unavailable on this network
       if (!resolvedUrl && track.ytVideoId) {
         if (isStale()) return;
         setIsBuffering(false);
         dspPipeline.stopAll();
-        setYtEmbedTarget({
-          videoId: track.ytVideoId,
-          title: `${track.title} — ${track.artist}`,
-        });
+        usingHiddenYtRef.current = true;
+        hiddenYtRef.current?.setVolume(cfg.volume, cfg.muted);
+        hiddenYtRef.current?.setPlaybackRate(cfg.playbackRate);
+        hiddenYtRef.current?.loadVideo(track.ytVideoId, seekAfterLoad ?? 0);
         return;
       }
 
       if (!resolvedUrl) {
         if (isStale()) return;
-        resolvedUrl = (await resolveAlternateTrackStream(track, controller.signal)) ?? '';
+        const alt = await resolveAlternateTrackSource(track, controller.signal);
         if (isStale()) return;
+        if (alt?.audioUrl) {
+          resolvedUrl = alt.audioUrl;
+          const updatedTrack = { ...track, audioUrl: alt.audioUrl, ytVideoId: alt.ytVideoId ?? track.ytVideoId };
+          setOnlineTracksMap((prev) => ({ ...prev, [track.id]: updatedTrack }));
+          stateRef.current.tracksById[track.id] = updatedTrack;
+        } else if (alt?.ytVideoId) {
+          setIsBuffering(false);
+          dspPipeline.stopAll();
+          usingHiddenYtRef.current = true;
+          const updatedTrack = { ...track, ytVideoId: alt.ytVideoId };
+          setOnlineTracksMap((prev) => ({ ...prev, [track.id]: updatedTrack }));
+          stateRef.current.tracksById[track.id] = updatedTrack;
+          hiddenYtRef.current?.setVolume(cfg.volume, cfg.muted);
+          hiddenYtRef.current?.setPlaybackRate(cfg.playbackRate);
+          hiddenYtRef.current?.loadVideo(alt.ytVideoId, seekAfterLoad ?? 0);
+          return;
+        }
       }
 
       if (!resolvedUrl) {
@@ -664,6 +708,10 @@ export function App() {
         showToast('No playable audio stream available for this track');
         return;
       }
+
+      // Stop hidden YT player before playing direct Web Audio DSP track
+      usingHiddenYtRef.current = false;
+      hiddenYtRef.current?.stop();
 
       try {
         if (useCrossfade && cfg.automixEnabled) {
@@ -679,7 +727,7 @@ export function App() {
         }
       } catch {
         if (isStale()) return;
-        // Try alternate multi-provider stream URL before giving up on track
+        // Try alternate multi-provider stream URL before falling back to hidden YT
         const alternateUrl = await resolveAlternateTrackStream(track, controller.signal);
         if (isStale()) return;
         if (alternateUrl) {
@@ -702,10 +750,8 @@ export function App() {
         if (track.ytVideoId) {
           setIsBuffering(false);
           dspPipeline.stopAll();
-          setYtEmbedTarget({
-            videoId: track.ytVideoId,
-            title: `${track.title} — ${track.artist}`,
-          });
+          usingHiddenYtRef.current = true;
+          hiddenYtRef.current?.loadVideo(track.ytVideoId, seekAfterLoad ?? 0);
           return;
         }
         setIsBuffering(false);
@@ -1059,8 +1105,15 @@ export function App() {
       if (queueIds.length > 0) await playAtQueueIndex(0);
       return;
     }
-    if (currentTrack.ytVideoId && !currentTrack.audioUrl) {
-      setIsPlaying((p) => !p);
+    if (usingHiddenYtRef.current && currentTrack.ytVideoId && !currentTrack.audioUrl) {
+      if (isPlaying) {
+        hiddenYtRef.current?.pause();
+        setIsPlaying(false);
+        persistCurrentPlaybackState();
+      } else {
+        hiddenYtRef.current?.play();
+        setIsPlaying(true);
+      }
       return;
     }
     if (isPlaying) {
@@ -1078,21 +1131,6 @@ export function App() {
     }
   }, [currentIndex, currentTrack, isPlaying, persistCurrentPlaybackState, playAtQueueIndex, queueIds.length]);
 
-  // Smooth progress ticker for embedded YouTube Music tracks
-  useEffect(() => {
-    if (!isPlaying || !currentTrack?.ytVideoId) return;
-    const timer = setInterval(() => {
-      setCurrentTime((prev) => {
-        if (prev + 0.5 >= duration) {
-          advanceNext(false, false);
-          return 0;
-        }
-        return prev + 0.5;
-      });
-    }, 500);
-    return () => clearInterval(timer);
-  }, [isPlaying, currentTrack?.ytVideoId, duration, advanceNext]);
-
   const handleConnectYtMusic = useCallback(() => {
     setYtHubConnected(true);
     try {
@@ -1103,7 +1141,8 @@ export function App() {
 
   const handleDisconnectYtMusic = useCallback(() => {
     setYtHubConnected(false);
-    setYtEmbedTarget(null);
+    usingHiddenYtRef.current = false;
+    hiddenYtRef.current?.stop();
     try {
       localStorage.setItem('srn_yt_connected', 'false');
     } catch {}
@@ -1720,6 +1759,124 @@ export function App() {
     [showToast]
   );
 
+  const handleCreatePlaylistAndAddTrack = useCallback(
+    (name: string, track: Track) => {
+      setOnlineTracksMap((prev) => ({ ...prev, [track.id]: track }));
+      stateRef.current.tracksById = { ...stateRef.current.tracksById, [track.id]: track };
+      const saved = loadSavedOnlineTracks();
+      saved[track.id] = track;
+      saveSavedOnlineTracks(saved);
+      const pl: Playlist = {
+        id: `pl-${safeUuid()}`,
+        name,
+        trackIds: [track.id],
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      setPlaylists((prev) => {
+        const next = [...prev, pl];
+        void saveAllPlaylists(next).catch(() => {});
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleSpotifyImportComplete = useCallback((playlistName: string, importedTracks: Track[]) => {
+    if (importedTracks.length === 0) return;
+    const mapEntries: Record<string, Track> = {};
+    for (const t of importedTracks) mapEntries[t.id] = t;
+    setOnlineTracksMap((prev) => ({ ...prev, ...mapEntries }));
+    stateRef.current.tracksById = { ...stateRef.current.tracksById, ...mapEntries };
+    const saved = loadSavedOnlineTracks();
+    for (const t of importedTracks) saved[t.id] = t;
+    saveSavedOnlineTracks(saved);
+
+    const newPlaylist: Playlist = {
+      id: `pl-${safeUuid()}`,
+      name: playlistName,
+      trackIds: importedTracks.map((t) => t.id),
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    setPlaylists((prev) => {
+      const next = [newPlaylist, ...prev];
+      void saveAllPlaylists(next).catch(() => {});
+      return next;
+    });
+    setActiveTab('library');
+  }, []);
+
+  const handleSpotifyAccountSyncComplete = useCallback(
+    (likedTracks: Track[], importedPlaylists: SpotifyImportedPlaylist[]) => {
+      const allIncoming = [...likedTracks, ...importedPlaylists.flatMap((p) => p.tracks)];
+      if (allIncoming.length > 0) {
+        const mapEntries: Record<string, Track> = {};
+        for (const t of allIncoming) mapEntries[t.id] = t;
+        setOnlineTracksMap((prev) => ({ ...prev, ...mapEntries }));
+        stateRef.current.tracksById = { ...stateRef.current.tracksById, ...mapEntries };
+        const saved = loadSavedOnlineTracks();
+        for (const t of allIncoming) saved[t.id] = t;
+        saveSavedOnlineTracks(saved);
+      }
+
+      if (likedTracks.length > 0) {
+        setFavoriteIds((prev) => {
+          const next = Array.from(new Set([...likedTracks.map((t) => t.id), ...prev]));
+          saveFavorites(next);
+          return next;
+        });
+      }
+
+      if (importedPlaylists.length > 0) {
+        setPlaylists((prev) => {
+          const existingIds = new Set(prev.map((p) => p.id));
+          const created = importedPlaylists
+            .filter((ip) => !existingIds.has(ip.id))
+            .map((ip) => ({
+              id: ip.id,
+              name: ip.name,
+              trackIds: ip.tracks.map((t) => t.id),
+              createdAt: Date.now(),
+              updatedAt: Date.now(),
+            }));
+          const updatedExisting = prev.map((p) => {
+            const match = importedPlaylists.find((ip) => ip.id === p.id);
+            if (!match) return p;
+            return {
+              ...p,
+              trackIds: Array.from(new Set([...p.trackIds, ...match.tracks.map((t) => t.id)])),
+              updatedAt: Date.now(),
+            };
+          });
+          const next = [...created, ...updatedExisting];
+          void saveAllPlaylists(next).catch(() => {});
+          return next;
+        });
+      }
+      setActiveTab('library');
+    },
+    []
+  );
+
+  // Handle Spotify OAuth PKCE redirect callback cleanly on boot
+  useEffect(() => {
+    void completeSpotifyPkceCallbackIfPresent().then((sess) => {
+      if (!sess) return;
+      setSpotifySession(sess);
+      void syncSpotifyAccountLibrary(sess)
+        .then((res) => {
+          handleSpotifyAccountSyncComplete(res.likedTracks, res.playlists);
+        })
+        .catch(() => {});
+    });
+  }, [handleSpotifyAccountSyncComplete]);
+
+  const handleDisconnectSpotify = useCallback(() => {
+    saveSpotifySession(null);
+    setSpotifySession(null);
+  }, []);
+
   const handleRemoveTrackFromPlaylist = useCallback((playlistId: string, trackId: string) => {
     setPlaylists((prev) => {
       const next = prev.map((p) =>
@@ -1896,6 +2053,14 @@ export function App() {
   );
 
   const handleGoBack = useCallback((): boolean => {
+    if (actionModalTrack) {
+      setActionModalTrack(null);
+      return true;
+    }
+    if (spotifyModalOpen) {
+      setSpotifyModalOpen(false);
+      return true;
+    }
     if (accountMenuOpen) {
       setAccountMenuOpen(false);
       return true;
@@ -1953,6 +2118,8 @@ export function App() {
     queueDrawerOpen,
     sleepModalOpen,
     telemetryOpen,
+    actionModalTrack,
+    spotifyModalOpen,
     userProfile,
   ]);
 
@@ -2036,11 +2203,17 @@ export function App() {
   }, [advanceNext]);
 
   const handleSeekTrack = useCallback((t: number) => {
-    dspPipeline.seek(t);
+    if (usingHiddenYtRef.current) {
+      hiddenYtRef.current?.seekTo(t);
+    } else {
+      dspPipeline.seek(t);
+    }
     stateRef.current.currentTime = t;
     setCurrentTime(t);
     persistCurrentPlaybackState(t);
-    const dur = dspPipeline.getDuration() || stateRef.current.duration;
+    const dur = usingHiddenYtRef.current
+      ? hiddenYtRef.current?.getDuration() || stateRef.current.duration
+      : dspPipeline.getDuration() || stateRef.current.duration;
     const nativeBridge = (
       window as unknown as {
         SrnNative?: {
@@ -2115,7 +2288,8 @@ export function App() {
       if (q.length > 0) await playAtQueueIndex(0);
       return;
     }
-    if (active.ytVideoId && !active.audioUrl) {
+    if (usingHiddenYtRef.current && active.ytVideoId && !active.audioUrl) {
+      hiddenYtRef.current?.play();
       setIsPlaying(true);
       return;
     }
@@ -2129,6 +2303,9 @@ export function App() {
   }, [playAtQueueIndex]);
 
   const handleExplicitPause = useCallback(() => {
+    if (usingHiddenYtRef.current) {
+      hiddenYtRef.current?.pause();
+    }
     dspPipeline.pause();
     setIsPlaying(false);
     persistCurrentPlaybackState();
@@ -2501,6 +2678,16 @@ export function App() {
           </button>
 
           <button
+            onClick={() => setSpotifyModalOpen(true)}
+            className="flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold bg-[#1DB954]/15 hover:bg-[#1DB954]/25 text-[#1DB954] transition"
+          >
+            <span className="flex items-center gap-2">
+              <Disc3 className="w-4 h-4" />
+              <span>{spotifySession ? `Spotify: ${spotifySession.displayName}` : 'Connect Spotify'}</span>
+            </span>
+          </button>
+
+          <button
             onClick={() => setTelemetryOpen(true)}
             className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold bg-zinc-500/10 hover:bg-zinc-500/15 transition"
           >
@@ -2677,6 +2864,21 @@ export function App() {
                     <span>Manage accounts &amp; Pass</span>
                   </button>
                   <button
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      setSpotifyModalOpen(true);
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
+                  >
+                    <span className="flex items-center gap-3">
+                      <Disc3 className="w-4 h-4 text-[#1DB954]" />
+                      <span>Connect Spotify</span>
+                    </span>
+                    <span className="text-[11px] text-[#1DB954] font-bold truncate max-w-[96px]">
+                      {spotifySession ? spotifySession.displayName : 'Sync'}
+                    </span>
+                  </button>
+                  <button
                     onClick={() => setAccountMenuView('catalogue')}
                     className="w-full flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
                   >
@@ -2813,37 +3015,6 @@ export function App() {
       {/* Main Content Area */}
       <main className="relative z-10 flex-1 min-w-0 px-3.5 sm:px-8 pt-4 lg:pt-6 pb-40 lg:pb-28">
         <div key={activeTab} className="max-w-6xl mx-auto space-y-6 srn-tab-enter">
-          {ytEmbedTarget && (
-            <div className="rounded-2xl overflow-hidden border border-rose-500/30 bg-black/85 shadow-xl text-white">
-              <div className="px-4 py-2 bg-rose-600/20 border-b border-white/10 flex items-center justify-between text-xs">
-                <div className="flex items-center gap-2 font-bold text-rose-200 truncate">
-                  <Youtube className="w-4 h-4 text-rose-400 shrink-0" />
-                  <span className="truncate">Streaming Full Track: {ytEmbedTarget.title}</span>
-                </div>
-                <button
-                  onClick={() => setYtEmbedTarget(null)}
-                  className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-semibold"
-                >
-                  Hide Video
-                </button>
-              </div>
-              <iframe
-                key={ytEmbedTarget.videoId}
-                title="YouTube Music Full Stream"
-                className="w-full h-48 sm:h-56"
-                src={
-                  ytEmbedTarget.videoId.startsWith('SEARCH:')
-                    ? `https://www.youtube.com/embed?listType=search&list=${encodeURIComponent(
-                        ytEmbedTarget.videoId.replace('SEARCH:', '') + ' official audio'
-                      )}&autoplay=1`
-                    : `https://www.youtube.com/embed/${ytEmbedTarget.videoId}?autoplay=1&rel=0`
-                }
-                allow="autoplay; encrypted-media"
-                allowFullScreen
-              />
-            </div>
-          )}
-
           {activeTab === 'home' && (
             <HomeView
               tracks={tracks}
@@ -2870,6 +3041,7 @@ export function App() {
               registerBackHandler={registerSubViewBack}
               onNotify={showToast}
               onDownloadTrack={handleDownloadSong}
+              onOpenTrackMenu={setActionModalTrack}
               userName={userProfile?.name}
               favoriteArtists={settings.favoriteArtists}
             />
@@ -2887,6 +3059,7 @@ export function App() {
               onShuffleOnlineTracks={handleShuffleOnlineTracks}
               onAddOnlineTrackToQueue={handleAddOnlineTrackToQueue}
               onToggleLike={handleToggleLike}
+              onOpenTrackMenu={setActionModalTrack}
               registerBackHandler={registerSubViewBack}
             />
           )}
@@ -2912,6 +3085,7 @@ export function App() {
               onAddTrackToPlaylist={handleAddTrackToPlaylist}
               onAddOnlineTrackToPlaylist={handleAddOnlineTrackToPlaylist}
               onCreatePlaylist={handleCreatePlaylist}
+              onOpenTrackMenu={setActionModalTrack}
               onDownloadTrack={handleDownloadSong}
               onRemoveSearchHistory={handleRemoveSearchHistory}
               onClearSearchHistory={handleClearSearchHistory}
@@ -2943,6 +3117,8 @@ export function App() {
               onCreateFolder={handleCreateFolder}
               onDeleteFolder={handleDeleteFolder}
               onAddTrackToFolder={handleAddTrackToFolder}
+              onOpenSpotifyConnect={() => setSpotifyModalOpen(true)}
+              spotifyUserName={spotifySession?.displayName ?? null}
             />
           )}
 
@@ -2961,10 +3137,7 @@ export function App() {
               onTogglePlay={handleTogglePlay}
               onPrev={handlePrev}
               onNext={() => advanceNext(settings.automixEnabled, true)}
-              onSeek={(t) => {
-                dspPipeline.seek(t);
-                setCurrentTime(t);
-              }}
+              onSeek={handleSeekTrack}
               onUpdateSettings={updateSettings}
             />
           )}
@@ -3181,15 +3354,84 @@ export function App() {
         automixDuration={settings.automixDuration}
       />
 
-      {/* Toast Notification (Respects safe-area-inset-top & punch-hole/Dynamic Island) */}
-      {toastMsg && (
-        <div className="fixed top-[max(4rem,calc(env(safe-area-inset-top)+1rem))] left-3.5 right-3.5 sm:left-auto sm:right-5 sm:max-w-sm ml-auto z-50 flex items-center justify-between gap-2 px-4 py-2.5 rounded-2xl bg-zinc-900/95 text-white border border-white/15 shadow-2xl backdrop-blur-xl text-xs font-medium srn-toast-in">
-          <span>{toastMsg}</span>
-          <button onClick={() => setToastMsg(null)} className="opacity-60 hover:opacity-100">
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
+      {/* Persistent Hidden Background YouTube Audio Engine (Pre-initialized on boot, zero visible video box) */}
+      <HiddenYtAudioEngine
+        ref={hiddenYtRef}
+        onTimeUpdate={(t, d) => {
+          if (!usingHiddenYtRef.current) return;
+          stateRef.current.currentTime = t;
+          setCurrentTime(t);
+          if (d > 0 && Number.isFinite(d)) setDuration(d);
+          const nowMsTick = Date.now();
+          if (nowMsTick - lastPlaybackSaveRef.current >= 2000) {
+            lastPlaybackSaveRef.current = nowMsTick;
+            persistCurrentPlaybackState(t);
+          }
+        }}
+        onStateChange={(st) => {
+          if (!usingHiddenYtRef.current) return;
+          if (st === 'playing') {
+            setIsBuffering(false);
+            setIsPlaying(true);
+          } else if (st === 'paused') {
+            setIsBuffering(false);
+            setIsPlaying(false);
+          } else if (st === 'buffering') {
+            setIsBuffering(true);
+          }
+        }}
+        onEnded={() => {
+          if (!usingHiddenYtRef.current) return;
+          setIsBuffering(false);
+          advanceNext(false, false);
+        }}
+        onError={() => {
+          if (!usingHiddenYtRef.current) return;
+          setIsBuffering(false);
+          const { queueIds: q, currentIndex: idx } = stateRef.current;
+          if (idx >= 0 && idx + 1 < q.length) {
+            void playAtQueueIndex(idx + 1, false, undefined, 1);
+          } else {
+            setIsPlaying(false);
+          }
+        }}
+      />
+
+      {/* Unified Three-Dot Action Sheet & Add-to-Playlist Modal */}
+      <TrackActionModal
+        track={actionModalTrack}
+        playlists={playlists}
+        isLiked={actionModalTrack ? favoriteIds.includes(actionModalTrack.id) : false}
+        onClose={() => setActionModalTrack(null)}
+        onPlayNow={(t) => {
+          if (t.audioUrl.startsWith('http') || t.ytVideoId || t.id.startsWith('spotify-')) {
+            handlePlayOnlineTrack(t);
+          } else {
+            handlePlayTrack(t.id);
+          }
+        }}
+        onAddToQueue={(t) => {
+          if (t.audioUrl.startsWith('http') || t.ytVideoId || t.id.startsWith('spotify-')) {
+            handleAddOnlineTrackToQueue(t);
+          } else {
+            handleAddToQueue(t.id);
+          }
+        }}
+        onToggleLike={handleToggleLike}
+        onAddToPlaylist={handleAddOnlineTrackToPlaylist}
+        onCreatePlaylistAndAdd={handleCreatePlaylistAndAddTrack}
+        onDownloadTrack={handleDownloadSong}
+      />
+
+      {/* Spotify OAuth PKCE & Playlist URL Import Modal */}
+      <SpotifyConnectModal
+        isOpen={spotifyModalOpen}
+        session={spotifySession}
+        onClose={() => setSpotifyModalOpen(false)}
+        onDisconnect={handleDisconnectSpotify}
+        onImportComplete={handleSpotifyImportComplete}
+        onAccountSyncComplete={handleSpotifyAccountSyncComplete}
+      />
     </div>
   );
 }
