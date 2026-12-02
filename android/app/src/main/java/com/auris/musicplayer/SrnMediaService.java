@@ -37,9 +37,9 @@ public class SrnMediaService extends Service {
     private NotificationManager notificationManager;
     private final ExecutorService imageExecutor = Executors.newSingleThreadExecutor();
 
-    private String currentTitle = "SNR";
+    private String currentTitle = "SRN";
     private String currentArtist = "";
-    private String currentAlbum = "SNR";
+    private String currentAlbum = "SRN";
     private String currentCoverUrl = "";
     private Bitmap currentBitmap = null;
     private boolean currentPlaying = false;
@@ -59,10 +59,10 @@ public class SrnMediaService extends Service {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && notificationManager != null) {
             NotificationChannel channel = new NotificationChannel(
                 CHANNEL_ID,
-                "SNR Music Playback",
+                "SRN Music Playback",
                 NotificationManager.IMPORTANCE_LOW
             );
-            channel.setDescription("Lock screen and notification media controls for SNR");
+            channel.setDescription("Lock screen and notification media controls for SRN");
             channel.setShowBadge(false);
             channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             notificationManager.createNotificationChannel(channel);
@@ -70,7 +70,7 @@ public class SrnMediaService extends Service {
     }
 
     private void initMediaSession() {
-        mediaSession = new MediaSession(this, "SNRMediaSession");
+        mediaSession = new MediaSession(this, "SRNMediaSession");
         mediaSession.setCallback(new MediaSession.Callback() {
             @Override
             public void onPlay() {

@@ -105,9 +105,9 @@ public class MainActivity extends BridgeActivity {
     ) {
         Intent svc = new Intent(this, SrnMediaService.class);
         svc.setAction(SrnMediaService.ACTION_UPDATE);
-        svc.putExtra("title", title != null ? title : "SNR");
+        svc.putExtra("title", title != null ? title : "SRN");
         svc.putExtra("artist", artist != null ? artist : "");
-        svc.putExtra("album", album != null ? album : "SNR");
+        svc.putExtra("album", album != null ? album : "SRN");
         svc.putExtra("coverUrl", coverUrl != null ? coverUrl : "");
         svc.putExtra("isPlaying", isPlaying);
         svc.putExtra("positionMs", Math.max(0L, positionMs));

@@ -863,7 +863,7 @@ export function App() {
             nativeBridge.updateMediaSession(
               activeTrack.title,
               activeTrack.artist,
-              activeTrack.album || 'SNR',
+              activeTrack.album || 'SRN',
               resolvedMediaArtworkRef.current || activeTrack.coverUrl || '',
               stateRef.current.isPlaying,
               Math.round(Math.max(0, time) * 1000),
@@ -1956,7 +1956,7 @@ export function App() {
       nativeBridge.updateMediaSession(
         activeTrack.title,
         activeTrack.artist,
-        activeTrack.album || 'SNR',
+        activeTrack.album || 'SRN',
         resolvedMediaArtworkRef.current || activeTrack.coverUrl || '',
         stateRef.current.isPlaying,
         Math.round(Math.max(0, t) * 1000),
@@ -2085,7 +2085,7 @@ export function App() {
         nativeBridge.updateMediaSession(
           currentTrack.title,
           currentTrack.artist,
-          currentTrack.album || 'SNR - Web Audio Player',
+          currentTrack.album || 'SRN - Web Audio Player',
           artworkSrc || '',
           isPlaying,
           Math.round(Math.max(0, pos) * 1000),
