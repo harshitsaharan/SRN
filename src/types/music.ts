@@ -83,6 +83,12 @@ export type RepeatMode = 'off' | 'all' | 'one';
 
 export type ThemeMode = 'dark' | 'light' | 'oled';
 
+export type GlassStyle = 'liquid' | 'frosted';
+
+export type AudioQualityTier = 'studio' | 'high' | 'saver';
+
+export type DataNetworkMode = 'wifi' | 'cellular';
+
 export type NavTab = 'home' | 'ytmusic' | 'search' | 'library' | 'classipod';
 
 export type ShelfId = 'flow' | 'quickPicks' | 'recent' | 'stats';
@@ -111,6 +117,10 @@ export interface FlowTrackStats {
 
 export interface AppSettings {
   theme: ThemeMode;
+  glassStyle: GlassStyle;
+  audioQuality: AudioQualityTier;
+  dataNetworkMode: DataNetworkMode;
+  favoriteArtists: string[];
   inkMode: 'auto' | 'manual';
   manualInk: ManualInkColors;
   reducedMotion: boolean;

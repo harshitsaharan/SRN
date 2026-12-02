@@ -136,6 +136,7 @@ interface HomeViewProps {
   registerBackHandler?: (fn: (() => boolean) | null) => void;
   onNotify?: (message: string) => void;
   userName?: string;
+  favoriteArtists?: string[];
 }
 
 export const HomeView: React.FC<HomeViewProps> = React.memo(({
@@ -157,6 +158,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   registerBackHandler,
   onNotify,
   userName,
+  favoriteArtists = [],
 }) => {
   const [trendingTracks, setTrendingTracks] = useState<Track[]>([]);
   const [trendingLoading, setTrendingLoading] = useState(true);
@@ -186,10 +188,30 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
     return () => registerBackHandler(null);
   }, [selectedArtist, registerBackHandler]);
 
+  const orderedArtists = useMemo(() => {
+    const merged = [...favoriteArtists, ...SPOTLIGHT_ARTISTS];
+    const seen = new Set<string>();
+    const list: { name: string; picked: boolean }[] = [];
+    for (const a of merged) {
+      const key = a.trim().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      list.push({
+        name: a.trim(),
+        picked: favoriteArtists.some((f) => f.toLowerCase() === key),
+      });
+    }
+    return list;
+  }, [favoriteArtists]);
+
   useEffect(() => {
     let active = true;
     setTrendingLoading(true);
-    searchOnlineCatalogPage('Trending Bollywood Punjabi Hits', 1)
+    const seedQuery =
+      favoriteArtists.length > 0
+        ? `${favoriteArtists.slice(0, 2).join(' ')} Hits`
+        : 'Trending Bollywood Punjabi Hits';
+    searchOnlineCatalogPage(seedQuery, 1)
       .then((res) => {
         if (!active) return;
         setTrendingTracks(res.tracks.slice(0, 24));
@@ -200,7 +222,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
     return () => {
       active = false;
     };
-  }, []);
+  }, [favoriteArtists.join('|')]);
 
   const { totalPlays, totalMinutes } = useMemo(() => {
     let plays = 0;
@@ -743,18 +765,31 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         </div>
       </section>
 
-      {/* Top Artists Pills */}
+      {/* Top Artists Pills (Your Picked Artists First) */}
       <section className="space-y-2.5">
-        <h2 className="text-lg font-extrabold tracking-tight">Top Artists</h2>
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-extrabold tracking-tight">
+            {favoriteArtists.length > 0 ? 'Your Artists & Spotlight' : 'Top Artists'}
+          </h2>
+        </div>
         <div className="flex gap-2 overflow-x-auto pb-1">
-          {SPOTLIGHT_ARTISTS.map((artist) => (
+          {orderedArtists.map((artist) => (
             <button
-              key={artist}
-              onClick={() => void handleOpenSpotlightArtist(artist)}
-              className={`shrink-0 inline-flex items-center gap-2 px-3.5 py-2 rounded-full border text-xs font-semibold transition ${cardBg}`}
+              key={artist.name}
+              onClick={() => void handleOpenSpotlightArtist(artist.name)}
+              className={`shrink-0 inline-flex items-center gap-2 px-3.5 py-2 rounded-full border text-xs font-semibold transition ${
+                artist.picked
+                  ? 'border-[var(--ink-primary)]/50 bg-[var(--ink-primary)]/15'
+                  : cardBg
+              }`}
             >
               <User className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
-              {artist}
+              <span>{artist.name}</span>
+              {artist.picked && (
+                <span className="text-[9px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-[var(--ink-primary)] text-[var(--ink-on-primary)]">
+                  Pick
+                </span>
+              )}
             </button>
           ))}
         </div>

@@ -1676,13 +1676,25 @@ export function App() {
       try {
         localStorage.setItem('srn_user_profile_v1', JSON.stringify(profile));
       } catch {}
+      const tier = profile.audioQuality ?? stateRef.current.settings.audioQuality;
+      const qualityPatch =
+        tier === 'studio'
+          ? { spatialEnabled: true, loudnessNormalization: true }
+          : tier === 'high'
+          ? { spatialEnabled: false, loudnessNormalization: true }
+          : { spatialEnabled: false, loudnessNormalization: false };
       updateSettings({
-        inkMode: 'manual',
+        inkMode: profile.inkMode ?? 'auto',
+        glassStyle: profile.glassStyle ?? stateRef.current.settings.glassStyle,
+        audioQuality: tier,
+        dataNetworkMode: profile.dataNetworkMode ?? stateRef.current.settings.dataNetworkMode,
+        favoriteArtists: profile.favoriteArtists ?? stateRef.current.settings.favoriteArtists,
         manualInk: {
           accent: profile.accentColor,
           seekbar: profile.accentColor,
           lyrics: profile.accentColor,
         },
+        ...qualityPatch,
       });
       setProfileModalOpen(false);
       showToast(`Welcome to SRN, ${profile.name}!`);
@@ -1799,6 +1811,7 @@ export function App() {
 
   return (
     <div
+      data-glass={settings.glassStyle}
       className={`min-h-screen flex flex-col lg:flex-row ink-transition ${shellBg} ${
         settings.reducedMotion ? 'reduced-motion' : ''
       }`}
@@ -2003,10 +2016,36 @@ export function App() {
                   <div className="text-xs font-bold truncate">
                     {userProfile?.name || 'SRN Listener'}
                   </div>
-                  <div className="text-[10px] text-white/55">SRN Studio Member</div>
+                  <div className="text-[10px] text-white/55 font-mono">
+                    {userProfile?.passCode || 'SRN-STD-26'} • {settings.audioQuality.toUpperCase()}
+                  </div>
                 </div>
               </div>
               <Check className="w-4 h-4 text-white shrink-0" />
+            </div>
+
+            {/* 1-Tap Liquid vs Frosted Glass Switcher */}
+            <div className="p-1 rounded-full bg-white/[0.07] border border-white/10 grid grid-cols-2 gap-1 text-[11px] font-bold">
+              <button
+                onClick={() => updateSettings({ glassStyle: 'liquid' })}
+                className={`py-1.5 rounded-full transition ${
+                  settings.glassStyle === 'liquid'
+                    ? 'bg-white text-black shadow'
+                    : 'text-white/65 hover:text-white'
+                }`}
+              >
+                Liquid Glass
+              </button>
+              <button
+                onClick={() => updateSettings({ glassStyle: 'frosted' })}
+                className={`py-1.5 rounded-full transition ${
+                  settings.glassStyle === 'frosted'
+                    ? 'bg-white text-black shadow'
+                    : 'text-white/65 hover:text-white'
+                }`}
+              >
+                Frosted Glass
+              </button>
             </div>
 
             <div className="space-y-0.5 pt-1 border-t border-white/10 text-xs font-semibold">
@@ -2018,7 +2057,7 @@ export function App() {
                 className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
               >
                 <UserPlus className="w-4 h-4 opacity-80" />
-                <span>Edit / Switch profile name</span>
+                <span>SRN Setup Studio &amp; Pass</span>
               </button>
               <button
                 onClick={() => {
@@ -2150,6 +2189,7 @@ export function App() {
               registerBackHandler={registerSubViewBack}
               onNotify={showToast}
               userName={userProfile?.name}
+              favoriteArtists={settings.favoriteArtists}
             />
           )}
 
@@ -2342,11 +2382,17 @@ export function App() {
         onRetryFetchLyrics={handleRetryFetchLyrics}
       />
 
-      {/* Welcome / Name Login Screen (first open or when editing profile) */}
+      {/* Welcome / SRN Setup Studio Screen (first open or when editing profile) */}
       {(!userProfile || profileModalOpen) && (
         <WelcomeLoginPage
           initialName={userProfile?.name ?? ''}
           initialAccent={userProfile?.accentColor ?? settings.manualInk.accent}
+          initialGlassStyle={settings.glassStyle}
+          initialAudioQuality={settings.audioQuality}
+          initialDataMode={settings.dataNetworkMode}
+          initialInkMode={settings.inkMode}
+          initialFavoriteArtists={settings.favoriteArtists}
+          previewTrack={currentTrack}
           onComplete={handleSaveUserProfile}
           onCancel={userProfile ? () => setProfileModalOpen(false) : undefined}
         />

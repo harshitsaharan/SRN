@@ -6,6 +6,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  Layers,
   Monitor,
   Moon,
   Palette,
@@ -16,7 +17,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { AppSettings, InkPalette, ShelfId, ThemeMode } from '../types/music';
+import { AppSettings, GlassStyle, InkPalette, ShelfId, ThemeMode } from '../types/music';
 
 interface CustomisationDrawerProps {
   isOpen: boolean;
@@ -52,9 +53,7 @@ export const CustomisationDrawer: React.FC<CustomisationDrawerProps> = ({
   const isLight = settings.theme === 'light';
   const surfaceClass = isLight
     ? 'bg-white/95 text-zinc-900 border-zinc-200'
-    : settings.theme === 'oled'
-    ? 'bg-black/95 text-white border-white/15'
-    : 'bg-zinc-950/95 text-white border-white/15';
+    : 'liquid-glass-sheet text-white border-white/15';
   const cardClass = isLight
     ? 'bg-zinc-100/80 border-zinc-200'
     : 'bg-white/[0.05] border-white/10';
@@ -112,6 +111,49 @@ export const CustomisationDrawer: React.FC<CustomisationDrawerProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
+          {/* Glass Material: Liquid Glass vs Frosted Glass */}
+          <div className={`rounded-2xl border p-4 space-y-3 ${cardClass}`}>
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold flex items-center gap-2">
+                <Layers className="w-4 h-4 text-[var(--ink-primary)]" />
+                Glass Material
+              </h3>
+              <span className={`text-[11px] font-semibold capitalize ${mutedText}`}>
+                {settings.glassStyle === 'liquid' ? 'Liquid Glass' : 'Frosted Glass'}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              {(
+                [
+                  {
+                    id: 'liquid' as GlassStyle,
+                    title: 'Liquid Glass',
+                    desc: 'Specular refraction & glowing rim',
+                  },
+                  {
+                    id: 'frosted' as GlassStyle,
+                    title: 'Frosted Glass',
+                    desc: 'Soft satin matte blur',
+                  },
+                ]
+              ).map((g) => {
+                const active = settings.glassStyle === g.id;
+                return (
+                  <button
+                    key={g.id}
+                    onClick={() => onUpdateSettings({ glassStyle: g.id })}
+                    className={`rounded-xl p-3 border text-left transition ${
+                      active ? 'ring-2 ring-[var(--ink-primary)]' : ''
+                    } ${g.id === 'liquid' ? 'srn-preview-liquid' : 'srn-preview-frosted'} text-white`}
+                  >
+                    <div className="text-xs font-bold">{g.title}</div>
+                    <div className="text-[10px] text-white/70 mt-0.5 leading-snug">{g.desc}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Theme Mode */}
           <div className={`rounded-2xl border p-4 space-y-3 ${cardClass}`}>
             <h3 className="text-sm font-semibold">Surface Theme</h3>

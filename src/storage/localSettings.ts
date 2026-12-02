@@ -13,6 +13,10 @@ export const DEFAULT_SHELF_ORDER: ShelfId[] = ['flow', 'quickPicks', 'recent', '
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'oled',
+  glassStyle: 'liquid',
+  audioQuality: 'studio',
+  dataNetworkMode: 'wifi',
+  favoriteArtists: [],
   inkMode: 'auto',
   manualInk: {
     accent: '#fa2d48',
@@ -73,6 +77,9 @@ export function loadSettings(): AppSettings {
         ? parsed.shelfOrder
         : [...DEFAULT_SHELF_ORDER],
     hiddenShelves: Array.isArray(parsed.hiddenShelves) ? parsed.hiddenShelves : [],
+    favoriteArtists: Array.isArray(parsed.favoriteArtists)
+      ? parsed.favoriteArtists.filter((x): x is string => typeof x === 'string')
+      : [],
     eqGains:
       Array.isArray(parsed.eqGains) && parsed.eqGains.length === 10
         ? parsed.eqGains
