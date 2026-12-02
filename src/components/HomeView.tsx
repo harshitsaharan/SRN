@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowDownToLine,
   ArrowLeft,
   ChevronRight,
   Flame,
@@ -134,6 +135,7 @@ interface HomeViewProps {
   onOpenSearch?: () => void;
   registerBackHandler?: (fn: (() => boolean) | null) => void;
   onNotify?: (message: string) => void;
+  onDownloadTrack?: (track: Track) => void;
   userName?: string;
   favoriteArtists?: string[];
 }
@@ -156,6 +158,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   onToggleLike,
   registerBackHandler,
   onNotify,
+  onDownloadTrack,
   userName,
   favoriteArtists = [],
 }) => {
@@ -409,15 +412,27 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                       {track.artist} • {formatTime(track.duration)}
                     </div>
                   </button>
-                  {onAddOnlineTrackToQueue && (
-                    <button
-                      onClick={() => onAddOnlineTrackToQueue(track)}
-                      className="p-2 rounded-xl opacity-65 hover:opacity-100 hover:bg-white/10"
-                      title="Add to Queue"
-                    >
-                      <Plus className="w-4 h-4" />
-                    </button>
-                  )}
+                  <div className="flex items-center gap-1 shrink-0">
+                    {onDownloadTrack && track.audioUrl && (
+                      <button
+                        onClick={() => onDownloadTrack(track)}
+                        className="p-2 rounded-xl opacity-65 hover:opacity-100 hover:bg-white/10"
+                        title="Download Song to Device"
+                        aria-label={`Download ${track.title}`}
+                      >
+                        <ArrowDownToLine className="w-4 h-4" />
+                      </button>
+                    )}
+                    {onAddOnlineTrackToQueue && (
+                      <button
+                        onClick={() => onAddOnlineTrackToQueue(track)}
+                        className="p-2 rounded-xl opacity-65 hover:opacity-100 hover:bg-white/10"
+                        title="Add to Queue"
+                      >
+                        <Plus className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })}

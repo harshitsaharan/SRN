@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDownToLine,
   ArrowLeft,
   ChevronDown,
   Globe,
@@ -27,6 +28,7 @@ interface SearchViewProps {
   onAddToQueue: (trackId: string) => void;
   onPlayOnlineTrack: (track: Track, contextTracks?: Track[]) => void;
   onAddOnlineTrackToQueue: (track: Track) => void;
+  onDownloadTrack?: (track: Track) => void;
   onRemoveSearchHistory?: (id: string) => void;
   onClearSearchHistory?: () => void;
   registerBackHandler?: (fn: (() => boolean) | null) => void;
@@ -44,6 +46,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
   onAddToQueue,
   onPlayOnlineTrack,
   onAddOnlineTrackToQueue,
+  onDownloadTrack,
   onRemoveSearchHistory,
   onClearSearchHistory,
   registerBackHandler,
@@ -391,13 +394,25 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                         </div>
                       </div>
                     </button>
-                    <button
-                      onClick={() => onAddOnlineTrackToQueue(track)}
-                      className="p-2 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10 shrink-0"
-                      title="Add to Queue"
-                    >
-                      <Plus className="w-4 h-4" />
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {onDownloadTrack && track.audioUrl && (
+                        <button
+                          onClick={() => onDownloadTrack(track)}
+                          className="p-2 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10 shrink-0"
+                          title="Download Song to Device"
+                          aria-label={`Download ${track.title}`}
+                        >
+                          <ArrowDownToLine className="w-4 h-4" />
+                        </button>
+                      )}
+                      <button
+                        onClick={() => onAddOnlineTrackToQueue(track)}
+                        className="p-2 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10 shrink-0"
+                        title="Add to Queue"
+                      >
+                        <Plus className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 ))}
 

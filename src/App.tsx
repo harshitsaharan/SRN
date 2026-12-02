@@ -77,6 +77,7 @@ import { isLikelyAiTrack } from './utils/aiBadge';
 import { extractInkPaletteFromCover, generateProceduralCover } from './utils/artworkEngine';
 import { parseLocalAudioFile } from './utils/audioMetadata';
 import { parseLrc } from './utils/lrcParser';
+import { downloadSongToDevice } from './utils/songDownloader';
 
 const DEFAULT_INK: InkPalette = {
   primary: '#ff375f',
@@ -1619,6 +1620,15 @@ export function App() {
     [showToast]
   );
 
+  const handleDownloadSong = useCallback(
+    async (track: Track) => {
+      showToast(`Preparing download for "${track.title}"...`);
+      const res = await downloadSongToDevice(track);
+      showToast(res.message);
+    },
+    [showToast]
+  );
+
   const handleGoBack = useCallback((): boolean => {
     if (accountMenuOpen) {
       setAccountMenuOpen(false);
@@ -2340,6 +2350,7 @@ export function App() {
               onOpenSearch={handleOpenSearchTab}
               registerBackHandler={registerSubViewBack}
               onNotify={showToast}
+              onDownloadTrack={handleDownloadSong}
               userName={userProfile?.name}
               favoriteArtists={settings.favoriteArtists}
             />
@@ -2378,6 +2389,7 @@ export function App() {
                 handlePlayOnlineTrack(track, ctx);
               }}
               onAddOnlineTrackToQueue={handleAddOnlineTrackToQueue}
+              onDownloadTrack={handleDownloadSong}
               onRemoveSearchHistory={handleRemoveSearchHistory}
               onClearSearchHistory={handleClearSearchHistory}
               registerBackHandler={registerSubViewBack}
@@ -2529,6 +2541,7 @@ export function App() {
         onOpenSleepTimer={handleOpenSleepModal}
         sleepTimerActive={sleepDeadlineMs !== null || sleepAfterTrack}
         onShareTrack={handleShareTrack}
+        onDownloadTrack={handleDownloadSong}
         onNotify={showToast}
         lyricsLoading={lyricsLoading}
         onRetryFetchLyrics={handleRetryFetchLyrics}

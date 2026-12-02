@@ -1,6 +1,12 @@
 package com.auris.musicplayer;
 
+import android.app.DownloadManager;
+import android.content.Context;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.Environment;
+import android.webkit.JavascriptInterface;
+import android.webkit.URLUtil;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
@@ -31,14 +37,49 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private boolean enqueueSystemDownload(String url, String fileName, String title) {
+        if (url == null || (!url.startsWith("http://") && !url.startsWith("https://"))) {
+            return false;
+        }
+        try {
+            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            if (dm == null) return false;
+            String safeName = (fileName != null && !fileName.trim().isEmpty())
+                ? fileName.replaceAll("[<>:\"/\\\\|?*\\x00-\\x1F]", "_")
+                : URLUtil.guessFileName(url, null, "audio/mp4");
+            DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
+            req.setTitle((title != null && !title.trim().isEmpty()) ? title : safeName);
+            req.setDescription("Downloading audio to Downloads/SRN");
+            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            req.setAllowedOverMetered(true);
+            req.setAllowedOverRoaming(true);
+            req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "SRN/" + safeName);
+            dm.enqueue(req);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     private void configureWebViewAudio() {
         if (getBridge() != null && getBridge().getWebView() != null) {
-            WebSettings settings = getBridge().getWebView().getSettings();
-            // Allow dual-deck Automix V2 crossfades and continuous Smart Shuffle playback
+            WebView webView = getBridge().getWebView();
+            WebSettings settings = webView.getSettings();
+            // Allow dual-deck Automix V2 crossfades and continuous playlist playback
             settings.setMediaPlaybackRequiresUserGesture(false);
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
             settings.setDomStorageEnabled(true);
             settings.setDatabaseEnabled(true);
+            webView.addJavascriptInterface(new Object() {
+                @JavascriptInterface
+                public boolean downloadTrack(String url, String fileName, String title) {
+                    return enqueueSystemDownload(url, fileName, title);
+                }
+            }, "SrnNative");
+            webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
+                String guessed = URLUtil.guessFileName(url, contentDisposition, mimetype);
+                enqueueSystemDownload(url, guessed, guessed);
+            });
         }
     }
 

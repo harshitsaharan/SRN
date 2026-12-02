@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDownToLine,
   ArrowLeft,
   Ban,
   ChevronRight,
@@ -10,6 +11,7 @@ import {
   Headphones,
   Heart,
   ListMusic,
+  Loader2,
   MessageSquareQuote,
   Mic2,
   Moon,
@@ -70,6 +72,7 @@ interface NowPlayingOverlayProps {
   onOpenSleepTimer?: () => void;
   sleepTimerActive?: boolean;
   onShareTrack?: (track: Track) => void;
+  onDownloadTrack?: (track: Track) => Promise<void> | void;
   onNotify?: (message: string) => void;
   lyricsLoading?: boolean;
   onRetryFetchLyrics?: () => void;
@@ -110,6 +113,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
   onOpenSleepTimer,
   sleepTimerActive = false,
   onShareTrack,
+  onDownloadTrack,
   onNotify,
   lyricsLoading = false,
   onRetryFetchLyrics,
@@ -117,8 +121,19 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
   const [rightPane, setRightPane] = useState<'lyrics' | 'queue'>('lyrics');
   const [mobileSubPane, setMobileSubPane] = useState<'none' | 'lyrics' | 'queue'>('none');
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [heartBurstKey, setHeartBurstKey] = useState(0);
   const lastArtTapRef = useRef<number>(0);
+
+  const handleDownloadNow = async () => {
+    if (!track || !onDownloadTrack || downloading) return;
+    setDownloading(true);
+    try {
+      await onDownloadTrack(track);
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   useEffect(() => {
     if (heartBurstKey === 0) return;
@@ -369,17 +384,34 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 </div>
                 <p className="text-sm text-white/65 truncate font-medium">{track.artist}</p>
               </div>
-              <button
-                onClick={() => onToggleLike(track.id)}
-                className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 active:scale-90 transition shrink-0"
-                title={isLiked ? 'Favorited' : 'Favorite track'}
-                aria-label="Favorite track"
-              >
-                <Heart
-                  className="w-5 h-5"
-                  style={isLiked ? { fill: 'var(--ink-primary)', color: 'var(--ink-primary)' } : undefined}
-                />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {onDownloadTrack && (track.audioUrl || track.isBuiltIn) && (
+                  <button
+                    onClick={() => void handleDownloadNow()}
+                    disabled={downloading}
+                    className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 active:scale-90 transition shrink-0 disabled:opacity-60"
+                    title="Download Song to Device"
+                    aria-label="Download song to device"
+                  >
+                    {downloading ? (
+                      <Loader2 className="w-5 h-5 animate-spin text-[var(--ink-primary)]" />
+                    ) : (
+                      <ArrowDownToLine className="w-5 h-5" />
+                    )}
+                  </button>
+                )}
+                <button
+                  onClick={() => onToggleLike(track.id)}
+                  className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 active:scale-90 transition shrink-0"
+                  title={isLiked ? 'Favorited' : 'Favorite track'}
+                  aria-label="Favorite track"
+                >
+                  <Heart
+                    className="w-5 h-5"
+                    style={isLiked ? { fill: 'var(--ink-primary)', color: 'var(--ink-primary)' } : undefined}
+                  />
+                </button>
+              </div>
             </div>
 
             {/* Live Active Lyric Preview Strip (tap to open full synced lyrics) */}
@@ -652,6 +684,19 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             </div>
 
             <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
+              {onDownloadTrack && (track.audioUrl || track.isBuiltIn) && (
+                <button
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    void handleDownloadNow();
+                  }}
+                  disabled={downloading}
+                  className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.07] hover:bg-white/15 disabled:opacity-60"
+                >
+                  <ArrowDownToLine className="w-4 h-4 text-[var(--ink-primary)]" />
+                  <span>{downloading ? 'Downloading...' : 'Download Song'}</span>
+                </button>
+              )}
               <button
                 onClick={() => void handleCopyLyricQuote()}
                 className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.07] hover:bg-white/15"
