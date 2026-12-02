@@ -3,7 +3,6 @@ import {
   ArrowDownToLine,
   ArrowLeft,
   ChevronRight,
-  Flame,
   LayoutGrid,
   Loader2,
   MoreVertical,
@@ -145,65 +144,6 @@ const MOOD_CHIPS = [
   { id: 'party', label: 'Party', query: 'Badshah Honey Singh Diljit Party Hits' },
   { id: 'sad', label: 'Sad Vibes', query: 'Heartbreak Hindi Sad Songs Best' },
 ];
-
-const STREAK_KEY = 'srn_streak_v1';
-
-interface StreakRecord {
-  days: number;
-  lastDateKey: string;
-}
-
-function getTodayDateKey(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function getYesterdayDateKey(): string {
-  const prev = new Date(Date.now() - 86_400_000);
-  const y = prev.getFullYear();
-  const m = String(prev.getMonth() + 1).padStart(2, '0');
-  const d = String(prev.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function loadAndUpdateStreak(hasActivity: boolean): number {
-  const today = getTodayDateKey();
-  const yesterday = getYesterdayDateKey();
-  let current: StreakRecord = { days: 1, lastDateKey: today };
-  try {
-    const raw = localStorage.getItem(STREAK_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<StreakRecord>;
-      if (parsed.lastDateKey === today && typeof parsed.days === 'number') {
-        current = { days: Math.max(1, parsed.days), lastDateKey: today };
-      } else if (parsed.lastDateKey === yesterday && typeof parsed.days === 'number') {
-        current = {
-          days: hasActivity ? parsed.days + 1 : Math.max(1, parsed.days),
-          lastDateKey: today,
-        };
-      } else if (hasActivity) {
-        current = { days: 1, lastDateKey: today };
-      } else if (typeof parsed.days === 'number') {
-        current = { days: Math.max(1, parsed.days), lastDateKey: parsed.lastDateKey || today };
-      }
-    }
-    localStorage.setItem(STREAK_KEY, JSON.stringify(current));
-  } catch {
-    // Ignore storage restriction
-  }
-  return current.days;
-}
-
-function getTimeGreeting(): string {
-  const hour = new Date().getHours();
-  if (hour < 12) return 'Good Morning';
-  if (hour < 17) return 'Good Afternoon';
-  if (hour < 21) return 'Good Evening';
-  return 'Late Night Session';
-}
 
 interface HomeViewProps {
   tracks: Track[];
@@ -388,26 +328,6 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
       controller.abort();
     };
   }, [followedArtists.length, favoriteArtists.join('|')]);
-
-  const { totalPlays, totalMinutes } = useMemo(() => {
-    let plays = 0;
-    let seconds = 0;
-    for (const s of Object.values(flowStats)) {
-      plays += s.plays;
-      seconds += s.totalSecondsListened;
-    }
-    return {
-      totalPlays: plays,
-      totalMinutes: Math.max(plays > 0 ? 1 : 0, Math.round(seconds / 60)),
-    };
-  }, [flowStats]);
-
-  const streakDays = useMemo(
-    () => loadAndUpdateStreak(Boolean(currentTrackId) || recentIds.length > 0),
-    [currentTrackId, recentIds.length]
-  );
-
-  const greeting = useMemo(() => getTimeGreeting(), []);
 
   const handleLoadStation = async (query: string, label?: string) => {
     homeFetchAbortRef.current?.abort();
@@ -663,7 +583,46 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   }
 
   return (
-    <div className="space-y-6 srn-fade-in">
+    <div className="space-y-6 srn-fade-in -mt-1">
+      {/* Compact Replay & FLOW Shortcut Pills (Matches Screenshot Top Strip) */}
+      <div className="grid grid-cols-2 gap-2.5">
+        <button
+          onClick={handlePlayReplayMix}
+          className={`flex items-center gap-2.5 rounded-xl p-1.5 pr-3 border text-left transition hover:scale-[1.01] active:scale-95 ${
+            isLight
+              ? 'bg-black/[0.04] border-black/10 hover:bg-black/[0.08]'
+              : 'bg-white/[0.09] border-white/[0.08] hover:bg-white/[0.14]'
+          }`}
+        >
+          <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-amber-400 via-orange-500 to-fuchsia-600 flex flex-col items-start justify-end p-1.5 shrink-0 shadow relative overflow-hidden">
+            <Music className="w-2.5 h-2.5 text-white/90 absolute top-1 right-1" />
+            <span className="text-[8px] font-black text-white leading-none">Replay</span>
+          </div>
+          <span className="text-xs font-extrabold truncate">Replay</span>
+        </button>
+
+        <button
+          onClick={onStartFlow}
+          className={`flex items-center gap-2.5 rounded-xl p-1.5 pr-3 border text-left transition hover:scale-[1.01] active:scale-95 ${
+            isLight
+              ? 'bg-black/[0.04] border-black/10 hover:bg-black/[0.08]'
+              : 'bg-white/[0.09] border-white/[0.08] hover:bg-white/[0.14]'
+          }`}
+        >
+          <div
+            className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 shadow"
+            style={{
+              background:
+                'linear-gradient(135deg, #d8d4e8 0%, #f5e1e6 42%, #b8c0e6 100%)',
+            }}
+          >
+            <span className="text-[10px] font-black tracking-wider text-zinc-900">FLOW</span>
+          </div>
+          <span className="text-xs font-extrabold truncate">FLOW</span>
+        </button>
+      </div>
+
+      {/* 1-Click Sign in to Spotify Strip (only when Spotify feed active & disconnected) */}
       {catalogueFeed === 'spotify' && !spotifyConnected && !hideSignInPrompt && (
         <div
           className={`flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 border ${
@@ -697,76 +656,191 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         </div>
       )}
 
-      {catalogueFeed === 'spotify' && (
-        <div className="grid grid-cols-2 gap-2.5">
-          <button
-            onClick={handlePlayReplayMix}
-            className={`flex items-center gap-2.5 rounded-xl p-2 pr-3 border text-left transition hover:scale-[1.01] active:scale-95 ${
-              isLight
-                ? 'bg-black/[0.04] border-black/10 hover:bg-black/[0.08]'
-                : 'bg-white/[0.07] border-white/10 hover:bg-white/[0.12]'
-            }`}
-          >
-            <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-amber-400 via-orange-500 to-fuchsia-600 flex items-center justify-center shrink-0 shadow">
-              <Music className="w-4 h-4 text-white" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-xs font-extrabold truncate">Replay</div>
-              <div className={`text-[10px] truncate ${muted}`}>Your top mix</div>
-            </div>
-          </button>
+      {/* Row 1: Top Picks for You > (Clean Square Track Cards Directly Below Greeting/Replay) */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg sm:text-xl font-black tracking-tight flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-white/95" />
+            <span>Top Picks for You</span>
+          </h2>
+          <ChevronRight className="w-4 h-4 opacity-55" />
+        </div>
 
-          <button
-            onClick={onStartFlow}
-            className={`flex items-center gap-2.5 rounded-xl p-2 pr-3 border text-left transition hover:scale-[1.01] active:scale-95 ${
-              isLight
-                ? 'bg-black/[0.04] border-black/10 hover:bg-black/[0.08]'
-                : 'bg-white/[0.07] border-white/10 hover:bg-white/[0.12]'
-            }`}
-          >
+        <div className="flex gap-3.5 overflow-x-auto pb-1 snap-x">
+          {trendingLoading
+            ? [0, 1, 2].map((skeleton) => (
+                <div key={skeleton} className="shrink-0 w-40 sm:w-44 space-y-2 animate-pulse">
+                  <div className="w-40 h-40 sm:w-44 sm:h-44 rounded-xl bg-white/10" />
+                  <div className="h-3 w-28 rounded bg-white/10" />
+                  <div className="h-2.5 w-20 rounded bg-white/5" />
+                </div>
+              ))
+            : trendingTracks.slice(0, 10).map((track) => {
+                const isCurrent = track.id === currentTrackId;
+                return (
+                  <button
+                    key={track.id}
+                    onClick={() => onPlayOnlineTrack?.(track, trendingTracks)}
+                    className="snap-start shrink-0 w-40 sm:w-44 text-left group srn-card-interactive"
+                  >
+                    <div
+                      className={`relative w-40 h-40 sm:w-44 sm:h-44 rounded-xl overflow-hidden shadow-xl ${
+                        isCurrent ? 'ring-2 ring-[var(--ink-primary)]' : ''
+                      }`}
+                    >
+                      <img
+                        src={track.coverUrl}
+                        alt={track.title}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                      {isCurrent && isPlaying && (
+                        <div className="absolute bottom-2.5 right-2.5 w-8 h-8 rounded-full bg-black/70 backdrop-blur-sm flex items-center justify-center shadow-lg">
+                          <div className="flex items-end gap-[2px] h-3">
+                            <span className="w-[2.5px] h-2 bg-white rounded-full srn-eq-bar" />
+                            <span className="w-[2.5px] h-3 bg-[var(--ink-primary)] rounded-full srn-eq-bar" style={{ animationDelay: '0.18s' }} />
+                            <span className="w-[2.5px] h-2 bg-white rounded-full srn-eq-bar" style={{ animationDelay: '0.32s' }} />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                    <div
+                      className={`mt-2 text-[13px] font-bold truncate ${
+                        isCurrent ? 'text-[var(--ink-primary)]' : ''
+                      }`}
+                    >
+                      {track.title}
+                    </div>
+                    <div className={`text-[11px] truncate ${muted}`}>{track.artist}</div>
+                  </button>
+                );
+              })}
+        </div>
+      </section>
+
+      {/* Row 2: Trending songs (Square Song Cards Row Matching Screenshot) */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg sm:text-xl font-black tracking-tight">Trending songs</h2>
+        </div>
+
+        <div className="flex gap-3.5 overflow-x-auto pb-1 snap-x">
+          {trendingLoading
+            ? [0, 1, 2].map((skeleton) => (
+                <div key={skeleton} className="shrink-0 w-40 sm:w-44 space-y-2 animate-pulse">
+                  <div className="w-40 h-40 sm:w-44 sm:h-44 rounded-xl bg-white/10" />
+                  <div className="h-3 w-28 rounded bg-white/10" />
+                  <div className="h-2.5 w-20 rounded bg-white/5" />
+                </div>
+              ))
+            : (trendingTracks.length > 10
+                ? trendingTracks.slice(10, 22)
+                : trendingTracks.slice(0, 10)
+              ).map((track) => {
+                const isCurrent = track.id === currentTrackId;
+                return (
+                  <button
+                    key={`tr-${track.id}`}
+                    onClick={() => onPlayOnlineTrack?.(track, trendingTracks)}
+                    className="snap-start shrink-0 w-40 sm:w-44 text-left group srn-card-interactive"
+                  >
+                    <div
+                      className={`relative w-40 h-40 sm:w-44 sm:h-44 rounded-xl overflow-hidden shadow-xl ${
+                        isCurrent ? 'ring-2 ring-[var(--ink-primary)]' : ''
+                      }`}
+                    >
+                      <img
+                        src={track.coverUrl}
+                        alt={track.title}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                    </div>
+                    <div
+                      className={`mt-2 text-[13px] font-bold truncate ${
+                        isCurrent ? 'text-[var(--ink-primary)]' : ''
+                      }`}
+                    >
+                      {track.title}
+                    </div>
+                    <div className={`text-[11px] truncate ${muted}`}>{track.artist}</div>
+                  </button>
+                );
+              })}
+        </div>
+      </section>
+
+      {/* Row 3: Popular artists (Circular PFPs + 1-Tap Follow / Following) */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg sm:text-xl font-black tracking-tight">
+            {followedArtists.length > 0 ? 'Popular & Following artists' : 'Popular artists'}
+          </h2>
+        </div>
+        <div className="flex gap-3 overflow-x-auto pb-1.5 snap-x">
+          {orderedArtists.map((artist) => (
             <div
-              className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 shadow"
-              style={{
-                background:
-                  'linear-gradient(135deg, #d8d4e8 0%, #f5e1e6 42%, #b8c0e6 100%)',
-              }}
+              key={artist.name}
+              className={`snap-start shrink-0 w-32 rounded-2xl border p-2.5 flex flex-col items-center text-center gap-2 transition ${
+                artist.followed
+                  ? 'border-[var(--ink-primary)]/45 bg-[var(--ink-primary)]/10'
+                  : cardBg
+              }`}
             >
-              <span className="text-[10px] font-black tracking-wider text-zinc-900">FLOW</span>
-            </div>
-            <div className="min-w-0">
-              <div className="text-xs font-extrabold truncate">FLOW</div>
-              <div className={`text-[10px] truncate ${muted}`}>Infinite vibe</div>
-            </div>
-          </button>
-        </div>
-      )}
+              <button
+                onClick={() => void handleOpenSpotlightArtist(artist.name)}
+                className="flex flex-col items-center gap-1.5 w-full group"
+              >
+                <div className="w-16 h-16 rounded-full overflow-hidden bg-white/10 border border-white/15 shadow-md shrink-0">
+                  {artist.imageUrl ? (
+                    <img
+                      src={artist.imageUrl}
+                      alt={artist.name}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center">
+                      <User className="w-7 h-7 text-[var(--ink-primary)]" />
+                    </div>
+                  )}
+                </div>
+                <div className="text-xs font-bold truncate w-full">{artist.name}</div>
+              </button>
 
-      {/* Photo-Matched Greeting Card + Streak + Mood Chips Strip */}
-      {catalogueFeed !== 'spotify' && (
-        <div
-          className={`rounded-2xl border px-4 py-3 flex flex-col gap-1 ${
-            isLight
-              ? 'bg-white/85 border-black/10 text-zinc-900'
-              : 'bg-white/[0.04] border-white/10 text-white'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--ink-primary)] truncate">
-              {greeting}{userName ? `, ${userName}` : ''}
-            </span>
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/15 text-amber-300 border border-amber-400/20 shrink-0">
-              <Flame className="w-3 h-3 text-amber-400 fill-amber-400" />
-              {streakDays}d Streak
-            </span>
-          </div>
-          <div className={`text-xs font-medium ${muted}`}>
-            {totalPlays} plays • {totalMinutes}m listened • {favoriteIds.length} liked
-          </div>
+              {onToggleFollowArtist && (
+                <button
+                  onClick={() =>
+                    onToggleFollowArtist({
+                      id: artist.id,
+                      name: artist.name,
+                      imageUrl: artist.imageUrl,
+                      token: artist.token,
+                    })
+                  }
+                  className={`w-full py-1 px-2 rounded-full text-[10px] font-extrabold inline-flex items-center justify-center gap-1 transition active:scale-95 ${
+                    artist.followed
+                      ? 'bg-white text-black'
+                      : 'bg-white/10 hover:bg-white/20 text-white border border-white/15'
+                  }`}
+                >
+                  {artist.followed ? (
+                    <>
+                      <UserCheck className="w-3 h-3" />
+                      <span>Following</span>
+                    </>
+                  ) : (
+                    <>
+                      <UserPlus className="w-3 h-3" />
+                      <span>Follow</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+          ))}
         </div>
-      )}
+      </section>
 
-      {/* Prominent Top Mood Filter Pills (Matches Screenshot) */}
-      <section className="flex gap-2 overflow-x-auto pb-1 -mt-2">
+      {/* Mood Filter Pills */}
+      <section className="flex gap-2 overflow-x-auto pb-1">
         {MOOD_CHIPS.map((mood) => {
           const active = activeMoodId === mood.id;
           return (
@@ -790,116 +864,6 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
             </button>
           );
         })}
-      </section>
-
-      {/* Top Picks / Trending songs horizontal cards */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg sm:text-xl font-extrabold tracking-tight flex items-center gap-2">
-            {catalogueFeed === 'spotify' ? (
-              <span>Trending songs</span>
-            ) : (
-              <>
-                <Sparkles className="w-4 h-4 text-white/95" />
-                <span>Top Picks for You</span>
-                <ChevronRight className="w-4 h-4 opacity-55" />
-              </>
-            )}
-          </h2>
-        </div>
-
-        <div className="flex gap-3.5 overflow-x-auto pb-2 snap-x">
-          {catalogueFeed !== 'spotify' && (
-            <>
-              {/* Card 1: Replay Gradient Card */}
-              <button
-                onClick={handlePlayReplayMix}
-                className="snap-start shrink-0 w-40 sm:w-44 text-left group srn-card-interactive"
-              >
-                <div className="relative w-40 h-40 sm:w-44 sm:h-44 rounded-2xl overflow-hidden p-4 flex flex-col justify-end shadow-xl bg-gradient-to-br from-amber-400 via-orange-500 to-fuchsia-600 srn-shimmer-card">
-                  <Music className="w-4 h-4 text-white/90 absolute top-3.5 right-3.5 srn-float-soft" />
-                  <div className="text-xl font-black text-white leading-tight drop-shadow">Replay</div>
-                  <div className="text-[11px] font-semibold text-white/90 leading-snug mt-1">
-                    Your top songs, artists, albums and genres
-                  </div>
-                </div>
-                <div className="mt-2 text-[13px] font-bold truncate">Replay</div>
-                <div className={`text-[11px] truncate ${muted}`}>Your top songs, artists, ...</div>
-              </button>
-
-              {/* Card 2: FLOW Iridescent Holographic Card */}
-              <button
-                onClick={onStartFlow}
-                className="snap-start shrink-0 w-40 sm:w-44 text-left group srn-card-interactive"
-              >
-                <div
-                  className="relative w-40 h-40 sm:w-44 sm:h-44 rounded-2xl overflow-hidden flex flex-col items-center justify-center shadow-xl srn-shimmer-card"
-                  style={{
-                    background:
-                      'radial-gradient(circle at 22% 20%, rgba(255,214,230,0.96), transparent 55%), radial-gradient(circle at 80% 78%, rgba(196,181,253,0.94), transparent 55%), linear-gradient(135deg, #d8d4e8 0%, #f5e1e6 42%, #b8c0e6 100%)',
-                  }}
-                >
-                  <span className="text-3xl font-black tracking-[0.14em] text-zinc-900/90 drop-shadow-sm select-none group-hover:scale-105 transition-transform">
-                    FLOW
-                  </span>
-                </div>
-                <div className="mt-2 text-[13px] font-bold truncate">Flow</div>
-                <div className={`text-[11px] truncate ${muted}`}>Your personal soundtrack...</div>
-              </button>
-            </>
-          )}
-
-          {/* Card 3+: Live Trending Online Picks */}
-          {trendingLoading
-            ? [0, 1, 2].map((skeleton) => (
-                <div key={skeleton} className="shrink-0 w-40 sm:w-44 space-y-2 animate-pulse">
-                  <div className="w-40 h-40 sm:w-44 sm:h-44 rounded-2xl bg-white/10" />
-                  <div className="h-3 w-28 rounded bg-white/10" />
-                  <div className="h-2.5 w-20 rounded bg-white/5" />
-                </div>
-              ))
-            : trendingTracks.slice(0, 10).map((track) => {
-                const isCurrent = track.id === currentTrackId;
-                return (
-                  <button
-                    key={track.id}
-                    onClick={() => onPlayOnlineTrack?.(track, trendingTracks)}
-                    className="snap-start shrink-0 w-40 sm:w-44 text-left group srn-card-interactive"
-                  >
-                    <div
-                      className={`relative w-40 h-40 sm:w-44 sm:h-44 rounded-2xl overflow-hidden shadow-xl ${
-                        isCurrent ? 'ring-2 ring-[var(--ink-primary)]' : ''
-                      }`}
-                    >
-                      <img
-                        src={track.coverUrl}
-                        alt={track.title}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                      />
-                      <div className="absolute bottom-2.5 right-2.5 w-9 h-9 rounded-full bg-black/65 backdrop-blur-sm flex items-center justify-center shadow-lg">
-                        {isCurrent && isPlaying ? (
-                          <div className="flex items-end gap-[2px] h-3.5">
-                            <span className="w-[2.5px] h-2 bg-white rounded-full srn-eq-bar" />
-                            <span className="w-[2.5px] h-3.5 bg-[var(--ink-primary)] rounded-full srn-eq-bar" style={{ animationDelay: '0.18s' }} />
-                            <span className="w-[2.5px] h-2.5 bg-white rounded-full srn-eq-bar" style={{ animationDelay: '0.32s' }} />
-                          </div>
-                        ) : (
-                          <Play className="w-4 h-4 text-white fill-white ml-0.5" />
-                        )}
-                      </div>
-                    </div>
-                    <div
-                      className={`mt-2 text-[13px] font-bold truncate ${
-                        isCurrent ? 'text-[var(--ink-primary)]' : ''
-                      }`}
-                    >
-                      {track.title}
-                    </div>
-                    <div className={`text-[11px] truncate ${muted}`}>{track.artist}</div>
-                  </button>
-                );
-              })}
-        </div>
       </section>
 
       {/* Recents — Compact Apple Music Stacked Horizontal Rows */}
@@ -1118,77 +1082,6 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                 Play Mix
               </div>
             </button>
-          ))}
-        </div>
-      </section>
-
-      {/* Top Artists & Following (With Real PFPs & 1-Tap Follow) */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-extrabold tracking-tight">
-            {followedArtists.length > 0 ? 'Following & Spotlight Artists' : 'Top Artists'}
-          </h2>
-        </div>
-        <div className="flex gap-3 overflow-x-auto pb-1.5 snap-x">
-          {orderedArtists.map((artist) => (
-            <div
-              key={artist.name}
-              className={`snap-start shrink-0 w-32 rounded-2xl border p-2.5 flex flex-col items-center text-center gap-2 transition ${
-                artist.followed
-                  ? 'border-[var(--ink-primary)]/45 bg-[var(--ink-primary)]/10'
-                  : cardBg
-              }`}
-            >
-              <button
-                onClick={() => void handleOpenSpotlightArtist(artist.name)}
-                className="flex flex-col items-center gap-1.5 w-full group"
-              >
-                <div className="w-16 h-16 rounded-full overflow-hidden bg-white/10 border border-white/15 shadow-md shrink-0">
-                  {artist.imageUrl ? (
-                    <img
-                      src={artist.imageUrl}
-                      alt={artist.name}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center">
-                      <User className="w-7 h-7 text-[var(--ink-primary)]" />
-                    </div>
-                  )}
-                </div>
-                <div className="text-xs font-bold truncate w-full">{artist.name}</div>
-              </button>
-
-              {onToggleFollowArtist && (
-                <button
-                  onClick={() =>
-                    onToggleFollowArtist({
-                      id: artist.id,
-                      name: artist.name,
-                      imageUrl: artist.imageUrl,
-                      token: artist.token,
-                    })
-                  }
-                  className={`w-full py-1 px-2 rounded-full text-[10px] font-extrabold inline-flex items-center justify-center gap-1 transition active:scale-95 ${
-                    artist.followed
-                      ? 'bg-white text-black'
-                      : 'bg-white/10 hover:bg-white/20 text-white border border-white/15'
-                  }`}
-                >
-                  {artist.followed ? (
-                    <>
-                      <UserCheck className="w-3 h-3" />
-                      <span>Following</span>
-                    </>
-                  ) : (
-                    <>
-                      <UserPlus className="w-3 h-3" />
-                      <span>Follow</span>
-                    </>
-                  )}
-                </button>
-              )}
-            </div>
           ))}
         </div>
       </section>
