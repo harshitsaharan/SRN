@@ -861,59 +861,42 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
             : trendingTracks.slice(0, 10).map((track) => {
                 const isCurrent = track.id === currentTrackId;
                 return (
-                  <div
+                  <button
                     key={track.id}
-                    className="snap-start shrink-0 w-40 sm:w-44 text-left group relative srn-card-interactive"
+                    onClick={() => onPlayOnlineTrack?.(track, trendingTracks)}
+                    className="snap-start shrink-0 w-40 sm:w-44 text-left group srn-card-interactive"
                   >
-                    <button
-                      onClick={() => onPlayOnlineTrack?.(track, trendingTracks)}
-                      className="w-full text-left"
+                    <div
+                      className={`relative w-40 h-40 sm:w-44 sm:h-44 rounded-2xl overflow-hidden shadow-xl ${
+                        isCurrent ? 'ring-2 ring-[var(--ink-primary)]' : ''
+                      }`}
                     >
-                      <div
-                        className={`relative w-40 h-40 sm:w-44 sm:h-44 rounded-2xl overflow-hidden shadow-xl ${
-                          isCurrent ? 'ring-2 ring-[var(--ink-primary)]' : ''
-                        }`}
-                      >
-                        <img
-                          src={track.coverUrl}
-                          alt={track.title}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                        />
-                        <div className="absolute bottom-2.5 right-2.5 w-9 h-9 rounded-full bg-black/65 backdrop-blur-sm flex items-center justify-center shadow-lg">
-                          {isCurrent && isPlaying ? (
-                            <div className="flex items-end gap-[2px] h-3.5">
-                              <span className="w-[2.5px] h-2 bg-white rounded-full srn-eq-bar" />
-                              <span className="w-[2.5px] h-3.5 bg-[var(--ink-primary)] rounded-full srn-eq-bar" style={{ animationDelay: '0.18s' }} />
-                              <span className="w-[2.5px] h-2.5 bg-white rounded-full srn-eq-bar" style={{ animationDelay: '0.32s' }} />
-                            </div>
-                          ) : (
-                            <Play className="w-4 h-4 text-white fill-white ml-0.5" />
-                          )}
-                        </div>
+                      <img
+                        src={track.coverUrl}
+                        alt={track.title}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                      <div className="absolute bottom-2.5 right-2.5 w-9 h-9 rounded-full bg-black/65 backdrop-blur-sm flex items-center justify-center shadow-lg">
+                        {isCurrent && isPlaying ? (
+                          <div className="flex items-end gap-[2px] h-3.5">
+                            <span className="w-[2.5px] h-2 bg-white rounded-full srn-eq-bar" />
+                            <span className="w-[2.5px] h-3.5 bg-[var(--ink-primary)] rounded-full srn-eq-bar" style={{ animationDelay: '0.18s' }} />
+                            <span className="w-[2.5px] h-2.5 bg-white rounded-full srn-eq-bar" style={{ animationDelay: '0.32s' }} />
+                          </div>
+                        ) : (
+                          <Play className="w-4 h-4 text-white fill-white ml-0.5" />
+                        )}
                       </div>
-                      <div
-                        className={`mt-2 text-[13px] font-bold truncate ${
-                          isCurrent ? 'text-[var(--ink-primary)]' : ''
-                        }`}
-                      >
-                        {track.title}
-                      </div>
-                      <div className={`text-[11px] truncate ${muted}`}>{track.artist}</div>
-                    </button>
-                    {onOpenTrackMenu && (
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenTrackMenu(track);
-                        }}
-                        className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/65 backdrop-blur-sm flex items-center justify-center text-white/90 hover:bg-black/85 shadow"
-                        title="Add to Playlist & Options"
-                        aria-label={`Options for ${track.title}`}
-                      >
-                        <MoreVertical className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
+                    </div>
+                    <div
+                      className={`mt-2 text-[13px] font-bold truncate ${
+                        isCurrent ? 'text-[var(--ink-primary)]' : ''
+                      }`}
+                    >
+                      {track.title}
+                    </div>
+                    <div className={`text-[11px] truncate ${muted}`}>{track.artist}</div>
+                  </button>
                 );
               })}
         </div>
@@ -940,38 +923,27 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
             {displayRecentPool.slice(0, 8).map((t) => {
               const isCurrent = t.id === currentTrackId;
               return (
-                <div key={t.id} className="relative group">
-                  <button
-                    onClick={() =>
-                      t.audioUrl.startsWith('http') && onPlayOnlineTrack
-                        ? onPlayOnlineTrack(t, displayRecentPool)
-                        : onPlayTrack(t.id)
-                    }
-                    className="w-full text-left active:scale-[0.97] transition-transform"
+                <button
+                  key={t.id}
+                  onClick={() =>
+                    t.audioUrl.startsWith('http') && onPlayOnlineTrack
+                      ? onPlayOnlineTrack(t, displayRecentPool)
+                      : onPlayTrack(t.id)
+                  }
+                  className="text-left group active:scale-[0.97] transition-transform"
+                >
+                  <div className="aspect-square rounded-2xl overflow-hidden mb-1.5 shadow">
+                    <img src={t.coverUrl} alt={t.title} className="w-full h-full object-cover" />
+                  </div>
+                  <div
+                    className={`text-xs font-bold truncate ${
+                      isCurrent ? 'text-[var(--ink-primary)]' : ''
+                    }`}
                   >
-                    <div className="aspect-square rounded-2xl overflow-hidden mb-1.5 shadow">
-                      <img src={t.coverUrl} alt={t.title} className="w-full h-full object-cover" />
-                    </div>
-                    <div
-                      className={`text-xs font-bold truncate ${
-                        isCurrent ? 'text-[var(--ink-primary)]' : ''
-                      }`}
-                    >
-                      {t.title}
-                    </div>
-                    <div className={`text-[11px] truncate ${muted}`}>{t.artist}</div>
-                  </button>
-                  {onOpenTrackMenu && (
-                    <button
-                      onClick={() => onOpenTrackMenu(t)}
-                      className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/65 backdrop-blur-sm flex items-center justify-center text-white/90 hover:bg-black/85 shadow"
-                      title="Add to Playlist & Options"
-                      aria-label={`Options for ${t.title}`}
-                    >
-                      <MoreVertical className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
+                    {t.title}
+                  </div>
+                  <div className={`text-[11px] truncate ${muted}`}>{t.artist}</div>
+                </button>
               );
             })}
           </div>

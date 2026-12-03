@@ -20,7 +20,6 @@ import {
   UserCheck,
   UserPlus,
   X,
-  Youtube,
 } from 'lucide-react';
 import { FollowedArtist, isArtistFollowed } from '../storage/followedArtists';
 import { AppSettings, CustomFolder, Playlist, Track } from '../types/music';
@@ -53,8 +52,6 @@ interface LibraryViewProps {
   onAddTrackToFolder: (folderId: string, trackId: string) => void;
   onOpenSpotifyConnect?: () => void;
   spotifyUserName?: string | null;
-  onOpenYtMusicConnect?: () => void;
-  ytMusicUserName?: string | null;
 }
 
 type LibSubTab = 'playlists' | 'songs' | 'artists' | 'albums' | 'folders';
@@ -86,8 +83,6 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   onAddTrackToFolder,
   onOpenSpotifyConnect,
   spotifyUserName,
-  onOpenYtMusicConnect,
-  ytMusicUserName,
 }) => {
   const [subTab, setSubTab] = useState<LibSubTab>('playlists');
   const [libQuery, setLibQuery] = useState('');
@@ -105,7 +100,6 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   const [renameDraft, setRenameDraft] = useState('');
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
   const [pickerTrackId, setPickerTrackId] = useState<string | null>(null);
-  const [addingSongsToPlId, setAddingSongsToPlId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
@@ -406,19 +400,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() =>
-                setAddingSongsToPlId((cur) =>
-                  cur === activeOpenedPlaylist.id ? null : activeOpenedPlaylist.id
-                )
-              }
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-bold bg-white/15 hover:bg-white/25 transition"
-              title="Add songs to this playlist"
-            >
-              <ListPlus className="w-3.5 h-3.5" />
-              Add Songs
-            </button>
+          <div className="flex items-center gap-2">
             <button
               onClick={() => {
                 setRenamingId(activeOpenedPlaylist.id);
@@ -458,49 +440,6 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             </button>
           </div>
         </div>
-
-        {addingSongsToPlId === activeOpenedPlaylist.id && (
-          <div className={`rounded-2xl border p-4 space-y-2.5 ${cardBg}`}>
-            <div className="flex items-center justify-between text-xs font-bold">
-              <span>Tap any song below to add to &ldquo;{activeOpenedPlaylist.name}&rdquo;:</span>
-              <button
-                onClick={() => setAddingSongsToPlId(null)}
-                className="px-2.5 py-1 rounded-full bg-white/10 text-[11px]"
-              >
-                Done
-              </button>
-            </div>
-            <div className="max-h-56 overflow-y-auto divide-y divide-white/[0.06]">
-              {knownLibraryTracks.filter((t) => !activeOpenedPlaylist.trackIds.includes(t.id)).length === 0 ? (
-                <div className={`py-4 text-center text-xs ${muted}`}>
-                  All library songs are already in this playlist. Search online songs and tap &vellip; &rarr; Add to Playlist to add new ones!
-                </div>
-              ) : (
-                knownLibraryTracks
-                  .filter((t) => !activeOpenedPlaylist.trackIds.includes(t.id))
-                  .slice(0, 40)
-                  .map((t) => (
-                    <button
-                      key={t.id}
-                      onClick={() => onAddTrackToPlaylist(activeOpenedPlaylist.id, t.id)}
-                      className="w-full flex items-center justify-between gap-3 py-2 px-1 text-left hover:bg-white/[0.05] rounded-lg transition"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <img src={t.coverUrl} alt={t.title} className="w-9 h-9 rounded-lg object-cover shrink-0" />
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold truncate">{t.title}</div>
-                          <div className={`text-[11px] truncate ${muted}`}>{t.artist}</div>
-                        </div>
-                      </div>
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 text-[10px] font-bold shrink-0">
-                        <Plus className="w-3 h-3" /> Add
-                      </span>
-                    </button>
-                  ))
-              )}
-            </div>
-          </div>
-        )}
 
         {renderTrackTable(resolvedTracks, activeOpenedPlaylist.id)}
       </div>
@@ -689,9 +628,9 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
       {/* TAB 1: PLAYLISTS (2-Column Square Grid Matching Reference Video 00:16) */}
       {subTab === 'playlists' && (
         <section className="space-y-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
             <h2 className="text-lg font-extrabold tracking-tight">Playlists</h2>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2">
               {onOpenSpotifyConnect && (
                 <button
                   onClick={onOpenSpotifyConnect}
@@ -699,15 +638,6 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                 >
                   <Disc3 className="w-3.5 h-3.5" />
                   <span>{spotifyUserName ? `Spotify: ${spotifyUserName}` : 'Connect Spotify'}</span>
-                </button>
-              )}
-              {onOpenYtMusicConnect && (
-                <button
-                  onClick={onOpenYtMusicConnect}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-400 transition"
-                >
-                  <Youtube className="w-3.5 h-3.5" />
-                  <span>{ytMusicUserName ? `YT Music: ${ytMusicUserName}` : 'Connect YT Music'}</span>
                 </button>
               )}
               <span className={`text-xs font-semibold ${muted}`}>
