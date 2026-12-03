@@ -211,6 +211,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   const [trendingTracks, setTrendingTracks] = useState<Track[]>([]);
   const [trendingLoading, setTrendingLoading] = useState(true);
   const [recentsGridMode, setRecentsGridMode] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [selectedArtist, setSelectedArtist] = useState<ArtistMatch | null>(null);
   const [artistTracks, setArtistTracks] = useState<Track[]>([]);
   const [artistLoading, setArtistLoading] = useState(false);
@@ -408,6 +409,26 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   const recentTracks = recentIds
     .map((id) => tracksById[id])
     .filter((t): t is Track => Boolean(t));
+  const listeningInsights = useMemo(() => {
+    const entries = Object.entries(flowStats);
+    const listenedSeconds = entries.reduce(
+      (total, [, stats]) => total + Math.max(0, stats.totalSecondsListened || 0),
+      0
+    );
+    const plays = entries.reduce((total, [, stats]) => total + Math.max(0, stats.plays || 0), 0);
+    const topTracks = entries
+      .filter(([, stats]) => stats.plays > 0)
+      .sort((a, b) => b[1].plays - a[1].plays)
+      .slice(0, 3)
+      .map(([id, stats]) => ({ track: tracksById[id], plays: stats.plays }))
+      .filter((entry): entry is { track: Track; plays: number } => Boolean(entry.track));
+    return {
+      listenedSeconds,
+      plays,
+      uniqueTracks: entries.filter(([, stats]) => stats.plays > 0).length,
+      topTracks,
+    };
+  }, [flowStats, tracksById]);
 
   // If no listening history yet, populate Recents seamlessly with top trending + studio tracks so Home never looks empty
   const displayRecentPool: Track[] =
@@ -621,6 +642,59 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           <span className="text-xs font-extrabold truncate">FLOW</span>
         </button>
       </div>
+
+      {listeningInsights.plays > 0 && (
+        <section
+          className={`rounded-2xl border p-4 ${
+            isLight ? 'border-black/10 bg-white/70' : 'border-white/10 bg-white/[0.05]'
+          }`}
+          aria-label="Listening insights"
+        >
+          <div className="flex items-center gap-2 mb-3">
+            <TrendingUp className="w-4 h-4 text-[var(--ink-primary)]" />
+            <h2 className="text-sm font-extrabold">Your listening insights</h2>
+            <span className={`ml-auto text-[10px] ${muted}`}>All time</span>
+          </div>
+          <div className="grid grid-cols-3 gap-2 mb-4">
+            <div>
+              <div className="text-lg font-black">{listeningInsights.plays.toLocaleString()}</div>
+              <div className={`text-[10px] ${muted}`}>Plays</div>
+            </div>
+            <div>
+              <div className="text-lg font-black">
+                {Math.floor(listeningInsights.listenedSeconds / 3600)}h{' '}
+                {Math.floor((listeningInsights.listenedSeconds % 3600) / 60)}m
+              </div>
+              <div className={`text-[10px] ${muted}`}>Listening time</div>
+            </div>
+            <div>
+              <div className="text-lg font-black">{listeningInsights.uniqueTracks.toLocaleString()}</div>
+              <div className={`text-[10px] ${muted}`}>Tracks played</div>
+            </div>
+          </div>
+          {listeningInsights.topTracks.length > 0 && (
+            <div className="space-y-2">
+              {listeningInsights.topTracks.map(({ track, plays }, index) => {
+                const maxPlays = listeningInsights.topTracks[0].plays;
+                return (
+                  <div key={track.id} className="flex items-center gap-2.5 min-w-0">
+                    <span className={`w-3 text-[10px] font-bold ${muted}`}>{index + 1}</span>
+                    <img src={track.coverUrl} alt="" className="w-7 h-7 rounded-md object-cover" />
+                    <span className="truncate text-[11px] font-semibold flex-1">{track.title}</span>
+                    <span className={`text-[10px] tabular-nums ${muted}`}>{plays}</span>
+                    <span className="w-14 h-1 rounded-full bg-white/10 overflow-hidden">
+                      <span
+                        className="block h-full rounded-full bg-[var(--ink-primary)]"
+                        style={{ width: `${Math.max(8, (plays / maxPlays) * 100)}%` }}
+                      />
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* 1-Click Sign in to Spotify Strip (only when Spotify feed active & disconnected) */}
       {catalogueFeed === 'spotify' && !spotifyConnected && !hideSignInPrompt && (
@@ -872,14 +946,24 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           <h2 className="text-lg sm:text-xl font-extrabold tracking-tight">
             {recentTracks.length > 0 ? 'Recents' : 'Trending Hits'}
           </h2>
-          <button
-            onClick={() => setRecentsGridMode((v) => !v)}
-            className="p-2 rounded-xl hover:bg-white/10 opacity-75 hover:opacity-100 transition"
-            title="Toggle layout"
-            aria-label="Toggle layout"
-          >
-            <LayoutGrid className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1">
+            {recentTracks.length > 0 && (
+              <button
+                onClick={() => setHistoryOpen(true)}
+                className="rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-[var(--ink-primary)] hover:bg-white/10"
+              >
+                History
+              </button>
+            )}
+            <button
+              onClick={() => setRecentsGridMode((v) => !v)}
+              className="p-2 rounded-xl hover:bg-white/10 opacity-75 hover:opacity-100 transition"
+              title="Toggle layout"
+              aria-label="Toggle layout"
+            >
+              <LayoutGrid className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {recentsGridMode ? (
@@ -1000,6 +1084,80 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           </div>
         )}
       </section>
+
+      {historyOpen && (
+        <div
+          className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/70 p-3 sm:p-6"
+          onClick={() => setHistoryOpen(false)}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="listening-history-title"
+            className={`w-full max-w-xl max-h-[85vh] flex flex-col rounded-3xl border p-5 shadow-2xl ${
+              isLight ? 'border-black/10 bg-white text-zinc-900' : 'border-white/10 bg-zinc-950 text-white'
+            }`}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-zinc-500/15">
+              <div>
+                <h2 id="listening-history-title" className="text-lg font-extrabold">Listening history</h2>
+                <p className={`text-xs ${muted}`}>Your most recently played tracks</p>
+              </div>
+              <button
+                onClick={() => setHistoryOpen(false)}
+                className="p-2 rounded-full hover:bg-zinc-500/15"
+                aria-label="Close listening history"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="overflow-y-auto divide-y divide-zinc-500/10">
+              {recentTracks.map((track) => {
+                const playedAt = flowStats[track.id]?.lastPlayedAt;
+                return (
+                  <div key={track.id} className="flex items-center gap-3 py-2.5">
+                    <button
+                      onClick={() => {
+                        if ((track.audioUrl.startsWith('http') || track.ytVideoId) && onPlayOnlineTrack) {
+                          onPlayOnlineTrack(track, recentTracks);
+                        } else {
+                          onPlayTrack(track.id);
+                        }
+                        setHistoryOpen(false);
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                    >
+                      <img src={track.coverUrl} alt="" className="w-11 h-11 rounded-lg object-cover" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-bold">{track.title}</span>
+                        <span className={`block truncate text-xs ${muted}`}>{track.artist}</span>
+                      </span>
+                    </button>
+                    <span className={`hidden sm:block shrink-0 text-[10px] ${muted}`}>
+                      {playedAt ? new Date(playedAt).toLocaleString() : 'Recently played'}
+                    </span>
+                    <button
+                      onClick={() => {
+                        if ((track.audioUrl.startsWith('http') || track.ytVideoId) && onAddOnlineTrackToQueue) {
+                          onAddOnlineTrackToQueue(track);
+                        } else {
+                          onAddToQueue(track.id);
+                        }
+                      }}
+                      className="p-2 rounded-lg hover:bg-zinc-500/15"
+                      aria-label={`Add ${track.title} to queue`}
+                      title="Add to queue"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      )}
 
       {/* Listen Again (Matches Video Frame 00:04: User eyebrow + Horizontal Big Square Cards) */}
       {displayRecentPool.length > 0 && (

@@ -67,6 +67,8 @@ interface NowPlayingOverlayProps {
   onRemoveAtIndex: (idx: number) => void;
   onClearUpcoming: () => void;
   onShuffleUpcoming: () => void;
+  onSaveQueue: (name: string) => void;
+  onDownloadUpcoming: () => void;
   onToggleShuffle: () => void;
   smartShuffleLoading?: boolean;
   onRefreshSmartShuffle?: () => void;
@@ -109,6 +111,8 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
   onRemoveAtIndex,
   onClearUpcoming,
   onShuffleUpcoming,
+  onSaveQueue,
+  onDownloadUpcoming,
   onToggleShuffle,
   smartShuffleLoading = false,
   onRefreshSmartShuffle,
@@ -318,6 +322,8 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 onRemoveAtIndex={onRemoveAtIndex}
                 onClearUpcoming={onClearUpcoming}
                 onShuffleUpcoming={onShuffleUpcoming}
+                onSaveQueue={onSaveQueue}
+                onDownloadUpcoming={onDownloadUpcoming}
               />
             )}
           </div>
@@ -667,6 +673,8 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
               onRemoveAtIndex={onRemoveAtIndex}
               onClearUpcoming={onClearUpcoming}
               onShuffleUpcoming={onShuffleUpcoming}
+              onSaveQueue={onSaveQueue}
+              onDownloadUpcoming={onDownloadUpcoming}
             />
           )}
         </div>

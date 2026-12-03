@@ -7,6 +7,7 @@ import {
   Music,
   Play,
   Plus,
+  SkipForward,
   UserCheck,
   UserPlus,
   X,
@@ -22,6 +23,7 @@ interface TrackActionModalProps {
   isArtistFollowed?: boolean;
   onClose: () => void;
   onPlayNow?: (track: Track) => void;
+  onPlayNext?: (track: Track) => void;
   onAddToQueue: (track: Track) => void;
   onToggleLike: (trackId: string) => void;
   onToggleFollowArtist?: (artistName: string) => void;
@@ -38,6 +40,7 @@ export const TrackActionModal: React.FC<TrackActionModalProps> = ({
   isArtistFollowed = false,
   onClose,
   onPlayNow,
+  onPlayNext,
   onAddToQueue,
   onToggleLike,
   onToggleFollowArtist,
@@ -98,6 +101,19 @@ export const TrackActionModal: React.FC<TrackActionModalProps> = ({
               >
                 <Play className="w-4 h-4 text-[var(--ink-primary)] fill-[var(--ink-primary)]" />
                 <span>Play Now</span>
+              </button>
+            )}
+
+            {onPlayNext && (
+              <button
+                onClick={() => {
+                  onPlayNext(track);
+                  onClose();
+                }}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl hover:bg-white/10 text-left text-xs font-bold transition"
+              >
+                <SkipForward className="w-4 h-4 text-[var(--ink-primary)]" />
+                <span>Play Next</span>
               </button>
             )}
 

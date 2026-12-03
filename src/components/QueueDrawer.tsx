@@ -2,11 +2,13 @@ import React, { useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Download,
   GripVertical,
   ListMusic,
   Play,
   Radio,
   RefreshCw,
+  Save,
   Shuffle,
   Sparkles,
   Trash2,
@@ -28,6 +30,8 @@ interface QueuePanelProps {
   onRemoveAtIndex: (idx: number) => void;
   onClearUpcoming: () => void;
   onShuffleUpcoming: () => void;
+  onSaveQueue?: (name: string) => void;
+  onDownloadUpcoming?: () => void;
   onClose?: () => void;
   isLight?: boolean;
 }
@@ -45,11 +49,15 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
   onRemoveAtIndex,
   onClearUpcoming,
   onShuffleUpcoming,
+  onSaveQueue,
+  onDownloadUpcoming,
   onClose,
   isLight = false,
 }) => {
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
+  const [saveFormOpen, setSaveFormOpen] = useState(false);
+  const [playlistName, setPlaylistName] = useState('My Queue');
 
   const currentTrack = currentIndex >= 0 ? tracksById[queueIds[currentIndex]] : undefined;
   const upcomingCount = Math.max(0, queueIds.length - currentIndex - 1);
@@ -79,6 +87,31 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
           )}
         </div>
         <div className="flex items-center gap-1.5">
+          {onDownloadUpcoming && (
+            <button
+              onClick={onDownloadUpcoming}
+              disabled={upcomingCount === 0}
+              className="p-1.5 rounded-lg hover:bg-zinc-500/15 disabled:opacity-30 transition"
+              title={`Download ${upcomingCount} upcoming tracks`}
+              aria-label={`Download ${upcomingCount} upcoming tracks`}
+            >
+              <Download className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {onSaveQueue && (
+            <button
+              onClick={() => {
+                setPlaylistName(`Queue ${new Date().toLocaleDateString()}`);
+                setSaveFormOpen((open) => !open);
+              }}
+              disabled={queueIds.length === 0}
+              className="p-1.5 rounded-lg hover:bg-zinc-500/15 disabled:opacity-30 transition"
+              title="Save current and upcoming tracks as a playlist"
+              aria-label="Save queue as playlist"
+            >
+              <Save className="w-3.5 h-3.5" />
+            </button>
+          )}
           {smartShuffleEnabled && onRefreshSmartShuffle && (
             <button
               onClick={onRefreshSmartShuffle}
@@ -121,6 +154,47 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
       </div>
 
       <div className="flex-1 overflow-y-auto py-3 space-y-4">
+        {saveFormOpen && onSaveQueue && (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              const cleanName = playlistName.trim();
+              if (!cleanName) return;
+              onSaveQueue(cleanName);
+              setSaveFormOpen(false);
+            }}
+            className={`flex gap-2 rounded-xl border p-2 ${
+              isLight ? 'border-black/10 bg-black/[0.03]' : 'border-white/10 bg-white/[0.04]'
+            }`}
+          >
+            <input
+              autoFocus
+              value={playlistName}
+              onChange={(event) => setPlaylistName(event.target.value)}
+              maxLength={80}
+              aria-label="New playlist name"
+              className={`min-w-0 flex-1 bg-transparent px-2 text-xs outline-none ${
+                isLight ? 'placeholder:text-zinc-500' : 'placeholder:text-white/40'
+              }`}
+              placeholder="Playlist name"
+            />
+            <button
+              type="submit"
+              disabled={!playlistName.trim()}
+              className="rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-40"
+              style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              onClick={() => setSaveFormOpen(false)}
+              className="rounded-lg px-2 py-1.5 text-xs opacity-70 hover:opacity-100"
+            >
+              Cancel
+            </button>
+          </form>
+        )}
         {currentTrack && (
           <div>
             <div className="text-[11px] uppercase tracking-wider opacity-60 font-semibold mb-1.5 px-1">

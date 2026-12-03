@@ -149,6 +149,7 @@ public class SrnMediaService extends Service {
             loadCoverAsync(coverUrl);
         }
 
+        SrnWidgetProvider.updateAll(this, currentTitle, currentArtist, currentPlaying);
         refreshMediaSessionAndNotification();
         return START_NOT_STICKY;
     }

@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">SRN</string>
     <string name="title_activity_main">SRN</string>
+    <string name="srn_widget_description">Control SRN playback from your home screen</string>
     <string name="package_name">com.auris.musicplayer</string>
     <string name="custom_url_scheme">com.auris.musicplayer</string>
 </resources>

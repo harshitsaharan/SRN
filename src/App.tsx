@@ -22,6 +22,7 @@ import { dspPipeline } from './audio/dspPipeline';
 import { AudioPipelineDrawer } from './components/AudioPipelineDrawer';
 import { ClassipodView } from './components/ClassipodView';
 import { CustomisationDrawer } from './components/CustomisationDrawer';
+import { DownloadJob, DownloadManagerModal } from './components/DownloadManagerModal';
 import { HiddenYtAudioEngine, HiddenYtHandle } from './components/HiddenYtAudioEngine';
 import { HomeView } from './components/HomeView';
 import { LibraryView } from './components/LibraryView';
@@ -172,6 +173,9 @@ export function App() {
   const hiddenYtRef = useRef<HiddenYtHandle | null>(null);
   const usingHiddenYtRef = useRef(false);
   const [actionModalTrack, setActionModalTrack] = useState<Track | null>(null);
+  const [downloadManagerOpen, setDownloadManagerOpen] = useState(false);
+  const [downloadJobs, setDownloadJobs] = useState<DownloadJob[]>([]);
+  const downloadBatchBusyRef = useRef(false);
   const [spotifyModalOpen, setSpotifyModalOpen] = useState(false);
   const [spotifySession, setSpotifySession] = useState<SpotifySession | null>(() => loadSpotifySession());
   const [onlineTracksMap, setOnlineTracksMap] = useState<Record<string, Track>>(() =>
@@ -1382,6 +1386,23 @@ export function App() {
     [showToast]
   );
 
+  const handlePlayNextTrack = useCallback(
+    (track: Track) => {
+      setOnlineTracksMap((prev) => ({ ...prev, [track.id]: track }));
+      stateRef.current.tracksById = { ...stateRef.current.tracksById, [track.id]: track };
+      setQueueIds((prev) => {
+        const idx = stateRef.current.currentIndex;
+        const prefix = idx >= 0 ? prev.slice(0, idx + 1) : [];
+        const upcoming = prev.slice(idx + 1).filter((id) => id !== track.id);
+        const next = [...prefix, track.id, ...upcoming];
+        stateRef.current.queueIds = next;
+        return next;
+      });
+      showToast(`"${track.title}" will play next`);
+    },
+    [showToast]
+  );
+
   const handlePlayTrack = useCallback(
     (trackId: string, seekTo?: number) => {
       setFlowActive(false);
@@ -1578,6 +1599,39 @@ export function App() {
       return updated;
     });
   }, [currentIndex]);
+
+  const handleSaveQueueAsPlaylist = useCallback(
+    (name: string) => {
+      const start = Math.max(0, currentIndex);
+      const trackIds = Array.from(new Set(queueIds.slice(start))).filter((id) => Boolean(tracksById[id]));
+      if (trackIds.length === 0) {
+        showToast('There are no playable tracks in the queue to save');
+        return;
+      }
+
+      const now = Date.now();
+      const playlist: Playlist = {
+        id: `pl-${safeUuid()}`,
+        name: name.trim(),
+        trackIds,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const savedTracks = loadSavedOnlineTracks();
+      for (const id of trackIds) {
+        const track = tracksById[id];
+        if (track && !track.isBuiltIn) savedTracks[id] = track;
+      }
+      saveSavedOnlineTracks(savedTracks);
+      setPlaylists((prev) => {
+        const next = [...prev, playlist];
+        void saveAllPlaylists(next).catch(() => showToast('Could not save this playlist'));
+        return next;
+      });
+      showToast(`Saved ${trackIds.length} tracks as "${playlist.name}"`);
+    },
+    [currentIndex, queueIds, showToast, tracksById]
+  );
 
   const handleCycleSing = useCallback(() => {
     const order: AppSettings['singMode'][] = ['off', 'soft', 'instrumental'];
@@ -2036,11 +2090,16 @@ export function App() {
 
   const handleExportBackup = useCallback(() => {
     const payload = {
+      schemaVersion: 2,
       exportedAt: new Date().toISOString(),
       settings,
       favoriteIds,
       bannedIds,
       playlists,
+      folders,
+      recentIds,
+      flowStats,
+      searchHistory,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -2052,29 +2111,103 @@ export function App() {
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 4000);
     showToast('Exported SRN backup JSON');
-  }, [bannedIds, favoriteIds, playlists, settings, showToast]);
+  }, [bannedIds, favoriteIds, flowStats, folders, playlists, recentIds, searchHistory, settings, showToast]);
 
   const handleImportBackup = useCallback(
     (jsonText: string) => {
       try {
-        const parsed = JSON.parse(jsonText) as {
-          settings?: Partial<AppSettings>;
-          favoriteIds?: string[];
-          bannedIds?: string[];
-          playlists?: Playlist[];
-        };
-        if (parsed.settings) updateSettings(parsed.settings);
-        if (Array.isArray(parsed.favoriteIds)) {
-          setFavoriteIds(parsed.favoriteIds);
-          saveFavorites(parsed.favoriteIds);
+        const parsed: unknown = JSON.parse(jsonText);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('Backup must be a JSON object');
         }
-        if (Array.isArray(parsed.bannedIds)) {
-          setBannedIds(parsed.bannedIds);
-          saveBanned(parsed.bannedIds);
+        const backup = parsed as Record<string, unknown>;
+        const isRecord = (value: unknown): value is Record<string, unknown> =>
+          Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+        const isNumber = (value: unknown): value is number =>
+          typeof value === 'number' && Number.isFinite(value) && value >= 0;
+        const stringList = (value: unknown): string[] | null =>
+          Array.isArray(value) && value.every((item) => typeof item === 'string') ? value : null;
+
+        if (isRecord(backup.settings)) updateSettings(backup.settings as Partial<AppSettings>);
+        const importedFavorites = stringList(backup.favoriteIds);
+        if (importedFavorites) {
+          setFavoriteIds(importedFavorites);
+          saveFavorites(importedFavorites);
         }
-        if (Array.isArray(parsed.playlists)) {
-          setPlaylists(parsed.playlists);
-          void saveAllPlaylists(parsed.playlists).catch(() => {});
+        const importedBanned = stringList(backup.bannedIds);
+        if (importedBanned) {
+          setBannedIds(importedBanned);
+          saveBanned(importedBanned);
+        }
+        if (Array.isArray(backup.playlists)) {
+          const validPlaylists = backup.playlists.filter((value): value is Playlist => {
+            if (!isRecord(value)) return false;
+            return (
+              typeof value.id === 'string' &&
+              typeof value.name === 'string' &&
+              Array.isArray(value.trackIds) &&
+              value.trackIds.every((id) => typeof id === 'string') &&
+              isNumber(value.createdAt) &&
+              isNumber(value.updatedAt)
+            );
+          });
+          setPlaylists(validPlaylists);
+          void saveAllPlaylists(validPlaylists).catch(() => {});
+        }
+        if (Array.isArray(backup.folders)) {
+          const validFolders = backup.folders.filter((value): value is CustomFolder => {
+            if (!isRecord(value)) return false;
+            return (
+              typeof value.id === 'string' &&
+              typeof value.name === 'string' &&
+              Array.isArray(value.trackIds) &&
+              value.trackIds.every((id) => typeof id === 'string') &&
+              typeof value.isAutoImported === 'boolean' &&
+              isNumber(value.createdAt)
+            );
+          });
+          setFolders(validFolders);
+          void saveAllFolders(validFolders).catch(() => {});
+        }
+        const importedRecent = stringList(backup.recentIds);
+        if (importedRecent) {
+          setRecentIds(importedRecent.slice(0, 30));
+          saveRecent(importedRecent);
+        }
+        if (isRecord(backup.flowStats)) {
+          const validStats: Record<string, FlowTrackStats> = {};
+          for (const [id, value] of Object.entries(backup.flowStats)) {
+            if (
+              isRecord(value) &&
+              isNumber(value.plays) &&
+              isNumber(value.skips) &&
+              isNumber(value.lastPlayedAt) &&
+              isNumber(value.totalSecondsListened)
+            ) {
+              validStats[id] = {
+                plays: value.plays,
+                skips: value.skips,
+                lastPlayedAt: value.lastPlayedAt,
+                totalSecondsListened: value.totalSecondsListened,
+              };
+            }
+          }
+          setFlowStats(validStats);
+          saveFlowStats(validStats);
+        }
+        if (Array.isArray(backup.searchHistory)) {
+          const validHistory = backup.searchHistory.filter((value): value is SearchHistoryItem => {
+            if (!isRecord(value)) return false;
+            return (
+              typeof value.id === 'string' &&
+              typeof value.title === 'string' &&
+              typeof value.subtitle === 'string' &&
+              typeof value.coverUrl === 'string' &&
+              isNumber(value.timestamp)
+            );
+          }).slice(0, 20);
+          setSearchHistory(validHistory);
+          saveSearchHistory(validHistory);
         }
         showToast('Imported SRN backup successfully');
       } catch {
@@ -2117,6 +2250,57 @@ export function App() {
     },
     [showToast]
   );
+
+  const handleDownloadUpcoming = useCallback(async () => {
+    setDownloadManagerOpen(true);
+    if (downloadBatchBusyRef.current) return;
+
+    const ids = Array.from(new Set(queueIds.slice(Math.max(0, currentIndex + 1))));
+    const batch = ids.map((id) => tracksById[id]).filter((track): track is Track => Boolean(track));
+    if (batch.length === 0) {
+      showToast('There are no upcoming tracks to download');
+      return;
+    }
+
+    const batchId = Date.now();
+    const jobs: DownloadJob[] = batch.map((track, index) => ({
+      id: `${batchId}-${index}-${track.id}`,
+      title: track.title,
+      artist: track.artist,
+      status: 'queued',
+    }));
+    setDownloadJobs(jobs);
+    downloadBatchBusyRef.current = true;
+
+    try {
+      for (let index = 0; index < batch.length; index += 1) {
+        const track = batch[index];
+        const jobId = jobs[index].id;
+        setDownloadJobs((current) =>
+          current.map((job) => (job.id === jobId ? { ...job, status: 'downloading' } : job))
+        );
+        try {
+          const result = await downloadSongToDevice(track);
+          setDownloadJobs((current) =>
+            current.map((job) =>
+              job.id === jobId
+                ? { ...job, status: result.ok ? 'started' : 'failed', message: result.message }
+                : job
+            )
+          );
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'Download could not be started';
+          setDownloadJobs((current) =>
+            current.map((job) =>
+              job.id === jobId ? { ...job, status: 'failed', message } : job
+            )
+          );
+        }
+      }
+    } finally {
+      downloadBatchBusyRef.current = false;
+    }
+  }, [currentIndex, queueIds, showToast, tracksById]);
 
   const handleGoBack = useCallback((): boolean => {
     if (actionModalTrack) {
@@ -3348,6 +3532,8 @@ export function App() {
         onRemoveAtIndex={handleRemoveQueueIndex}
         onClearUpcoming={handleClearUpcoming}
         onShuffleUpcoming={handleShuffleUpcoming}
+        onSaveQueue={handleSaveQueueAsPlaylist}
+        onDownloadUpcoming={handleDownloadUpcoming}
         onToggleShuffle={handleToggleShuffle}
         smartShuffleLoading={smartShuffleLoading}
         onRefreshSmartShuffle={handleRefreshSmartShuffle}
@@ -3405,6 +3591,8 @@ export function App() {
               onRemoveAtIndex={handleRemoveQueueIndex}
               onClearUpcoming={handleClearUpcoming}
               onShuffleUpcoming={handleShuffleUpcoming}
+              onSaveQueue={handleSaveQueueAsPlaylist}
+              onDownloadUpcoming={handleDownloadUpcoming}
               onClose={() => setQueueDrawerOpen(false)}
               isLight={isLight}
             />
@@ -3570,6 +3758,7 @@ export function App() {
             handlePlayTrack(t.id);
           }
         }}
+        onPlayNext={handlePlayNextTrack}
         onAddToQueue={(t) => {
           if (t.audioUrl.startsWith('http') || t.ytVideoId || t.id.startsWith('spotify-')) {
             handleAddOnlineTrackToQueue(t);
@@ -3582,6 +3771,13 @@ export function App() {
         onAddToPlaylist={handleAddOnlineTrackToPlaylist}
         onCreatePlaylistAndAdd={handleCreatePlaylistAndAddTrack}
         onDownloadTrack={handleDownloadSong}
+      />
+
+      <DownloadManagerModal
+        isOpen={downloadManagerOpen}
+        jobs={downloadJobs}
+        onClose={() => setDownloadManagerOpen(false)}
+        onClear={() => setDownloadJobs([])}
       />
 
       {/* 1-Click Spotify Connect & Mix Sync Modal */}
