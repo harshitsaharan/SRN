@@ -14,6 +14,7 @@ import {
   Settings,
   Sliders,
   Sparkles,
+  User,
   UserCheck,
   Youtube,
 } from 'lucide-react';
@@ -2801,54 +2802,84 @@ export function App() {
         </div>
       </aside>
 
-      {/* Mobile & Tablet Clean Video-Accurate Header */}
+      {/* Mobile & Tablet Clean Screenshot-Matched Header */}
       <header
-        className={`lg:hidden sticky top-0 z-30 backdrop-blur-md srn-gpu px-4 pt-[max(0.85rem,env(safe-area-inset-top))] pb-2 flex items-center justify-between gap-3 ${
+        className={`lg:hidden sticky top-0 z-30 backdrop-blur-md srn-gpu px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2 ${
           isLight
             ? 'bg-white/95'
             : settings.theme === 'oled'
-            ? 'bg-black/90'
+            ? 'bg-black/95'
             : 'bg-zinc-950/90'
         }`}
       >
-        <div className="flex items-center gap-2.5 min-w-0">
-          {(hasSubViewBack || navHistory.length > 0) && (
-            <button
-              onClick={handleGoBack}
-              className="p-2 -ml-1 rounded-full bg-white/[0.08] hover:bg-white/15 active:scale-90 transition shrink-0"
-              aria-label="Back"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-          )}
-          <div className="flex items-center gap-2.5 min-w-0">
-            <SrnLogo size={28} animated playing={isPlaying} className="shrink-0" />
-            <h1 className="text-[26px] sm:text-[28px] leading-none font-black tracking-tight truncate">
-              {activeTab === 'home' && catalogueFeed === 'spotify'
-                ? (() => {
-                    const h = new Date().getHours();
-                    return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
-                  })()
-                : navItems.find((n) => n.id === activeTab)?.label ?? 'Home'}
+        {activeTab === 'home' && !hasSubViewBack && navHistory.length === 0 ? (
+          <div className="space-y-1">
+            <div className="flex items-center justify-end">
+              <button
+                onClick={() => {
+                  setAccountMenuView('main');
+                  setAccountMenuOpen((v) => !v);
+                }}
+                className="w-10 h-10 rounded-full liquid-glass-pill font-black text-xs flex items-center justify-center shrink-0 active:scale-95 transition relative"
+                title="Account & Settings"
+                aria-label="Account and Settings"
+              >
+                {userProfile.name !== 'Listener' ? (
+                  <span>{userProfile.name[0]?.toUpperCase()}</span>
+                ) : (
+                  <User className="w-4 h-4 text-white/85" />
+                )}
+              </button>
+            </div>
+            <h1 className="text-[32px] leading-none font-black tracking-tight">
+              {(() => {
+                const h = new Date().getHours();
+                return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+              })()}
             </h1>
           </div>
-        </div>
+        ) : (
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {(hasSubViewBack || navHistory.length > 0) && (
+                <button
+                  onClick={handleGoBack}
+                  className="p-2 -ml-1 rounded-full bg-white/[0.08] hover:bg-white/15 active:scale-90 transition shrink-0"
+                  aria-label="Back"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+              )}
+              <div className="flex items-center gap-2.5 min-w-0">
+                <SrnLogo size={28} animated playing={isPlaying} className="shrink-0" />
+                <h1 className="text-[26px] sm:text-[28px] leading-none font-black tracking-tight truncate">
+                  {activeTab === 'home'
+                    ? (() => {
+                        const h = new Date().getHours();
+                        return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+                      })()
+                    : navItems.find((n) => n.id === activeTab)?.label ?? 'Home'}
+                </h1>
+              </div>
+            </div>
 
-        <button
-          onClick={() => {
-            setAccountMenuView('main');
-            setAccountMenuOpen((v) => !v);
-          }}
-          className="w-10 h-10 rounded-full liquid-glass-pill font-black text-xs flex items-center justify-center shrink-0 active:scale-95 transition relative"
-          title="Account & Settings"
-          aria-label="Account and Settings"
-        >
-          <span>{userProfile?.name?.[0]?.toUpperCase() || 'S'}</span>
-          <span
-            className="absolute bottom-0.5 right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-black"
-            style={{ backgroundColor: 'var(--ink-primary)' }}
-          />
-        </button>
+            <button
+              onClick={() => {
+                setAccountMenuView('main');
+                setAccountMenuOpen((v) => !v);
+              }}
+              className="w-10 h-10 rounded-full liquid-glass-pill font-black text-xs flex items-center justify-center shrink-0 active:scale-95 transition relative"
+              title="Account & Settings"
+              aria-label="Account and Settings"
+            >
+              {userProfile.name !== 'Listener' ? (
+                <span>{userProfile.name[0]?.toUpperCase()}</span>
+              ) : (
+                <User className="w-4 h-4 text-white/85" />
+              )}
+            </button>
+          </div>
+        )}
       </header>
 
       {/* Floating Liquid Glass Switch Account & Catalogue Popover (Matches Video Frames 00:21 - 00:28) */}
