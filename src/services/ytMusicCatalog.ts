@@ -10,6 +10,13 @@ export interface ArtistMatch {
   token?: string;
 }
 
+export interface ArtistProfileDetails {
+  imageUrl: string;
+  biography: string;
+  followers?: number;
+  verified: boolean;
+}
+
 export interface CatalogSearchResult {
   tracks: Track[];
   totalAvailable: number;
@@ -25,6 +32,8 @@ export interface CurrentChartResult {
 }
 
 const artistTokenById = new Map<string, string>();
+const artistProfileCache = new Map<string, { details: ArtistProfileDetails; expiresAt: number }>();
+const ARTIST_PROFILE_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
 // In-memory resolved direct audio stream cache (with 20 min TTL for signed CDN URLs)
 const STREAM_CACHE_TTL_MS = 20 * 60 * 1000;
@@ -384,12 +393,100 @@ export async function searchMatchingArtists(
       const imageUrl =
         upgradeArtworkUrl(imgs[imgs.length - 1]?.url || '') ||
         generateProceduralCover(String(a.name), 'Artist', { label: 'ARTIST' });
+      const id = String(a.id);
+      const token = extractPermaToken(String(a.perma_url || ''));
+      if (token) artistTokenById.set(id, token);
       return {
-        id: String(a.id),
+        id,
         name: decodeHtmlEntities(String(a.name)),
         imageUrl,
+        token,
       };
     });
+}
+
+function getBiographyText(rawBio: unknown): string {
+  let sections: unknown = rawBio;
+  if (typeof rawBio === 'string') {
+    try {
+      sections = JSON.parse(rawBio) as unknown;
+    } catch {
+      sections = rawBio;
+    }
+  }
+
+  const paragraphs = Array.isArray(sections)
+    ? sections
+        .map((section) => {
+          if (typeof section === 'string') return section;
+          if (!section || typeof section !== 'object') return '';
+          const text = (section as Record<string, unknown>).text;
+          return typeof text === 'string' ? text : '';
+        })
+        .filter(Boolean)
+    : typeof sections === 'string'
+      ? [sections]
+      : [];
+
+  return decodeHtmlEntities(
+    paragraphs
+      .join('\n\n')
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+  ).slice(0, 1800);
+}
+
+export async function fetchArtistProfileDetails(
+  artist: ArtistMatch,
+  signal?: AbortSignal
+): Promise<ArtistProfileDetails | null> {
+  const cacheKey = artist.id || artist.name.trim().toLowerCase();
+  const cached = artistProfileCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.details;
+  if (signal?.aborted) return null;
+
+  let token = artist.token || artistTokenById.get(artist.id);
+  if (!token) {
+    const matches = await searchMatchingArtists(artist.name, 4, signal);
+    const normalizedName = artist.name.trim().toLowerCase();
+    const match =
+      matches.find((candidate) => candidate.name.trim().toLowerCase() === normalizedName) ??
+      matches[0];
+    token = match?.token;
+  }
+  if (!token || signal?.aborted) return null;
+
+  const raw = await fetchJioSaavnDirect(
+    {
+      __call: 'webapi.get',
+      token,
+      type: 'artist',
+      n_song: '0',
+      n_album: '0',
+      api_version: '4',
+      _format: 'json',
+      _marker: '0',
+      ctx: 'web6dot0',
+    },
+    signal
+  );
+  if (!raw || signal?.aborted) return null;
+
+  const biography = getBiographyText(raw.bio);
+  const fanCount = Number(raw.fan_count);
+  const imageUrl = upgradeArtworkUrl(String(raw.image || '')) || artist.imageUrl;
+  const details: ArtistProfileDetails = {
+    imageUrl,
+    biography,
+    ...(Number.isFinite(fanCount) && fanCount > 0 ? { followers: fanCount } : {}),
+    verified: raw.isVerified === true || String(raw.isVerified).toLowerCase() === 'true',
+  };
+  artistProfileCache.set(cacheKey, {
+    details,
+    expiresAt: Date.now() + ARTIST_PROFILE_CACHE_TTL_MS,
+  });
+  return details;
 }
 
 export async function fetchArtistDiscographyBatch(

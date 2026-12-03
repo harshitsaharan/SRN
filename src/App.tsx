@@ -3464,6 +3464,8 @@ export function App() {
           {activeTab === 'search' && (
             <SearchView
               tracks={tracks}
+              tracksById={tracksById}
+              flowStats={flowStats}
               playlists={playlists}
               followedArtists={followedArtists}
               settings={settings}

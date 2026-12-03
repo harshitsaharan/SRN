@@ -27,8 +27,10 @@ import {
   fetchStationMixFast,
   searchOnlineCatalogPage,
 } from '../services/ytMusicCatalog';
-import { FollowedArtist, isArtistFollowed } from '../storage/followedArtists';
+import { extractPrimaryArtistName, FollowedArtist, isArtistFollowed } from '../storage/followedArtists';
+import { ArtistProfilePanel } from './ArtistProfilePanel';
 import { AppSettings, FlowTrackStats, Track } from '../types/music';
+import { countLocalArtistPlays } from '../utils/artistMetrics';
 import { formatTime } from '../utils/lrcParser';
 
 const POPULAR_RADIOS = [
@@ -296,6 +298,8 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   const [chartError, setChartError] = useState('');
   const [chartDataInfo, setChartDataInfo] = useState('');
   const [stationError, setStationError] = useState('');
+  const [tasteRadioLoading, setTasteRadioLoading] = useState(false);
+  const [tasteRadioError, setTasteRadioError] = useState('');
   const [activeMoodId, setActiveMoodId] = useState('all');
   const [artistAvatars, setArtistAvatars] = useState<Record<string, ArtistMatch>>({});
   const homeFetchAbortRef = useRef<AbortController | null>(null);
@@ -344,6 +348,40 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
     }
     return list;
   }, [followedArtists, favoriteArtists, artistAvatars]);
+
+  const tasteRadioArtists = useMemo(() => {
+    const scores = new Map<string, { name: string; score: number }>();
+    const addArtist = (name: string, score: number) => {
+      const clean = extractPrimaryArtistName(name);
+      if (!clean || clean === 'Artist') return;
+      const key = clean.toLowerCase();
+      const existing = scores.get(key);
+      scores.set(key, { name: existing?.name ?? clean, score: (existing?.score ?? 0) + score });
+    };
+
+    followedArtists.forEach((artist) => addArtist(artist.name, 24));
+    favoriteArtists.forEach((artist) => addArtist(artist, 20));
+    favoriteIds.forEach((id) => {
+      const track = tracksById[id];
+      if (track) addArtist(track.artist, 12 + Math.min(12, (flowStats[id]?.plays ?? 0) * 2));
+    });
+    recentIds.slice(0, 15).forEach((id, index) => {
+      const track = tracksById[id];
+      if (track) addArtist(track.artist, Math.max(4, 16 - index));
+    });
+    Object.entries(flowStats)
+      .sort(([, left], [, right]) => right.plays - left.plays || right.totalSecondsListened - left.totalSecondsListened)
+      .slice(0, 30)
+      .forEach(([id, stats]) => {
+        const track = tracksById[id];
+        if (track) addArtist(track.artist, Math.min(20, stats.plays * 2 + stats.totalSecondsListened / 300));
+      });
+
+    return [...scores.values()]
+      .sort((left, right) => right.score - left.score)
+      .slice(0, 5)
+      .map((artist) => artist.name);
+  }, [favoriteArtists, favoriteIds, flowStats, followedArtists, recentIds, tracksById]);
 
   const loadTrendingChart = useCallback(async () => {
     trendingFetchAbortRef.current?.abort();
@@ -421,6 +459,40 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
       }
     } finally {
       if (!controller.signal.aborted) setStationLoadingLabel('');
+    }
+  };
+
+  const handleStartTasteRadio = async () => {
+    if (tasteRadioArtists.length === 0) {
+      setTasteRadioError('Like a few songs, follow an artist, or pick favorite artists to build your radio.');
+      return;
+    }
+
+    homeFetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    homeFetchAbortRef.current = controller;
+    setTasteRadioLoading(true);
+    setTasteRadioError('');
+    try {
+      const mix = await fetchArtistStationMix(tasteRadioArtists, controller.signal, 40);
+      if (controller.signal.aborted) return;
+      if (mix.length === 0) {
+        setTasteRadioError('No playable tracks were found for your listening interests. Try again later.');
+        return;
+      }
+      setActiveMixTracks(mix);
+      if (!onShuffleOnlineTracks) {
+        setTasteRadioError('Playback is unavailable right now. Try again.');
+        return;
+      }
+      onShuffleOnlineTracks(mix);
+      onNotify?.(`Your radio is playing from ${tasteRadioArtists.join(', ')}`);
+    } catch {
+      if (!controller.signal.aborted) {
+        setTasteRadioError('Could not build your radio. Check your connection and retry.');
+      }
+    } finally {
+      if (!controller.signal.aborted) setTasteRadioLoading(false);
     }
   };
 
@@ -760,6 +832,12 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
             </button>
           )}
         </div>
+
+        <ArtistProfilePanel
+          artist={selectedArtist}
+          localPlays={countLocalArtistPlays(selectedArtist.name, flowStats, tracksById)}
+          isLight={isLight}
+        />
 
         {artistLoading ? (
           <div className="flex items-center justify-center py-12 gap-2 text-sm opacity-75">
@@ -1442,6 +1520,45 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-rose-400/20 bg-rose-400/[0.06] p-3 text-xs">
             <span>{stationError}</span>
             <button onClick={handleRetryStation} className="shrink-0 font-bold underline">Retry</button>
+          </div>
+        )}
+      </section>
+
+      <section className={`rounded-3xl border p-4 sm:p-5 space-y-3 ${cardBg}`}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-[var(--ink-primary)]">
+              Your listening interests
+            </p>
+            <h2 className="mt-1 text-lg font-black tracking-tight">Your Taste Radio</h2>
+            <p className={`mt-0.5 text-xs ${muted}`}>
+              A rotating queue built from artists you follow, favorite, and play most.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleStartTasteRadio()}
+            disabled={tasteRadioLoading || tasteRadioArtists.length === 0 || !onShuffleOnlineTracks}
+            className="inline-flex shrink-0 items-center gap-2 rounded-full px-4 py-2.5 text-xs font-extrabold transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-45"
+            style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
+          >
+            {tasteRadioLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Radio className="h-4 w-4" />}
+            {tasteRadioLoading ? 'Building your mix' : 'Play your mix'}
+          </button>
+        </div>
+        <div className={`text-[11px] ${muted}`}>
+          {tasteRadioArtists.length > 0
+            ? `Tuned to ${tasteRadioArtists.join(' · ')}`
+            : 'Like a few songs, follow an artist, or pick favorite artists to get started.'}
+        </div>
+        {tasteRadioError && (
+          <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-rose-400/20 bg-rose-400/[0.06] p-3 text-xs">
+            <span>{tasteRadioError}</span>
+            {tasteRadioArtists.length > 0 && (
+              <button onClick={() => void handleStartTasteRadio()} className="shrink-0 font-bold underline">
+                Retry
+              </button>
+            )}
           </div>
         )}
       </section>

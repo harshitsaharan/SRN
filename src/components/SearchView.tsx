@@ -20,12 +20,16 @@ import {
   fetchArtistDiscographyBatch,
   searchOnlineCatalogPage,
 } from '../services/ytMusicCatalog';
+import { ArtistProfilePanel } from './ArtistProfilePanel';
 import { FollowedArtist, isArtistFollowed } from '../storage/followedArtists';
-import { AppSettings, Playlist, SearchHistoryItem, Track } from '../types/music';
+import { AppSettings, FlowTrackStats, Playlist, SearchHistoryItem, Track } from '../types/music';
+import { countLocalArtistPlays } from '../utils/artistMetrics';
 import { formatTime } from '../utils/lrcParser';
 
 interface SearchViewProps {
   tracks: Track[];
+  tracksById?: Record<string, Track>;
+  flowStats?: Record<string, FlowTrackStats>;
   playlists?: Playlist[];
   followedArtists?: FollowedArtist[];
   settings: AppSettings;
@@ -50,6 +54,8 @@ type SearchScope = 'online' | 'ytmusic' | 'library';
 
 export const SearchView: React.FC<SearchViewProps> = React.memo(({
   tracks,
+  tracksById = {},
+  flowStats = {},
   playlists = [],
   followedArtists = [],
   settings,
@@ -491,6 +497,14 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
             </button>
           )}
         </div>
+      )}
+
+      {selectedArtist && (
+        <ArtistProfilePanel
+          artist={selectedArtist}
+          localPlays={countLocalArtistPlays(selectedArtist.name, flowStats, tracksById)}
+          isLight={isLight}
+        />
       )}
 
       {/* Online Search Results */}

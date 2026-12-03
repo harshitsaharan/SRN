@@ -20,14 +20,33 @@ function sanitizeEqGains(gains: number[]): number[] {
   return out;
 }
 
-function computePreEqHeadroomGain(gains: number[]): number {
-  let maxPositive = 0;
-  for (const g of gains) {
-    if (g > maxPositive) maxPositive = g;
+function computePreEqHeadroomGain(gains: number[], ctx: AudioContext): number {
+  const sampleCount = 512;
+  const maxFrequency = Math.min(20000, ctx.sampleRate * 0.49);
+  const frequencies = new Float32Array(sampleCount);
+  const combinedDb = new Float32Array(sampleCount);
+  const magnitude = new Float32Array(sampleCount);
+  const phase = new Float32Array(sampleCount);
+
+  for (let i = 0; i < sampleCount; i++) {
+    const ratio = i / (sampleCount - 1);
+    frequencies[i] = 20 * Math.pow(maxFrequency / 20, ratio);
   }
-  // Balanced headroom scaling preserves punch & clarity while keeping peaks clip-free
-  const trimDb = -maxPositive * 0.34;
-  return Math.max(0.58, Math.min(1.0, Math.pow(10, trimDb / 20)));
+
+  for (let i = 0; i < EQ_FREQUENCIES.length; i++) {
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'peaking';
+    filter.frequency.value = EQ_FREQUENCIES[i];
+    filter.Q.value = i >= 4 && i <= 7 ? 1.1 : 1.41;
+    filter.gain.value = gains[i] ?? 0;
+    filter.getFrequencyResponse(frequencies, magnitude, phase);
+    for (let sample = 0; sample < sampleCount; sample++) {
+      combinedDb[sample] += 20 * Math.log10(Math.max(magnitude[sample], 1e-6));
+    }
+  }
+
+  const peakDb = Math.max(0, ...combinedDb);
+  return Math.pow(10, -(peakDb + 1.5) / 20);
 }
 
 function createImpulseResponse(ctx: AudioContext, durationSec = 1.6, decay = 3.2): AudioBuffer {
@@ -107,6 +126,7 @@ export class SrnDspPipeline {
     const ctx = this.ctx;
     if (
       !ctx ||
+      this.usingFallback ||
       typeof document === 'undefined' ||
       document.visibilityState !== 'visible' ||
       (ctx.state !== 'suspended' && (ctx.state as string) !== 'interrupted')
@@ -114,10 +134,98 @@ export class SrnDspPipeline {
       return;
     }
 
-    const active = this.usingFallback ? this.fallbackDeck : this.getActiveElement();
+    const active = this.getActiveElement();
     if (active.src && !active.paused) {
       void ctx.resume().catch(() => {});
     }
+  }
+
+  private settleCrossfadeForBackground(): void {
+    if (!this.ctx || !this.isCrossfadingState) return;
+
+    if (this.crossfadeTimerId !== null) {
+      window.clearTimeout(this.crossfadeTimerId);
+      this.crossfadeTimerId = null;
+    }
+
+    const activeId = this.activeDeck;
+    const otherId: 'A' | 'B' = activeId === 'A' ? 'B' : 'A';
+    const activeElement = this.getDeck(activeId);
+    const otherElement = this.getDeck(otherId);
+    const activeIsPlaying = Boolean(activeElement.src && !activeElement.paused);
+    const otherIsPlaying = Boolean(otherElement.src && !otherElement.paused);
+    const winningId = activeIsPlaying || !otherIsPlaying ? activeId : otherId;
+    const losingId: 'A' | 'B' = winningId === 'A' ? 'B' : 'A';
+    const now = this.ctx.currentTime;
+    const norm = this.getNormalizedDeckGain();
+    const winningGain = winningId === 'A' ? this.deckGainA : this.deckGainB;
+    const losingGain = losingId === 'A' ? this.deckGainA : this.deckGainB;
+    const winningFilter = winningId === 'A' ? this.deckFilterA : this.deckFilterB;
+    const losingFilter = losingId === 'A' ? this.deckFilterA : this.deckFilterB;
+
+    this.activeDeck = winningId;
+    winningGain?.gain.cancelScheduledValues(now);
+    losingGain?.gain.cancelScheduledValues(now);
+    winningGain?.gain.setValueAtTime(norm, now);
+    losingGain?.gain.setValueAtTime(0, now);
+    winningFilter?.frequency.cancelScheduledValues(now);
+    losingFilter?.frequency.cancelScheduledValues(now);
+    if (winningFilter && losingFilter) {
+      winningFilter.type = 'lowpass';
+      losingFilter.type = 'lowpass';
+      winningFilter.frequency.setValueAtTime(20000, now);
+      losingFilter.frequency.setValueAtTime(20000, now);
+    }
+
+    this.currentDeckAGain = winningId === 'A' ? norm : 0;
+    this.currentDeckBGain = winningId === 'B' ? norm : 0;
+    this.releaseElement(this.getDeck(losingId));
+    this.isCrossfadingState = false;
+  }
+
+  private routeInterruptedPlaybackToDirectDeck(): void {
+    if (
+      this.usingFallback ||
+      !this.ctx ||
+      typeof document === 'undefined' ||
+      document.visibilityState === 'visible'
+    ) {
+      return;
+    }
+
+    this.settleCrossfadeForBackground();
+    const active = this.getActiveElement();
+    if (!active.src || active.paused) return;
+
+    const sourceUrl = active.currentSrc || active.src;
+    const resumeAt = active.currentTime;
+    this.usingFallback = true;
+    this.releaseElement(this.deckA);
+    this.releaseElement(this.deckB);
+    this.releaseElement(this.fallbackDeck);
+    this.fallbackDeck.preload = 'auto';
+    this.fallbackDeck.src = sourceUrl;
+    this.fallbackDeck.volume = this.muted ? 0 : this.volume;
+    this.applyPlaybackProperties(this.fallbackDeck);
+    if (resumeAt > 0) {
+      try {
+        this.fallbackDeck.currentTime = resumeAt;
+      } catch {
+        this.fallbackDeck.addEventListener(
+          'loadedmetadata',
+          () => {
+            if (this.usingFallback && this.fallbackDeck.src === sourceUrl) {
+              this.fallbackDeck.currentTime = resumeAt;
+            }
+          },
+          { once: true }
+        );
+      }
+    }
+    void this.fallbackDeck.play().catch(() => {
+      this.onBufferingChange?.(false);
+      this.onDeckError?.('Unable to continue playback while the app is in the background');
+    });
   }
 
   constructor() {
@@ -246,6 +354,9 @@ export class SrnDspPipeline {
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') {
           this.resumeContextIfForeground();
+        } else {
+          this.settleCrossfadeForBackground();
+          this.routeInterruptedPlaybackToDirectDeck();
         }
       });
     }
@@ -279,11 +390,18 @@ export class SrnDspPipeline {
     }
   }
 
-  private async ensureContext(): Promise<AudioContext> {
+  private async ensureContext(resumeForPlayback = false): Promise<AudioContext> {
+    const canResume = typeof document === 'undefined' || document.visibilityState === 'visible';
     if (this.ctx) {
-      if (this.ctx.state === 'suspended' || (this.ctx.state as string) === 'interrupted') {
-        // Non-blocking resume so instant track-end (ended) transitions never hang in background
-        void this.ctx.resume().catch(() => {});
+      if (
+        resumeForPlayback &&
+        canResume &&
+        (this.ctx.state === 'suspended' || (this.ctx.state as string) === 'interrupted')
+      ) {
+        await Promise.race([
+          this.ctx.resume().catch(() => {}),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 80)),
+        ]);
       }
       return this.ctx;
     }
@@ -296,7 +414,7 @@ export class SrnDspPipeline {
       ctx = new AudioCtx();
     }
     this.ctx = ctx;
-    ctx.onstatechange = () => this.resumeContextIfForeground();
+    ctx.onstatechange = () => this.routeInterruptedPlaybackToDirectDeck();
 
     // 1. Dual-Deck Sources, Transition Filters (Automix V2) & Crossfade Gains
     this.sourceA = ctx.createMediaElementSource(this.deckA);
@@ -333,7 +451,7 @@ export class SrnDspPipeline {
 
     const sanitized = sanitizeEqGains(this.eqGains);
     this.preEqTrimGain = ctx.createGain();
-    this.preEqTrimGain.gain.value = computePreEqHeadroomGain(sanitized);
+    this.preEqTrimGain.gain.value = computePreEqHeadroomGain(sanitized, ctx);
     subSonicHp.connect(this.preEqTrimGain);
 
     this.eqNodes = EQ_FREQUENCIES.map((freq, idx) => {
@@ -455,7 +573,7 @@ export class SrnDspPipeline {
     const crystalShelf = ctx.createBiquadFilter();
     crystalShelf.type = 'highshelf';
     crystalShelf.frequency.value = 10500;
-    crystalShelf.gain.value = 1.6;
+    crystalShelf.gain.value = 0;
 
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 1024;
@@ -466,11 +584,11 @@ export class SrnDspPipeline {
 
     // Transparent studio peak limiter keeps full clarity and punch without distortion
     this.compressor = ctx.createDynamicsCompressor();
-    this.compressor.threshold.value = -0.8;
-    this.compressor.knee.value = 4;
-    this.compressor.ratio.value = 3.0;
-    this.compressor.attack.value = 0.004;
-    this.compressor.release.value = 0.16;
+    this.compressor.threshold.value = -4;
+    this.compressor.knee.value = 0;
+    this.compressor.ratio.value = 20;
+    this.compressor.attack.value = 0.003;
+    this.compressor.release.value = 0.12;
 
     spatialSum.connect(crystalShelf);
     crystalShelf.connect(this.analyser);
@@ -478,7 +596,7 @@ export class SrnDspPipeline {
     this.masterGain.connect(this.compressor);
     this.compressor.connect(ctx.destination);
 
-    if (ctx.state === 'suspended') {
+    if (resumeForPlayback && canResume && ctx.state === 'suspended') {
       await Promise.race([
         ctx.resume().catch(() => {}),
         new Promise<void>((r) => setTimeout(r, 80)),
@@ -512,6 +630,67 @@ export class SrnDspPipeline {
     withPitch.mozPreservesPitch = this.preservesPitch;
   }
 
+  private async loadFallbackDeck(
+    audioUrl: string,
+    autoplay: boolean,
+    seq: number,
+    signal?: AbortSignal,
+    resumeAt = 0
+  ): Promise<void> {
+    if (signal?.aborted || seq !== this.loadSeq) return;
+    this.usingFallback = true;
+    this.releaseElement(this.deckA);
+    this.releaseElement(this.deckB);
+    this.releaseElement(this.fallbackDeck);
+    this.fallbackDeck.preload = 'auto';
+    this.fallbackDeck.src = audioUrl;
+    this.fallbackDeck.volume = this.muted ? 0 : this.volume;
+    this.applyPlaybackProperties(this.fallbackDeck);
+    if (!autoplay) {
+      this.onBufferingChange?.(false);
+      return;
+    }
+    if (resumeAt > 0) {
+      const seek = () => {
+        if (this.usingFallback && this.fallbackDeck.src === audioUrl && this.fallbackDeck.readyState >= 1) {
+          const target = Number.isFinite(this.fallbackDeck.duration)
+            ? Math.min(this.fallbackDeck.duration, resumeAt)
+            : resumeAt;
+          try {
+            this.fallbackDeck.currentTime = Math.max(0, target);
+          } catch {
+            // Some remote streams do not support seeking until playback begins.
+          }
+        }
+      };
+      if (this.fallbackDeck.readyState >= 1) {
+        seek();
+      } else {
+        await new Promise<void>((resolve) => {
+          let timeout = 0;
+          const seekAndContinue = () => {
+            window.clearTimeout(timeout);
+            this.fallbackDeck.removeEventListener('loadedmetadata', seekAndContinue);
+            seek();
+            resolve();
+          };
+          timeout = window.setTimeout(() => {
+            this.fallbackDeck.removeEventListener('loadedmetadata', seekAndContinue);
+            this.fallbackDeck.addEventListener('loadedmetadata', seek, { once: true });
+            resolve();
+          }, 300);
+          this.fallbackDeck.addEventListener('loadedmetadata', seekAndContinue, { once: true });
+        });
+      }
+    }
+    await this.fallbackDeck.play();
+    if (signal?.aborted || seq !== this.loadSeq) {
+      this.releaseElement(this.fallbackDeck);
+      return;
+    }
+    this.onBufferingChange?.(false);
+  }
+
   public async loadAndPlay(audioUrl: string, autoplay = true, signal?: AbortSignal): Promise<void> {
     const seq = ++this.loadSeq;
     this.cancelCrossfade();
@@ -528,8 +707,23 @@ export class SrnDspPipeline {
     if (signal?.aborted || seq !== this.loadSeq) return;
     this.onBufferingChange?.(true);
 
-    await this.ensureContext();
+    let ctx: AudioContext;
+    try {
+      ctx = await this.ensureContext(autoplay);
+    } catch (error) {
+      if (signal?.aborted || seq !== this.loadSeq) return;
+      if (audioUrl.startsWith('http://') || audioUrl.startsWith('https://') || audioUrl.startsWith('blob:')) {
+        await this.loadFallbackDeck(audioUrl, autoplay, seq, signal);
+        return;
+      }
+      this.onBufferingChange?.(false);
+      throw error;
+    }
     if (signal?.aborted || seq !== this.loadSeq) return;
+    if (autoplay && ctx.state !== 'running') {
+      await this.loadFallbackDeck(audioUrl, true, seq, signal);
+      return;
+    }
 
     if (this.deckGainA && this.deckGainB && this.ctx) {
       const now = this.ctx.currentTime;
@@ -572,7 +766,6 @@ export class SrnDspPipeline {
           this.releaseElement(active);
           this.fallbackDeck.preload = 'auto';
           this.fallbackDeck.src = audioUrl;
-          this.fallbackDeck.currentTime = 0;
           this.fallbackDeck.volume = this.muted ? 0 : this.volume;
           this.applyPlaybackProperties(this.fallbackDeck);
           await this.fallbackDeck.play();
@@ -602,8 +795,22 @@ export class SrnDspPipeline {
       await this.loadAndPlay(nextAudioUrl, true, signal);
       return;
     }
-    const ctx = await this.ensureContext();
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+      await this.loadAndPlay(nextAudioUrl, true, signal);
+      return;
+    }
+    let ctx: AudioContext;
+    try {
+      ctx = await this.ensureContext(true);
+    } catch {
+      await this.loadAndPlay(nextAudioUrl, true, signal);
+      return;
+    }
     if (signal?.aborted || seq !== this.loadSeq) return;
+    if (ctx.state !== 'running') {
+      await this.loadAndPlay(nextAudioUrl, true, signal);
+      return;
+    }
 
     const outgoingId = this.activeDeck;
     const incomingId: 'A' | 'B' = outgoingId === 'A' ? 'B' : 'A';
@@ -763,7 +970,7 @@ export class SrnDspPipeline {
    * starts audio immediately without cold AudioContext construction delay.
    */
   public warmUp(): void {
-    void this.ensureContext().catch(() => {});
+    void this.ensureContext(true).catch(() => {});
   }
 
   /**
@@ -802,7 +1009,14 @@ export class SrnDspPipeline {
       if (this.fallbackDeck.src) await this.fallbackDeck.play();
       return;
     }
-    await this.ensureContext();
+    const ctx = await this.ensureContext(true);
+    if (ctx.state !== 'running') {
+      const active = this.getActiveElement();
+      if (active.src) {
+        await this.loadFallbackDeck(active.src, true, ++this.loadSeq, undefined, active.currentTime);
+      }
+      return;
+    }
     const el = this.getActiveElement();
     if (el.src) {
       await el.play();
@@ -868,7 +1082,7 @@ export class SrnDspPipeline {
     if (this.ctx) {
       const now = this.ctx.currentTime;
       if (this.preEqTrimGain) {
-        const trim = computePreEqHeadroomGain(sanitized);
+        const trim = computePreEqHeadroomGain(sanitized, this.ctx);
         this.preEqTrimGain.gain.cancelScheduledValues(now);
         this.preEqTrimGain.gain.setTargetAtTime(trim, now, 0.025);
       }
