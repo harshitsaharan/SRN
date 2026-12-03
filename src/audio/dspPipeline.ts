@@ -103,6 +103,23 @@ export class SrnDspPipeline {
   private onBufferingChange?: (buffering: boolean) => void;
   private loadSeq = 0;
 
+  private resumeContextIfForeground(): void {
+    const ctx = this.ctx;
+    if (
+      !ctx ||
+      typeof document === 'undefined' ||
+      document.visibilityState !== 'visible' ||
+      (ctx.state !== 'suspended' && (ctx.state as string) !== 'interrupted')
+    ) {
+      return;
+    }
+
+    const active = this.usingFallback ? this.fallbackDeck : this.getActiveElement();
+    if (active.src && !active.paused) {
+      void ctx.resume().catch(() => {});
+    }
+  }
+
   constructor() {
     this.deckA = new Audio();
     this.deckB = new Audio();
@@ -225,14 +242,10 @@ export class SrnDspPipeline {
     bindEvents(this.deckA, 'A');
     bindEvents(this.deckB, 'B');
 
-    // Automatically resume AudioContext when returning to foreground or if OS temporarily suspended it during playback
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
-        if (this.ctx && (this.ctx.state === 'suspended' || (this.ctx.state as string) === 'interrupted')) {
-          const active = this.usingFallback ? this.fallbackDeck : this.getActiveElement();
-          if (active.src && !active.paused) {
-            void this.ctx.resume().catch(() => {});
-          }
+        if (document.visibilityState === 'visible') {
+          this.resumeContextIfForeground();
         }
       });
     }
@@ -283,14 +296,7 @@ export class SrnDspPipeline {
       ctx = new AudioCtx();
     }
     this.ctx = ctx;
-    ctx.onstatechange = () => {
-      if (ctx.state === 'suspended' || (ctx.state as string) === 'interrupted') {
-        const active = this.usingFallback ? this.fallbackDeck : this.getActiveElement();
-        if (active.src && !active.paused) {
-          void ctx.resume().catch(() => {});
-        }
-      }
-    };
+    ctx.onstatechange = () => this.resumeContextIfForeground();
 
     // 1. Dual-Deck Sources, Transition Filters (Automix V2) & Crossfade Gains
     this.sourceA = ctx.createMediaElementSource(this.deckA);
