@@ -26,6 +26,7 @@ interface TrackActionModalProps {
   onToggleLike: (trackId: string) => void;
   onToggleFollowArtist?: (artistName: string) => void;
   onAddToPlaylist: (playlistId: string, track: Track) => void;
+  onRemoveFromPlaylist?: (playlistId: string, trackId: string) => void;
   onCreatePlaylistAndAdd: (playlistName: string, track: Track) => void;
   onDownloadTrack?: (track: Track) => void;
 }
@@ -42,6 +43,7 @@ export const TrackActionModal: React.FC<TrackActionModalProps> = ({
   onToggleLike,
   onToggleFollowArtist,
   onAddToPlaylist,
+  onRemoveFromPlaylist,
   onCreatePlaylistAndAdd,
   onDownloadTrack,
 }) => {
@@ -208,10 +210,18 @@ export const TrackActionModal: React.FC<TrackActionModalProps> = ({
                     <button
                       key={pl.id}
                       onClick={() => {
-                        onAddToPlaylist(pl.id, track);
-                        onClose();
+                        if (alreadyIn && onRemoveFromPlaylist) {
+                          onRemoveFromPlaylist(pl.id, track.id);
+                        } else {
+                          onAddToPlaylist(pl.id, track);
+                          onClose();
+                        }
                       }}
-                      className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl bg-white/[0.06] hover:bg-white/[0.13] border border-white/10 text-left text-xs font-bold transition"
+                      className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl border text-left text-xs font-bold transition ${
+                        alreadyIn
+                          ? 'bg-emerald-500/15 border-emerald-400/35 hover:bg-emerald-500/20'
+                          : 'bg-white/[0.06] hover:bg-white/[0.13] border-white/10'
+                      }`}
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
                         <Music className="w-3.5 h-3.5 text-white/60 shrink-0" />
@@ -219,7 +229,11 @@ export const TrackActionModal: React.FC<TrackActionModalProps> = ({
                       </span>
                       <span className="flex items-center gap-1.5 text-[10px] text-white/60 shrink-0">
                         {pl.trackIds.length} songs
-                        {alreadyIn && <Check className="w-3.5 h-3.5 text-emerald-400" />}
+                        {alreadyIn && (
+                          <span className="inline-flex items-center gap-0.5 text-emerald-400 font-extrabold">
+                            <Check className="w-3.5 h-3.5" /> Added
+                          </span>
+                        )}
                       </span>
                     </button>
                   );

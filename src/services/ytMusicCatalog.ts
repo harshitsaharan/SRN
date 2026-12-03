@@ -825,16 +825,16 @@ export async function resolveTrackStreamUrl(
       const streams = Array.isArray(data?.audioStreams) ? data.audioStreams : [];
       if (streams.length === 0) continue;
 
-      const sorted = [...streams]
-        .filter((s) => Boolean(s.url))
-        .sort((a, b) => {
-          const bDiff = (b.bitrate || 0) - (a.bitrate || 0);
-          if (Math.abs(bDiff) >= 32000) return bDiff;
-          const aMp4 = (a.mimeType || '').includes('mp4') ? 1 : 0;
-          const bMp4 = (b.mimeType || '').includes('mp4') ? 1 : 0;
-          if (aMp4 !== bMp4) return bMp4 - aMp4;
-          return bDiff;
-        });
+      const highBitrate = streams.filter((s) => Boolean(s.url) && (s.bitrate || 0) >= 64000);
+      const pool = highBitrate.length > 0 ? highBitrate : streams.filter((s) => Boolean(s.url));
+      const sorted = [...pool].sort((a, b) => {
+        const bDiff = (b.bitrate || 0) - (a.bitrate || 0);
+        if (Math.abs(bDiff) >= 32000) return bDiff;
+        const aMp4 = (a.mimeType || '').includes('mp4') ? 1 : 0;
+        const bMp4 = (b.mimeType || '').includes('mp4') ? 1 : 0;
+        if (aMp4 !== bMp4) return bMp4 - aMp4;
+        return bDiff;
+      });
 
       const bestUrl = sorted[0]?.url;
       if (bestUrl) {

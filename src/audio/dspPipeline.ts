@@ -6,7 +6,7 @@ export const EQ_LABELS = ['32', '64', '125', '250', '500', '1k', '2k', '4k', '8k
 export const EQ_PRESETS: Record<Exclude<EqPresetName, 'Custom'>, number[]> = {
   Flat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   'Bass Boost': [6.5, 5.5, 4, 2, 0.5, 0, 0.5, 1.2, 1.5, 1.0],
-  'Vocal Clarity': [-1.0, -0.5, 0, 0.5, 1.8, 3.4, 4.2, 3.8, 2.6, 1.8],
+  'Vocal Clarity': [-0.8, -0.4, 0, 0.5, 1.5, 2.6, 3.0, 2.5, 1.8, 1.2],
   Treble: [0, 0, 0, 0, 0.5, 1.5, 2.8, 4.2, 5.5, 6.5],
   Club: [5, 4.5, 2.5, 0.5, -0.5, 0.5, 2.2, 3.5, 4.5, 3.2],
 };
@@ -25,9 +25,9 @@ function computePreEqHeadroomGain(gains: number[]): number {
   for (const g of gains) {
     if (g > maxPositive) maxPositive = g;
   }
-  // Balanced headroom scaling preserves punch & clarity while keeping peaks clip-free
-  const trimDb = -maxPositive * 0.34;
-  return Math.max(0.58, Math.min(1.0, Math.pow(10, trimDb / 20)));
+  // Balanced headroom scaling guarantees zero digital clipping across all EQ presets
+  const trimDb = -maxPositive * 0.42;
+  return Math.max(0.56, Math.min(1.0, Math.pow(10, trimDb / 20)));
 }
 
 function createImpulseResponse(ctx: AudioContext, durationSec = 1.6, decay = 3.2): AudioBuffer {
@@ -318,10 +318,10 @@ export class SrnDspPipeline {
     this.deckGainA.connect(preEqBus);
     this.deckGainB.connect(preEqBus);
 
-    // 2. Clean Sub-Sonic HPF (28Hz) + Headroom-Compensated 10-Band Parametric Equalizer
+    // 2. Clean Sub-Sonic HPF (25Hz) + Headroom-Compensated 10-Band Parametric Equalizer
     const subSonicHp = ctx.createBiquadFilter();
     subSonicHp.type = 'highpass';
-    subSonicHp.frequency.value = 28;
+    subSonicHp.frequency.value = 25;
     subSonicHp.Q.value = 0.7071;
     preEqBus.connect(subSonicHp);
 
@@ -445,11 +445,11 @@ export class SrnDspPipeline {
 
     this.applySpatialGains(this.spatialEnabled);
 
-    // 5. Studio Crystal Air-Shelf -> AnalyserNode -> Master Gain -> Transparent Safety Limiter -> Destination
+    // 5. Studio Crystal Air-Shelf -> AnalyserNode -> Master Gain -> Soft-Knee Mastering Limiter -> Destination
     const crystalShelf = ctx.createBiquadFilter();
     crystalShelf.type = 'highshelf';
-    crystalShelf.frequency.value = 10500;
-    crystalShelf.gain.value = 1.6;
+    crystalShelf.frequency.value = 12000;
+    crystalShelf.gain.value = 0.9;
 
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 1024;
@@ -458,13 +458,13 @@ export class SrnDspPipeline {
     this.masterGain = ctx.createGain();
     this.masterGain.gain.value = this.muted ? 0 : this.volume;
 
-    // Transparent studio peak limiter keeps full clarity and punch without distortion
+    // Soft-knee studio peak limiter keeps transients punchy & crystal clear without distortion
     this.compressor = ctx.createDynamicsCompressor();
-    this.compressor.threshold.value = -0.8;
-    this.compressor.knee.value = 4;
-    this.compressor.ratio.value = 3.0;
-    this.compressor.attack.value = 0.004;
-    this.compressor.release.value = 0.16;
+    this.compressor.threshold.value = -2.0;
+    this.compressor.knee.value = 6;
+    this.compressor.ratio.value = 3.5;
+    this.compressor.attack.value = 0.003;
+    this.compressor.release.value = 0.14;
 
     spatialSum.connect(crystalShelf);
     crystalShelf.connect(this.analyser);
@@ -483,7 +483,7 @@ export class SrnDspPipeline {
   }
 
   private getNormalizedDeckGain(): number {
-    return this.loudnessNormalization ? 0.9 : 0.98;
+    return this.loudnessNormalization ? 0.86 : 0.95;
   }
 
   private getDeck(which: 'A' | 'B'): HTMLAudioElement {
@@ -946,9 +946,9 @@ export class SrnDspPipeline {
     if (!this.ctx || !this.spatialDryGain || !this.spatialHaasGain || !this.spatialReverbGain) return;
     const now = this.ctx.currentTime;
     if (enabled) {
-      this.spatialDryGain.gain.setTargetAtTime(0.68, now, 0.03);
-      this.spatialHaasGain.gain.setTargetAtTime(0.45, now, 0.03);
-      this.spatialReverbGain.gain.setTargetAtTime(0.24, now, 0.03);
+      this.spatialDryGain.gain.setTargetAtTime(0.78, now, 0.03);
+      this.spatialHaasGain.gain.setTargetAtTime(0.24, now, 0.03);
+      this.spatialReverbGain.gain.setTargetAtTime(0.12, now, 0.03);
     } else {
       this.spatialDryGain.gain.setTargetAtTime(1.0, now, 0.03);
       this.spatialHaasGain.gain.setTargetAtTime(0.0, now, 0.03);

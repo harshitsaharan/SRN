@@ -35,16 +35,28 @@ import { SpotifyConnectModal } from './components/SpotifyConnectModal';
 import { SrnLogo } from './components/SrnLogo';
 import { TrackActionModal } from './components/TrackActionModal';
 import { UserProfile, WelcomeLoginPage } from './components/WelcomeLoginPage';
+import { YtMusicConnectModal } from './components/YtMusicConnectModal';
 import { YtMusicView } from './components/YtMusicView';
 import { fetchRealLyricsForTrack } from './services/lyricsService';
 import { submitListenBrainz } from './services/listenBrainz';
 import {
   SpotifyImportedPlaylist,
   SpotifySession,
-  connectSpotifyDirect,
+  SpotifySyncedArtist,
+  completeSpotifyPkceCallbackIfPresent,
   loadSpotifySession,
   saveSpotifySession,
+  syncSpotifyAccountLibrary,
 } from './services/spotifyService';
+import {
+  YtImportedPlaylist,
+  YtMusicSession,
+  YtSyncedArtist,
+  completeYtPkceCallbackIfPresent,
+  loadYtSession,
+  saveYtSession,
+  syncYtAccountLibrary,
+} from './services/ytMusicAccountService';
 import {
   fetchArtistProfileQuick,
   fetchSmartShuffleRecommendations,
@@ -171,8 +183,11 @@ export function App() {
   const hiddenYtRef = useRef<HiddenYtHandle | null>(null);
   const usingHiddenYtRef = useRef(false);
   const [actionModalTrack, setActionModalTrack] = useState<Track | null>(null);
+  const [actionModalMode, setActionModalMode] = useState<'actions' | 'playlists'>('actions');
   const [spotifyModalOpen, setSpotifyModalOpen] = useState(false);
   const [spotifySession, setSpotifySession] = useState<SpotifySession | null>(() => loadSpotifySession());
+  const [ytConnectModalOpen, setYtConnectModalOpen] = useState(false);
+  const [ytAccountSession, setYtAccountSession] = useState<YtMusicSession | null>(() => loadYtSession());
   const [onlineTracksMap, setOnlineTracksMap] = useState<Record<string, Track>>(() =>
     loadSavedOnlineTracks()
   );
@@ -1822,12 +1837,13 @@ export function App() {
     []
   );
 
-  const handleSpotifyAccountSyncComplete = useCallback(
-    (likedTracks: Track[], importedPlaylists: SpotifyImportedPlaylist[], nextSession?: SpotifySession) => {
-      if (nextSession) {
-        saveSpotifySession(nextSession);
-        setSpotifySession(nextSession);
-      }
+  const mergeSyncedCatalogContent = useCallback(
+    (
+      sourceLabel: string,
+      likedTracks: Track[],
+      importedPlaylists: { id: string; name: string; tracks: Track[] }[],
+      syncedArtists?: { id: string; name: string; imageUrl: string }[]
+    ) => {
       const allIncoming = [...likedTracks, ...importedPlaylists.flatMap((p) => p.tracks)];
       if (allIncoming.length > 0) {
         const mapEntries: Record<string, Track> = {};
@@ -1873,33 +1889,117 @@ export function App() {
           return next;
         });
       }
+
+      if (syncedArtists && syncedArtists.length > 0) {
+        setFollowedArtists((prev) => {
+          const existingNames = new Set(prev.map((a) => a.name.trim().toLowerCase()));
+          const incoming: FollowedArtist[] = syncedArtists
+            .filter((sa) => sa.name && !existingNames.has(sa.name.trim().toLowerCase()))
+            .map((sa) => ({
+              id: sa.id,
+              name: sa.name.trim(),
+              imageUrl: sa.imageUrl || '',
+              followedAt: Date.now(),
+            }));
+          const next = [...incoming, ...prev];
+          saveFollowedArtists(next);
+          updateSettings({ favoriteArtists: next.map((a) => a.name) });
+          return next;
+        });
+      }
+
+      showToast(`Synced ${importedPlaylists.length} playlists & ${likedTracks.length} liked songs from ${sourceLabel}`);
       setActiveTab('library');
     },
-    []
+    [showToast, updateSettings]
   );
 
-  // Direct 1-click Spotify connect (no OAuth client ID or link pasting needed)
-  const handleDirectConnectSpotify = useCallback(async () => {
-    try {
-      const res = await connectSpotifyDirect(userProfile.name);
-      handleSpotifyAccountSyncComplete(res.likedTracks, res.playlists, res.session);
-      handleChangeCatalogueFeed('spotify');
-    } catch {
-      setSpotifyModalOpen(true);
-    }
-  }, [handleChangeCatalogueFeed, handleSpotifyAccountSyncComplete, userProfile.name]);
+  const handleSpotifyImportComplete = useCallback(
+    (playlistName: string, importedTracks: Track[]) => {
+      if (importedTracks.length === 0) return;
+      mergeSyncedCatalogContent('Spotify', [], [
+        { id: `pl-sp-url-${safeUuid()}`, name: playlistName, tracks: importedTracks },
+      ]);
+    },
+    [mergeSyncedCatalogContent]
+  );
+
+  const handleSpotifyAccountSyncComplete = useCallback(
+    (
+      likedTracks: Track[],
+      importedPlaylists: SpotifyImportedPlaylist[],
+      nextSession?: SpotifySession,
+      syncedArtists?: SpotifySyncedArtist[]
+    ) => {
+      if (nextSession) {
+        saveSpotifySession(nextSession);
+        setSpotifySession(nextSession);
+      }
+      mergeSyncedCatalogContent('Spotify', likedTracks, importedPlaylists, syncedArtists);
+    },
+    [mergeSyncedCatalogContent]
+  );
+
+  const handleYtImportComplete = useCallback(
+    (playlistName: string, importedTracks: Track[]) => {
+      if (importedTracks.length === 0) return;
+      mergeSyncedCatalogContent('YouTube Music', [], [
+        { id: `pl-yt-url-${safeUuid()}`, name: playlistName, tracks: importedTracks },
+      ]);
+    },
+    [mergeSyncedCatalogContent]
+  );
+
+  const handleYtAccountSyncComplete = useCallback(
+    (
+      likedTracks: Track[],
+      importedPlaylists: YtImportedPlaylist[],
+      nextSession?: YtMusicSession,
+      syncedArtists?: YtSyncedArtist[]
+    ) => {
+      if (nextSession) {
+        saveYtSession(nextSession);
+        setYtAccountSession(nextSession);
+      }
+      mergeSyncedCatalogContent('YouTube Music', likedTracks, importedPlaylists, syncedArtists);
+    },
+    [mergeSyncedCatalogContent]
+  );
+
+  // Handle Spotify & Google/YT Music OAuth PKCE callbacks on app boot
+  useEffect(() => {
+    void completeSpotifyPkceCallbackIfPresent().then((sess) => {
+      if (!sess) return;
+      setSpotifySession(sess);
+      void syncSpotifyAccountLibrary(sess)
+        .then((res) => {
+          handleSpotifyAccountSyncComplete(res.likedTracks, res.playlists, sess, res.followedArtists);
+        })
+        .catch(() => {});
+    });
+    void completeYtPkceCallbackIfPresent().then((ytSess) => {
+      if (!ytSess) return;
+      setYtAccountSession(ytSess);
+      void syncYtAccountLibrary(ytSess)
+        .then((res) => {
+          handleYtAccountSyncComplete(res.likedTracks, res.playlists, ytSess, res.followedArtists);
+        })
+        .catch(() => {});
+    });
+  }, [handleSpotifyAccountSyncComplete, handleYtAccountSyncComplete]);
 
   const handleSpotifyTrigger = useCallback(() => {
-    if (spotifySession) {
-      setSpotifyModalOpen(true);
-    } else {
-      void handleDirectConnectSpotify();
-    }
-  }, [handleDirectConnectSpotify, spotifySession]);
+    setSpotifyModalOpen(true);
+  }, []);
 
   const handleDisconnectSpotify = useCallback(() => {
     saveSpotifySession(null);
     setSpotifySession(null);
+  }, []);
+
+  const handleDisconnectYtAccount = useCallback(() => {
+    saveYtSession(null);
+    setYtAccountSession(null);
   }, []);
 
   const handleToggleFollowArtist = useCallback(
@@ -2124,6 +2224,10 @@ export function App() {
     }
     if (spotifyModalOpen) {
       setSpotifyModalOpen(false);
+      return true;
+    }
+    if (ytConnectModalOpen) {
+      setYtConnectModalOpen(false);
       return true;
     }
     if (settingsOpen) {
@@ -2946,7 +3050,22 @@ export function App() {
                       <span>Connect Spotify</span>
                     </span>
                     <span className="text-[11px] text-[#1DB954] font-bold truncate max-w-[96px]">
-                      {spotifySession ? 'Connected' : '1-Tap'}
+                      {spotifySession ? spotifySession.displayName : 'Sync'}
+                    </span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      setYtConnectModalOpen(true);
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
+                  >
+                    <span className="flex items-center gap-3">
+                      <Youtube className="w-4 h-4 text-rose-500" />
+                      <span>Connect YT Music</span>
+                    </span>
+                    <span className="text-[11px] text-rose-400 font-bold truncate max-w-[96px]">
+                      {ytAccountSession ? ytAccountSession.displayName : 'Sync'}
                     </span>
                   </button>
                   <button
@@ -3129,16 +3248,21 @@ export function App() {
           {activeTab === 'ytmusic' && (
             <YtMusicView
               ytHubConnected={ytHubConnected}
+              ytAccountSession={ytAccountSession}
               currentTrackId={currentTrack?.id ?? null}
               favoriteIds={favoriteIds}
               settings={settings}
               onConnect={handleConnectYtMusic}
               onDisconnect={handleDisconnectYtMusic}
+              onOpenAccountSync={() => setYtConnectModalOpen(true)}
               onPlayOnlineTrack={handlePlayOnlineTrack}
               onShuffleOnlineTracks={handleShuffleOnlineTracks}
               onAddOnlineTrackToQueue={handleAddOnlineTrackToQueue}
               onToggleLike={handleToggleLike}
-              onOpenTrackMenu={setActionModalTrack}
+              onOpenTrackMenu={(track) => {
+                setActionModalMode('actions');
+                setActionModalTrack(track);
+              }}
               registerBackHandler={registerSubViewBack}
             />
           )}
@@ -3203,6 +3327,8 @@ export function App() {
               onAddTrackToFolder={handleAddTrackToFolder}
               onOpenSpotifyConnect={handleSpotifyTrigger}
               spotifyUserName={spotifySession?.displayName ?? null}
+              onOpenYtMusicConnect={() => setYtConnectModalOpen(true)}
+              ytMusicUserName={ytAccountSession?.displayName ?? null}
             />
           )}
 
@@ -3324,6 +3450,10 @@ export function App() {
         sleepTimerActive={sleepDeadlineMs !== null || sleepAfterTrack}
         onShareTrack={handleShareTrack}
         onDownloadTrack={handleDownloadSong}
+        onAddToPlaylist={(t) => {
+          setActionModalMode('playlists');
+          setActionModalTrack(t);
+        }}
         onNotify={showToast}
         lyricsLoading={lyricsLoading}
         onRetryFetchLyrics={handleRetryFetchLyrics}
@@ -3524,6 +3654,7 @@ export function App() {
       {/* Unified Three-Dot Action Sheet & Add-to-Playlist Modal */}
       <TrackActionModal
         track={actionModalTrack}
+        initialMode={actionModalMode}
         playlists={playlists}
         isLiked={actionModalTrack ? favoriteIds.includes(actionModalTrack.id) : false}
         isArtistFollowed={
@@ -3531,7 +3662,10 @@ export function App() {
             ? isArtistFollowed(followedArtists, extractPrimaryArtistName(actionModalTrack.artist))
             : false
         }
-        onClose={() => setActionModalTrack(null)}
+        onClose={() => {
+          setActionModalTrack(null);
+          setActionModalMode('actions');
+        }}
         onPlayNow={(t) => {
           if (t.audioUrl.startsWith('http') || t.ytVideoId || t.id.startsWith('spotify-')) {
             handlePlayOnlineTrack(t);
@@ -3549,18 +3683,31 @@ export function App() {
         onToggleLike={handleToggleLike}
         onToggleFollowArtist={handleToggleFollowArtist}
         onAddToPlaylist={handleAddOnlineTrackToPlaylist}
+        onRemoveFromPlaylist={handleRemoveTrackFromPlaylist}
         onCreatePlaylistAndAdd={handleCreatePlaylistAndAddTrack}
         onDownloadTrack={handleDownloadSong}
       />
 
-      {/* 1-Click Spotify Connect & Mix Sync Modal */}
+      {/* Full Spotify Account Connect, Playlist Import & Quick Sync Modal */}
       <SpotifyConnectModal
         isOpen={spotifyModalOpen}
         session={spotifySession}
         listenerName={userProfile.name}
         onClose={() => setSpotifyModalOpen(false)}
         onDisconnect={handleDisconnectSpotify}
+        onImportComplete={handleSpotifyImportComplete}
         onAccountSyncComplete={handleSpotifyAccountSyncComplete}
+      />
+
+      {/* Full YouTube Music Account Connect, @Handle / Playlist Import & Quick Sync Modal */}
+      <YtMusicConnectModal
+        isOpen={ytConnectModalOpen}
+        session={ytAccountSession}
+        listenerName={userProfile.name}
+        onClose={() => setYtConnectModalOpen(false)}
+        onDisconnect={handleDisconnectYtAccount}
+        onImportComplete={handleYtImportComplete}
+        onAccountSyncComplete={handleYtAccountSyncComplete}
       />
     </div>
   );

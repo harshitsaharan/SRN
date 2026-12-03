@@ -11,6 +11,7 @@ import {
   Headphones,
   Heart,
   ListMusic,
+  ListPlus,
   Loader2,
   MessageSquareQuote,
   Mic2,
@@ -74,6 +75,7 @@ interface NowPlayingOverlayProps {
   sleepTimerActive?: boolean;
   onShareTrack?: (track: Track) => void;
   onDownloadTrack?: (track: Track) => Promise<void> | void;
+  onAddToPlaylist?: (track: Track) => void;
   onNotify?: (message: string) => void;
   lyricsLoading?: boolean;
   onRetryFetchLyrics?: () => void;
@@ -116,6 +118,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
   sleepTimerActive = false,
   onShareTrack,
   onDownloadTrack,
+  onAddToPlaylist,
   onNotify,
   lyricsLoading = false,
   onRetryFetchLyrics,
@@ -633,6 +636,17 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
               <ListMusic className="w-3.5 h-3.5" />
               Queue
             </button>
+
+            {onAddToPlaylist && (
+              <button
+                onClick={() => onAddToPlaylist(track)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border border-white/20 bg-white/5 hover:bg-white/15 transition"
+                title="Add current song to Playlist"
+              >
+                <ListPlus className="w-3.5 h-3.5" />
+                Playlist
+              </button>
+            )}
           </div>
         </div>
 
@@ -696,6 +710,18 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             </div>
 
             <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
+              {onAddToPlaylist && (
+                <button
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onAddToPlaylist(track);
+                  }}
+                  className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.09] hover:bg-white/15"
+                >
+                  <ListPlus className="w-4 h-4 text-[var(--ink-primary)]" />
+                  <span>Add to Playlist</span>
+                </button>
+              )}
               {onDownloadTrack && (track.audioUrl || track.isBuiltIn) && (
                 <button
                   onClick={() => {
