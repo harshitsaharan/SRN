@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import {
   ArtistMatch,
+  fetchCurrentChartTracks,
   fetchArtistAvatarsBatch,
   fetchArtistDiscographyBatch,
   fetchStationMixFast,
@@ -30,70 +31,73 @@ import { FollowedArtist, isArtistFollowed } from '../storage/followedArtists';
 import { AppSettings, FlowTrackStats, Track } from '../types/music';
 import { formatTime } from '../utils/lrcParser';
 
-const SIGNIN_PROMPT_HIDDEN_KEY = 'srn_hide_signin_prompt';
-
 const POPULAR_RADIOS = [
   {
     id: 'arijit-radio',
     title: 'Arijit Singh Radio',
     subtitle: 'With Sachin-Jigar, Atif Aslam, Pritam and more',
     query: 'Arijit Singh Atif Aslam Pritam Best Hits',
-    badgeBg: 'from-emerald-400 to-teal-600',
+    artists: ['Arijit Singh', 'Atif Aslam', 'Pritam'],
     accentBg: 'from-emerald-500/30 via-teal-500/20 to-zinc-900',
-    initials: ['AS', 'PR', 'AT', 'SJ'],
   },
   {
     id: 'kk-radio',
     title: 'KK Radio',
     subtitle: 'With Pritam, Mohit Chauhan, Emraan Hashmi hits',
     query: 'KK Pritam Mohit Chauhan Evergreen Hits',
-    badgeBg: 'from-sky-400 to-indigo-600',
+    artists: ['KK', 'Pritam', 'Mohit Chauhan'],
     accentBg: 'from-sky-500/30 via-indigo-500/20 to-zinc-900',
-    initials: ['KK', 'MC', 'PR', 'AR'],
   },
   {
     id: 'shreya-radio',
     title: 'Shreya Ghoshal Radio',
     subtitle: 'With Sunidhi Chauhan, Sonu Nigam, A.R. Rahman',
     query: 'Shreya Ghoshal Sonu Nigam A.R. Rahman Hits',
-    badgeBg: 'from-rose-400 to-fuchsia-600',
+    artists: ['Shreya Ghoshal', 'Sonu Nigam', 'A.R. Rahman'],
     accentBg: 'from-rose-500/30 via-fuchsia-500/20 to-zinc-900',
-    initials: ['SG', 'SN', 'SC', 'AR'],
   },
   {
     id: 'weeknd-radio',
     title: 'The Weeknd Radio',
     subtitle: 'With Bruno Mars, Dua Lipa, Travis Scott and more',
     query: 'The Weeknd Dua Lipa Bruno Mars Pop Hits',
-    badgeBg: 'from-violet-400 to-purple-700',
+    artists: ['The Weeknd', 'Dua Lipa', 'Bruno Mars'],
     accentBg: 'from-violet-500/30 via-purple-500/20 to-zinc-900',
-    initials: ['TW', 'DL', 'BM', 'TS'],
   },
   {
     id: 'sidhu-radio',
     title: 'Sidhu Moose Wala Radio',
     subtitle: 'With Karan Aujla, AP Dhillon, Diljit Dosanjh',
     query: 'Sidhu Moose Wala Karan Aujla Diljit Dosanjh Punjabi',
-    badgeBg: 'from-amber-400 to-orange-600',
+    artists: ['Sidhu Moose Wala', 'Karan Aujla', 'Diljit Dosanjh'],
     accentBg: 'from-amber-500/30 via-orange-500/20 to-zinc-900',
-    initials: ['SM', 'KA', 'DD', 'AP'],
   },
 ];
 
-const FEATURED_CHARTS = [
+const FEATURED_CHARTS: {
+  id: string;
+  title: string;
+  subtitle: string;
+  query: string;
+  chartSource?: 'global' | 'india';
+  gradient: string;
+  tag: string;
+}[] = [
   {
     id: 'top-global',
     title: 'Top Songs Global',
-    subtitle: 'Your weekly update of the most played tracks globally',
-    query: 'Global Top 50 Songs Trending 2025',
+    subtitle: 'Live multi-region Apple Music chart aggregate',
+    query: 'Global top songs chart trending',
+    chartSource: 'global',
     gradient: 'from-indigo-500 via-fuchsia-500 to-rose-500',
     tag: 'GLOBAL',
   },
   {
     id: 'top-india',
     title: 'Top Songs India',
-    subtitle: 'Your weekly update of the most played tracks in India',
-    query: 'Top 50 India Bollywood Punjabi Trending Songs',
+    subtitle: 'Live Apple Music India chart',
+    query: 'India top songs chart trending Bollywood Punjabi',
+    chartSource: 'india',
     gradient: 'from-emerald-400 via-teal-500 to-cyan-600',
     tag: 'INDIA',
   },
@@ -101,7 +105,7 @@ const FEATURED_CHARTS = [
     id: 'viral-global',
     title: 'Viral 50 Global',
     subtitle: 'Most viral songs climbing fast across charts worldwide',
-    query: 'Viral 50 Global Hit Songs 2025',
+    query: 'Viral 50 Global hit songs trending',
     gradient: 'from-amber-400 via-orange-500 to-red-600',
     tag: 'VIRAL 50',
   },
@@ -116,11 +120,11 @@ const FEATURED_CHARTS = [
 ];
 
 const VIBE_STATIONS = [
-  { label: 'Bollywood Hits', query: 'Trending Bollywood Hits 2025', gradient: 'from-rose-500 to-orange-500' },
-  { label: 'Punjabi Bangers', query: 'Diljit Dosanjh Karan Aujla Hits', gradient: 'from-violet-600 to-fuchsia-500' },
+  { label: 'Bollywood Hits', query: 'Trending Bollywood Hits latest', gradient: 'from-rose-500 to-orange-500' },
+  { label: 'Punjabi Bangers', query: 'Punjabi latest hits Diljit Dosanjh Karan Aujla AP Dhillon', gradient: 'from-violet-600 to-fuchsia-500' },
   { label: 'Arijit Romance', query: 'Arijit Singh Romantic Hits', gradient: 'from-pink-600 to-rose-400' },
   { label: 'Midnight Lo-Fi', query: 'Hindi Lofi Chill Slowed Reverb', gradient: 'from-cyan-500 to-blue-600' },
-  { label: 'Global Pop', query: 'The Weeknd Dua Lipa Top Hits', gradient: 'from-emerald-500 to-teal-600' },
+  { label: 'Global Pop', query: 'Global pop current chart hits', gradient: 'from-emerald-500 to-teal-600' },
   { label: '90s Evergreen', query: '90s Kumar Sanu Udit Narayan Hits', gradient: 'from-amber-500 to-red-500' },
 ];
 
@@ -133,13 +137,20 @@ const SPOTLIGHT_ARTISTS = [
   'Sidhu Moose Wala',
   'Pritam',
   'The Weeknd',
+  'KK',
+  'Mohit Chauhan',
+  'Sunidhi Chauhan',
+  'Sonu Nigam',
+  'A.R. Rahman',
+  'Dua Lipa',
+  'Bruno Mars',
 ];
 
 const MOOD_CHIPS = [
   { id: 'all', label: 'All Hits', query: 'Trending Bollywood Punjabi Hits' },
   { id: 'romantic', label: 'Romantic', query: 'Arijit Singh Atif Aslam Love Songs' },
   { id: 'gym', label: 'Gym Pump', query: 'Sidhu Moose Wala AP Dhillon Workout Hits' },
-  { id: 'drive', label: 'Long Drive', query: 'Punjabi Long Drive Car Songs 2025' },
+  { id: 'drive', label: 'Long Drive', query: 'Punjabi Long Drive Car Songs' },
   { id: 'night', label: 'Late Night', query: 'Midnight Hindi Chill Lofi Hits' },
   { id: 'party', label: 'Party', query: 'Badshah Honey Singh Diljit Party Hits' },
   { id: 'sad', label: 'Sad Vibes', query: 'Heartbreak Hindi Sad Songs Best' },
@@ -175,9 +186,6 @@ interface HomeViewProps {
   favoriteArtists?: string[];
   followedArtists?: FollowedArtist[];
   onToggleFollowArtist?: (artist: { id?: string; name: string; imageUrl?: string; token?: string }) => void;
-  catalogueFeed?: 'youtube' | 'spotify';
-  spotifyConnected?: boolean;
-  onOpenSpotifyConnect?: () => void;
 }
 
 export const HomeView: React.FC<HomeViewProps> = React.memo(({
@@ -204,9 +212,6 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   favoriteArtists = [],
   followedArtists = [],
   onToggleFollowArtist,
-  catalogueFeed = 'youtube',
-  spotifyConnected = false,
-  onOpenSpotifyConnect,
 }) => {
   const [trendingTracks, setTrendingTracks] = useState<Track[]>([]);
   const [trendingLoading, setTrendingLoading] = useState(true);
@@ -215,27 +220,19 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   const [selectedArtist, setSelectedArtist] = useState<ArtistMatch | null>(null);
   const [artistTracks, setArtistTracks] = useState<Track[]>([]);
   const [artistLoading, setArtistLoading] = useState(false);
+  const [artistError, setArtistError] = useState('');
+  const [artistNextPage, setArtistNextPage] = useState(0);
+  const [artistHasMore, setArtistHasMore] = useState(false);
+  const [artistMoreLoading, setArtistMoreLoading] = useState(false);
+  const [artistMoreError, setArtistMoreError] = useState('');
+  const [selectedChart, setSelectedChart] = useState<(typeof FEATURED_CHARTS)[number] | null>(null);
+  const [chartTracks, setChartTracks] = useState<Track[]>([]);
+  const [chartLoading, setChartLoading] = useState(false);
+  const [chartError, setChartError] = useState('');
+  const [chartDataInfo, setChartDataInfo] = useState('');
+  const [stationError, setStationError] = useState('');
   const [activeMoodId, setActiveMoodId] = useState('all');
   const [artistAvatars, setArtistAvatars] = useState<Record<string, ArtistMatch>>({});
-  const [hideSignInPrompt, setHideSignInPrompt] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(SIGNIN_PROMPT_HIDDEN_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
-  const [confirmHideSignInOpen, setConfirmHideSignInOpen] = useState(false);
-
-  const handleConfirmHideSignIn = () => {
-    try {
-      localStorage.setItem(SIGNIN_PROMPT_HIDDEN_KEY, '1');
-    } catch {
-      // ignore storage errors
-    }
-    setHideSignInPrompt(true);
-    setConfirmHideSignInOpen(false);
-  };
-
   const homeFetchAbortRef = useRef<AbortController | null>(null);
 
   const isLight = settings.theme === 'light';
@@ -335,6 +332,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
     const controller = new AbortController();
     homeFetchAbortRef.current = controller;
     setTrendingLoading(true);
+    setStationError('');
     try {
       const tracksFast = await fetchStationMixFast(query, controller.signal);
       if (controller.signal.aborted) return;
@@ -344,9 +342,59 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           onShuffleOnlineTracks(tracksFast);
           if (label) onNotify?.(`Playing ${label} mix`);
         }
+      } else {
+        setStationError(`No playable tracks were found for ${label || 'this station'}. Try again.`);
+      }
+    } catch {
+      if (!controller.signal.aborted) {
+        setStationError(`Could not load ${label || 'this station'}. Check your connection and try again.`);
       }
     } finally {
       if (!controller.signal.aborted) setTrendingLoading(false);
+    }
+  };
+
+  const handleOpenChart = async (chart: (typeof FEATURED_CHARTS)[number]) => {
+    homeFetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    homeFetchAbortRef.current = controller;
+    setSelectedChart(chart);
+    setChartTracks([]);
+    setChartError('');
+    setChartDataInfo('');
+    setChartLoading(true);
+    try {
+      let tracks: Track[];
+      if (chart.chartSource) {
+        const result = await fetchCurrentChartTracks(chart.chartSource, controller.signal);
+        if (controller.signal.aborted) return;
+        tracks = result.tracks;
+        const updatedAt = result.updatedAt ? new Date(result.updatedAt).toLocaleString() : 'recently';
+        setChartDataInfo(`${result.source} · updated ${updatedAt}`);
+      } else {
+        const currentChartQuery = `${chart.query} ${new Date().getFullYear()}`;
+        const primary = await fetchStationMixFast(currentChartQuery, controller.signal);
+        if (controller.signal.aborted) return;
+        tracks = primary;
+        if (tracks.length < 12) {
+          const extra = await searchOnlineCatalogPage(currentChartQuery, 1, controller.signal);
+          if (controller.signal.aborted) return;
+          const seen = new Set(tracks.map((track) => track.id));
+          tracks = [...tracks, ...extra.tracks.filter((track) => !seen.has(track.id))];
+        }
+        setChartDataInfo('Catalog search results · not a ranked chart');
+      }
+      if (tracks.length === 0) {
+        setChartError('No playable chart tracks are available right now. Check your connection and retry.');
+      } else {
+        setChartTracks(tracks);
+      }
+    } catch {
+      if (!controller.signal.aborted) {
+        setChartError('Could not load the latest catalog tracks. Check your connection and retry.');
+      }
+    } finally {
+      if (!controller.signal.aborted) setChartLoading(false);
     }
   };
 
@@ -376,12 +424,16 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
     const controller = new AbortController();
     homeFetchAbortRef.current = controller;
     setArtistLoading(true);
+    setArtistError('');
+    setArtistMoreError('');
     setSelectedArtist({
       id: `spot-${artistName}`,
       name: artistName,
       imageUrl: '',
     });
     setArtistTracks([]);
+    setArtistHasMore(false);
+    setArtistNextPage(0);
     try {
       const res = await searchOnlineCatalogPage(artistName, 1, controller.signal);
       if (controller.signal.aborted) return;
@@ -392,44 +444,66 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           matched.id,
           matched.name,
           0,
-          3,
+          8,
           matched.token,
           controller.signal
         );
         if (controller.signal.aborted) return;
         setArtistTracks(batch.tracks.length > 0 ? batch.tracks : res.tracks);
+        setArtistHasMore(batch.hasMore);
+        setArtistNextPage(batch.nextPage);
       } else {
         setArtistTracks(res.tracks);
+        setArtistHasMore(res.hasMore);
+        setArtistNextPage(res.nextPage);
+      }
+      if (!res.artists[0] && res.tracks.length === 0) {
+        setArtistError(`No songs found for ${artistName}. Try searching for the artist in Search.`);
+      }
+    } catch {
+      if (!controller.signal.aborted) {
+        setArtistError(`Could not load ${artistName}'s music. Check your connection and try again.`);
       }
     } finally {
       if (!controller.signal.aborted) setArtistLoading(false);
     }
   };
 
+  const handleLoadMoreArtistTracks = async () => {
+    if (!selectedArtist || artistMoreLoading || !artistHasMore) return;
+    homeFetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    homeFetchAbortRef.current = controller;
+    setArtistMoreLoading(true);
+    setArtistMoreError('');
+    try {
+      const batch = await fetchArtistDiscographyBatch(
+        selectedArtist.id,
+        selectedArtist.name,
+        artistNextPage,
+        8,
+        selectedArtist.token,
+        controller.signal
+      );
+      if (controller.signal.aborted) return;
+      setArtistTracks((current) => {
+        const ids = new Set(current.map((track) => track.id));
+        return [...current, ...batch.tracks.filter((track) => !ids.has(track.id))];
+      });
+      setArtistHasMore(batch.hasMore);
+      setArtistNextPage(batch.nextPage);
+    } catch {
+      if (!controller.signal.aborted) {
+        setArtistMoreError(`Could not load more tracks for ${selectedArtist.name}. Try again.`);
+      }
+    } finally {
+      if (!controller.signal.aborted) setArtistMoreLoading(false);
+    }
+  };
+
   const recentTracks = recentIds
     .map((id) => tracksById[id])
     .filter((t): t is Track => Boolean(t));
-  const listeningInsights = useMemo(() => {
-    const entries = Object.entries(flowStats);
-    const listenedSeconds = entries.reduce(
-      (total, [, stats]) => total + Math.max(0, stats.totalSecondsListened || 0),
-      0
-    );
-    const plays = entries.reduce((total, [, stats]) => total + Math.max(0, stats.plays || 0), 0);
-    const topTracks = entries
-      .filter(([, stats]) => stats.plays > 0)
-      .sort((a, b) => b[1].plays - a[1].plays)
-      .slice(0, 3)
-      .map(([id, stats]) => ({ track: tracksById[id], plays: stats.plays }))
-      .filter((entry): entry is { track: Track; plays: number } => Boolean(entry.track));
-    return {
-      listenedSeconds,
-      plays,
-      uniqueTracks: entries.filter(([, stats]) => stats.plays > 0).length,
-      topTracks,
-    };
-  }, [flowStats, tracksById]);
-
   // If no listening history yet, populate Recents seamlessly with top trending + studio tracks so Home never looks empty
   const displayRecentPool: Track[] =
     recentTracks.length > 0
@@ -453,6 +527,80 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
       onPlayTrack(ranked[0].id);
     }
   };
+
+  if (selectedChart) {
+    return (
+      <div className="space-y-5 srn-fade-in">
+        <div className="flex items-center justify-between gap-3">
+          <button
+            onClick={() => setSelectedChart(null)}
+            className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.08] px-3.5 py-2 text-xs font-semibold hover:bg-white/[0.14]"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back to Home
+          </button>
+          {chartTracks.length > 1 && onShuffleOnlineTracks && (
+            <button
+              onClick={() => onShuffleOnlineTracks(chartTracks)}
+              className="inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold"
+              style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
+            >
+              <Shuffle className="h-3.5 w-3.5" />
+              Play chart
+            </button>
+          )}
+        </div>
+        <header>
+          <p className="text-[11px] font-bold uppercase tracking-widest text-[var(--ink-primary)]">
+            Current chart data
+          </p>
+          <h1 className="text-2xl font-black">{selectedChart.title}</h1>
+          <p className={`mt-1 text-xs ${muted}`}>
+            {chartDataInfo || 'Current chart and catalog tracks.'}
+          </p>
+        </header>
+        {chartLoading ? (
+          <div role="status" className="flex items-center justify-center gap-2 py-12 text-sm opacity-75">
+            <Loader2 className="h-5 w-5 animate-spin text-[var(--ink-primary)]" />
+            Loading current chart tracks...
+          </div>
+        ) : chartError ? (
+          <div role="alert" className="space-y-3 rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-center">
+            <p className="text-sm">{chartError}</p>
+            <button
+              onClick={() => void handleOpenChart(selectedChart)}
+              className="rounded-full bg-white/10 px-4 py-2 text-xs font-bold hover:bg-white/15"
+            >
+              Retry
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-1">
+            {chartTracks.map((track, index) => (
+              <button
+                key={`${track.id}-${index}`}
+                onClick={() => onPlayOnlineTrack?.(track, chartTracks)}
+                className="flex w-full items-center gap-3 rounded-xl p-2 text-left transition hover:bg-white/[0.07]"
+              >
+                <span className={`w-5 shrink-0 text-xs tabular-nums ${muted}`}>{index + 1}</span>
+                <img
+                  src={track.coverUrl}
+                  alt=""
+                  loading="lazy"
+                  className="h-12 w-12 shrink-0 rounded-lg object-cover"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-bold">{track.title}</span>
+                  <span className={`block truncate text-xs ${muted}`}>{track.artist}</span>
+                </span>
+                <Play className="h-4 w-4 shrink-0 fill-current" />
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   if (selectedArtist) {
     return (
@@ -528,6 +676,14 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
             <Loader2 className="w-5 h-5 animate-spin text-[var(--ink-primary)]" />
             Loading {selectedArtist.name} hits...
           </div>
+        ) : artistError ? (
+          <div role="alert" className="rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-center text-sm">
+            {artistError}
+          </div>
+        ) : artistTracks.length === 0 ? (
+          <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-center text-sm">
+            No playable tracks were found for this artist.
+          </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
             {artistTracks.map((track) => {
@@ -599,6 +755,21 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
             })}
           </div>
         )}
+        {artistHasMore && (
+          <div className="flex justify-center">
+            <button
+              onClick={() => void handleLoadMoreArtistTracks()}
+              disabled={artistMoreLoading}
+              className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.08] px-4 py-2 text-xs font-bold transition hover:bg-white/[0.14] disabled:opacity-50"
+            >
+              {artistMoreLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {artistMoreLoading ? 'Loading more tracks…' : 'Load more tracks'}
+            </button>
+          </div>
+        )}
+        {artistMoreError && (
+          <p role="alert" className="text-center text-xs text-rose-300">{artistMoreError}</p>
+        )}
       </div>
     );
   }
@@ -642,93 +813,6 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           <span className="text-xs font-extrabold truncate">FLOW</span>
         </button>
       </div>
-
-      {listeningInsights.plays > 0 && (
-        <section
-          className={`rounded-2xl border p-4 ${
-            isLight ? 'border-black/10 bg-white/70' : 'border-white/10 bg-white/[0.05]'
-          }`}
-          aria-label="Listening insights"
-        >
-          <div className="flex items-center gap-2 mb-3">
-            <TrendingUp className="w-4 h-4 text-[var(--ink-primary)]" />
-            <h2 className="text-sm font-extrabold">Your listening insights</h2>
-            <span className={`ml-auto text-[10px] ${muted}`}>All time</span>
-          </div>
-          <div className="grid grid-cols-3 gap-2 mb-4">
-            <div>
-              <div className="text-lg font-black">{listeningInsights.plays.toLocaleString()}</div>
-              <div className={`text-[10px] ${muted}`}>Plays</div>
-            </div>
-            <div>
-              <div className="text-lg font-black">
-                {Math.floor(listeningInsights.listenedSeconds / 3600)}h{' '}
-                {Math.floor((listeningInsights.listenedSeconds % 3600) / 60)}m
-              </div>
-              <div className={`text-[10px] ${muted}`}>Listening time</div>
-            </div>
-            <div>
-              <div className="text-lg font-black">{listeningInsights.uniqueTracks.toLocaleString()}</div>
-              <div className={`text-[10px] ${muted}`}>Tracks played</div>
-            </div>
-          </div>
-          {listeningInsights.topTracks.length > 0 && (
-            <div className="space-y-2">
-              {listeningInsights.topTracks.map(({ track, plays }, index) => {
-                const maxPlays = listeningInsights.topTracks[0].plays;
-                return (
-                  <div key={track.id} className="flex items-center gap-2.5 min-w-0">
-                    <span className={`w-3 text-[10px] font-bold ${muted}`}>{index + 1}</span>
-                    <img src={track.coverUrl} alt="" className="w-7 h-7 rounded-md object-cover" />
-                    <span className="truncate text-[11px] font-semibold flex-1">{track.title}</span>
-                    <span className={`text-[10px] tabular-nums ${muted}`}>{plays}</span>
-                    <span className="w-14 h-1 rounded-full bg-white/10 overflow-hidden">
-                      <span
-                        className="block h-full rounded-full bg-[var(--ink-primary)]"
-                        style={{ width: `${Math.max(8, (plays / maxPlays) * 100)}%` }}
-                      />
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* 1-Click Sign in to Spotify Strip (only when Spotify feed active & disconnected) */}
-      {catalogueFeed === 'spotify' && !spotifyConnected && !hideSignInPrompt && (
-        <div
-          className={`flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 border ${
-            isLight
-              ? 'bg-emerald-500/10 border-emerald-500/25 text-zinc-900'
-              : 'bg-white/[0.06] border-white/10 text-white'
-          }`}
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-6 h-6 rounded-full bg-[#1DB954] flex items-center justify-center shrink-0 shadow">
-              <Music className="w-3.5 h-3.5 text-black" />
-            </span>
-            <span className="text-xs sm:text-sm font-bold truncate">Sign in to Spotify</span>
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              onClick={onOpenSpotifyConnect}
-              className="px-4 py-1.5 rounded-full bg-white text-black text-xs font-extrabold hover:scale-[1.03] active:scale-95 transition shadow-sm"
-            >
-              Sign in
-            </button>
-            <button
-              onClick={() => setConfirmHideSignInOpen(true)}
-              className="p-1.5 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10 transition"
-              title="Dismiss sign-in prompt"
-              aria-label="Dismiss sign-in prompt"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Row 1: Top Picks for You > (Clean Square Track Cards Directly Below Greeting/Replay) */}
       <section className="space-y-3">
@@ -1242,11 +1326,14 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
             </button>
           ))}
         </div>
+        {stationError && (
+          <p role="alert" className="rounded-xl border border-rose-400/20 bg-rose-400/[0.06] p-3 text-xs">
+            {stationError}
+          </p>
+        )}
       </section>
 
-      {/* Popular radio & Featured Charts (Spotify Catalogue feed sections) */}
-      {catalogueFeed === 'spotify' && (
-        <>
+      {/* Popular radio & Featured Charts */}
           <section className="space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-lg sm:text-xl font-extrabold tracking-tight">Popular radio</h2>
@@ -1266,21 +1353,39 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                         <Radio className="w-3 h-3" />
                         Radio
                       </span>
-                      <span
-                        className={`w-6 h-6 rounded-full bg-gradient-to-br ${radio.badgeBg} flex items-center justify-center text-[9px] font-black text-black shadow`}
-                      >
-                        {radio.initials[0]}
-                      </span>
+                      {artistAvatars[radio.artists[0].toLowerCase()]?.imageUrl &&
+                        !artistAvatars[radio.artists[0].toLowerCase()].imageUrl.startsWith('data:image/svg+xml') && (
+                          <img
+                            src={artistAvatars[radio.artists[0].toLowerCase()].imageUrl}
+                            alt={radio.artists[0]}
+                            className="h-7 w-7 rounded-full object-cover shadow"
+                          />
+                        )}
                     </div>
                     <div className="grid grid-cols-3 gap-1.5 my-1">
-                      {radio.initials.slice(1).map((init) => (
-                        <div
-                          key={init}
-                          className="h-11 rounded-lg bg-white/10 border border-white/10 flex items-center justify-center text-xs font-extrabold text-white/90"
-                        >
-                          {init}
-                        </div>
-                      ))}
+                      {radio.artists.map((name) => {
+                        const profile = artistAvatars[name.toLowerCase()];
+                        const artwork = profile?.imageUrl && !profile.imageUrl.startsWith('data:image/svg+xml')
+                          ? profile.imageUrl
+                          : trendingTracks.find((track) =>
+                              track.artist.toLowerCase().includes(name.toLowerCase())
+                            )?.coverUrl;
+                        return artwork ? (
+                          <img
+                            key={name}
+                            src={artwork}
+                            alt={name}
+                            loading="lazy"
+                            className="h-11 w-full rounded-lg border border-white/10 object-cover"
+                          />
+                        ) : (
+                          <span
+                            key={name}
+                            aria-hidden="true"
+                            className={`h-11 rounded-lg bg-gradient-to-br ${radio.accentBg} opacity-60`}
+                          />
+                        );
+                      })}
                     </div>
                     <div className="text-xs font-black text-white truncate">{radio.title}</div>
                   </div>
@@ -1304,8 +1409,9 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
               {FEATURED_CHARTS.map((chart) => (
                 <button
                   key={chart.id}
-                  onClick={() => void handleLoadStation(chart.query, chart.title)}
+                  onClick={() => void handleOpenChart(chart)}
                   className="snap-start shrink-0 w-40 sm:w-44 text-left group srn-card-interactive"
+                  aria-label={`Open ${chart.title} tracklist`}
                 >
                   <div
                     className={`relative w-40 h-40 sm:w-44 sm:h-44 rounded-xl overflow-hidden p-4 flex flex-col justify-between shadow-xl bg-gradient-to-br ${chart.gradient}`}
@@ -1318,7 +1424,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                         {chart.title}
                       </div>
                       <div className="mt-2 inline-block px-2 py-0.5 rounded-md bg-black/30 text-[9px] font-extrabold uppercase tracking-wider text-white/90">
-                        Weekly Music Charts
+                        Current Catalog Picks
                       </div>
                     </div>
                   </div>
@@ -1330,42 +1436,6 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
               ))}
             </div>
           </section>
-        </>
-      )}
-
-      {/* Hide Sign-In Prompt Confirmation Modal (Matches Video Frame 00:08) */}
-      {confirmHideSignInOpen && (
-        <div
-          className="fixed inset-0 z-[95] flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
-          onClick={() => setConfirmHideSignInOpen(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xs rounded-3xl p-5 bg-[#1c1d22] border border-white/10 text-white shadow-2xl space-y-4"
-          >
-            <div className="space-y-1.5">
-              <h3 className="text-base font-extrabold">Hide sign-in prompt?</h3>
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                You can always connect Spotify later from Settings or the Library tab.
-              </p>
-            </div>
-            <div className="flex flex-col gap-2">
-              <button
-                onClick={handleConfirmHideSignIn}
-                className="w-full py-2.5 rounded-full bg-white text-black text-xs font-extrabold hover:opacity-95 active:scale-[0.98] transition"
-              >
-                Dismiss
-              </button>
-              <button
-                onClick={() => setConfirmHideSignInOpen(false)}
-                className="w-full py-2.5 rounded-full bg-white/10 text-white text-xs font-bold hover:bg-white/15 active:scale-[0.98] transition"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 });

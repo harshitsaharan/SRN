@@ -50,8 +50,6 @@ interface LibraryViewProps {
   onCreateFolder: (name: string) => void;
   onDeleteFolder: (id: string) => void;
   onAddTrackToFolder: (folderId: string, trackId: string) => void;
-  onOpenSpotifyConnect?: () => void;
-  spotifyUserName?: string | null;
 }
 
 type LibSubTab = 'playlists' | 'songs' | 'artists' | 'albums' | 'folders';
@@ -81,8 +79,6 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   onCreateFolder,
   onDeleteFolder,
   onAddTrackToFolder,
-  onOpenSpotifyConnect,
-  spotifyUserName,
 }) => {
   const [subTab, setSubTab] = useState<LibSubTab>('playlists');
   const [libQuery, setLibQuery] = useState('');
@@ -631,15 +627,6 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-lg font-extrabold tracking-tight">Playlists</h2>
             <div className="flex items-center gap-2">
-              {onOpenSpotifyConnect && (
-                <button
-                  onClick={onOpenSpotifyConnect}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold bg-[#1DB954]/15 hover:bg-[#1DB954]/25 border border-[#1DB954]/35 text-[#1DB954] transition"
-                >
-                  <Disc3 className="w-3.5 h-3.5" />
-                  <span>{spotifyUserName ? `Spotify: ${spotifyUserName}` : 'Connect Spotify'}</span>
-                </button>
-              )}
               <span className={`text-xs font-semibold ${muted}`}>
                 {filteredPlaylists.length + 1} lists
               </span>
@@ -1065,18 +1052,6 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
               </button>
             </div>
 
-            {onOpenSpotifyConnect && (
-              <button
-                onClick={() => {
-                  setShowCreateModal(false);
-                  onOpenSpotifyConnect();
-                }}
-                className="w-full py-2.5 px-3 rounded-2xl bg-[#1DB954]/15 hover:bg-[#1DB954]/25 border border-[#1DB954]/35 text-[#1DB954] text-xs font-extrabold flex items-center justify-center gap-2 transition"
-              >
-                <Disc3 className="w-4 h-4" />
-                <span>{spotifyUserName ? `Sync Spotify (${spotifyUserName})` : 'Connect Spotify & Import Playlists'}</span>
-              </button>
-            )}
           </div>
         </div>
       )}

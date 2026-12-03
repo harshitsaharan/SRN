@@ -30,23 +30,15 @@ import { MiniPlayer } from './components/MiniPlayer';
 import { NowPlayingOverlay } from './components/NowPlayingOverlay';
 import { QueuePanel } from './components/QueueDrawer';
 import { SearchView } from './components/SearchView';
-import { CatalogueFeed, SettingsPage } from './components/SettingsPage';
+import { SettingsPage } from './components/SettingsPage';
 import { SignalTelemetryModal } from './components/SignalTelemetryModal';
 import { SleepTimerModal } from './components/SleepTimerModal';
-import { SpotifyConnectModal } from './components/SpotifyConnectModal';
 import { SrnLogo } from './components/SrnLogo';
 import { TrackActionModal } from './components/TrackActionModal';
 import { UserProfile, WelcomeLoginPage } from './components/WelcomeLoginPage';
 import { YtMusicView } from './components/YtMusicView';
 import { fetchRealLyricsForTrack } from './services/lyricsService';
 import { submitListenBrainz } from './services/listenBrainz';
-import {
-  SpotifyImportedPlaylist,
-  SpotifySession,
-  connectSpotifyDirect,
-  loadSpotifySession,
-  saveSpotifySession,
-} from './services/spotifyService';
 import {
   fetchArtistProfileQuick,
   fetchSmartShuffleRecommendations,
@@ -161,15 +153,6 @@ export function App() {
   const [isImporting, setIsImporting] = useState(false);
   const [autoInkPalette, setAutoInkPalette] = useState<InkPalette>(DEFAULT_INK);
 
-  const [ytHubConnected, setYtHubConnected] = useState<boolean>(() => {
-    try {
-      const srnVal = localStorage.getItem('srn_yt_connected');
-      if (srnVal !== null) return srnVal !== 'false';
-      return localStorage.getItem('auris_yt_connected') !== 'false';
-    } catch {
-      return true;
-    }
-  });
   const hiddenYtRef = useRef<HiddenYtHandle | null>(null);
   const usingHiddenYtRef = useRef(false);
   const [actionModalTrack, setActionModalTrack] = useState<Track | null>(null);
@@ -177,8 +160,6 @@ export function App() {
   const [downloadJobs, setDownloadJobs] = useState<DownloadJob[]>([]);
   const downloadBatchBusyRef = useRef(false);
   const downloadBatchAbortRef = useRef<AbortController | null>(null);
-  const [spotifyModalOpen, setSpotifyModalOpen] = useState(false);
-  const [spotifySession, setSpotifySession] = useState<SpotifySession | null>(() => loadSpotifySession());
   const [onlineTracksMap, setOnlineTracksMap] = useState<Record<string, Track>>(() =>
     loadSavedOnlineTracks()
   );
@@ -226,21 +207,6 @@ export function App() {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [accountMenuView, setAccountMenuView] = useState<'main' | 'catalogue'>('main');
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [catalogueFeed, setCatalogueFeed] = useState<CatalogueFeed>(() => {
-    try {
-      return localStorage.getItem('srn_catalogue_feed_v1') === 'spotify' ? 'spotify' : 'youtube';
-    } catch {
-      return 'youtube';
-    }
-  });
-  const handleChangeCatalogueFeed = useCallback((feed: CatalogueFeed) => {
-    setCatalogueFeed(feed);
-    try {
-      localStorage.setItem('srn_catalogue_feed_v1', feed);
-    } catch {
-      // Ignore storage write errors
-    }
-  }, []);
   const [catalogueMode, setCatalogueMode] = useState<'worldwide' | 'hires'>(() => {
     try {
       return localStorage.getItem('srn_catalogue_mode') === 'hires' ? 'hires' : 'worldwide';
@@ -1170,24 +1136,6 @@ export function App() {
     }
   }, [currentIndex, currentTrack, isPlaying, persistCurrentPlaybackState, playAtQueueIndex, queueIds.length]);
 
-  const handleConnectYtMusic = useCallback(() => {
-    setYtHubConnected(true);
-    try {
-      localStorage.setItem('srn_yt_connected', 'true');
-    } catch {}
-    showToast('Connected to YouTube Music');
-  }, [showToast]);
-
-  const handleDisconnectYtMusic = useCallback(() => {
-    setYtHubConnected(false);
-    usingHiddenYtRef.current = false;
-    hiddenYtRef.current?.stop();
-    try {
-      localStorage.setItem('srn_yt_connected', 'false');
-    } catch {}
-    showToast('Disconnected from YouTube Music');
-  }, [showToast]);
-
   const handlePlayOnlineTrack = useCallback(
     (track: Track, contextTracks?: Track[]) => {
       setFlowActive(false);
@@ -1289,7 +1237,7 @@ export function App() {
           .slice(latestIdx + 1)
           .filter((id) => !stateRef.current.tracksById[id]?.isSmartPick && !latest.bannedIds.includes(id));
 
-        // Weave Smart Shuffle recommendations right into Up Next (Spotify Smart Shuffle style)
+        // Weave Smart Shuffle recommendations right into Up Next.
         const wovenTail: string[] = [];
         const smartIds = recs.map((r) => r.id);
         let u = 0;
@@ -1322,7 +1270,7 @@ export function App() {
   }, [currentTrack?.id, settings.shuffleEnabled, settings.smartShuffleEnabled, weaveSmartShuffleForTrack]);
 
   const handleToggleShuffle = useCallback(() => {
-    // 3-mode cycle like Spotify: Off -> Normal Shuffle -> Smart Shuffle -> Off
+    // Cycle through Off, Normal Shuffle and Smart Shuffle.
     if (!settings.shuffleEnabled) {
       updateSettings({
         shuffleEnabled: true,
@@ -1878,86 +1826,6 @@ export function App() {
     []
   );
 
-  const handleSpotifyAccountSyncComplete = useCallback(
-    (likedTracks: Track[], importedPlaylists: SpotifyImportedPlaylist[], nextSession?: SpotifySession) => {
-      if (nextSession) {
-        saveSpotifySession(nextSession);
-        setSpotifySession(nextSession);
-      }
-      const allIncoming = [...likedTracks, ...importedPlaylists.flatMap((p) => p.tracks)];
-      if (allIncoming.length > 0) {
-        const mapEntries: Record<string, Track> = {};
-        for (const t of allIncoming) mapEntries[t.id] = t;
-        setOnlineTracksMap((prev) => ({ ...prev, ...mapEntries }));
-        stateRef.current.tracksById = { ...stateRef.current.tracksById, ...mapEntries };
-        const saved = loadSavedOnlineTracks();
-        for (const t of allIncoming) saved[t.id] = t;
-        saveSavedOnlineTracks(saved);
-      }
-
-      if (likedTracks.length > 0) {
-        setFavoriteIds((prev) => {
-          const next = Array.from(new Set([...likedTracks.map((t) => t.id), ...prev]));
-          saveFavorites(next);
-          return next;
-        });
-      }
-
-      if (importedPlaylists.length > 0) {
-        setPlaylists((prev) => {
-          const existingIds = new Set(prev.map((p) => p.id));
-          const created = importedPlaylists
-            .filter((ip) => !existingIds.has(ip.id))
-            .map((ip) => ({
-              id: ip.id,
-              name: ip.name,
-              trackIds: ip.tracks.map((t) => t.id),
-              createdAt: Date.now(),
-              updatedAt: Date.now(),
-            }));
-          const updatedExisting = prev.map((p) => {
-            const match = importedPlaylists.find((ip) => ip.id === p.id);
-            if (!match) return p;
-            return {
-              ...p,
-              trackIds: Array.from(new Set([...p.trackIds, ...match.tracks.map((t) => t.id)])),
-              updatedAt: Date.now(),
-            };
-          });
-          const next = [...created, ...updatedExisting];
-          void saveAllPlaylists(next).catch(() => {});
-          return next;
-        });
-      }
-      setActiveTab('library');
-    },
-    []
-  );
-
-  // Direct 1-click Spotify connect (no OAuth client ID or link pasting needed)
-  const handleDirectConnectSpotify = useCallback(async () => {
-    try {
-      const res = await connectSpotifyDirect(userProfile.name);
-      handleSpotifyAccountSyncComplete(res.likedTracks, res.playlists, res.session);
-      handleChangeCatalogueFeed('spotify');
-    } catch {
-      setSpotifyModalOpen(true);
-    }
-  }, [handleChangeCatalogueFeed, handleSpotifyAccountSyncComplete, userProfile.name]);
-
-  const handleSpotifyTrigger = useCallback(() => {
-    if (spotifySession) {
-      setSpotifyModalOpen(true);
-    } else {
-      void handleDirectConnectSpotify();
-    }
-  }, [handleDirectConnectSpotify, spotifySession]);
-
-  const handleDisconnectSpotify = useCallback(() => {
-    saveSpotifySession(null);
-    setSpotifySession(null);
-  }, []);
-
   const handleToggleFollowArtist = useCallback(
     (artist: { id?: string; name: string; imageUrl?: string; token?: string } | string) => {
       const payload = typeof artist === 'string' ? { name: artist } : artist;
@@ -2410,10 +2278,6 @@ export function App() {
       setActionModalTrack(null);
       return true;
     }
-    if (spotifyModalOpen) {
-      setSpotifyModalOpen(false);
-      return true;
-    }
     if (settingsOpen) {
       setSettingsOpen(false);
       return true;
@@ -2476,7 +2340,6 @@ export function App() {
     sleepModalOpen,
     telemetryOpen,
     actionModalTrack,
-    spotifyModalOpen,
     userProfile,
   ]);
 
@@ -2957,9 +2820,6 @@ export function App() {
                 <div className="text-base font-black tracking-tight group-hover:text-[var(--ink-primary)] transition-colors">SRN</div>
                 <div className="text-[10px] uppercase tracking-widest opacity-55 flex items-center gap-1.5">
                   <span>{userProfile ? userProfile.name : 'Pro Stream'}</span>
-                  {ytHubConnected && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="Online Music Connected" />
-                  )}
                 </div>
               </div>
             </button>
@@ -3032,16 +2892,6 @@ export function App() {
           </button>
 
           <button
-            onClick={handleSpotifyTrigger}
-            className="flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold bg-[#1DB954]/15 hover:bg-[#1DB954]/25 text-[#1DB954] transition"
-          >
-            <span className="flex items-center gap-2">
-              <Disc3 className="w-4 h-4" />
-              <span>{spotifySession ? `Spotify: ${spotifySession.displayName}` : 'Connect Spotify'}</span>
-            </span>
-          </button>
-
-          <button
             onClick={() => setTelemetryOpen(true)}
             className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold bg-zinc-500/10 hover:bg-zinc-500/15 transition"
           >
@@ -3058,7 +2908,7 @@ export function App() {
               Settings
             </span>
             <span className="text-[10px] opacity-65">
-              {catalogueFeed === 'spotify' ? 'Spotify' : 'YT Music'}
+              {catalogueMode === 'hires' ? 'Hi-Res' : 'Worldwide'}
             </span>
           </button>
 
@@ -3255,21 +3105,6 @@ export function App() {
                   <button
                     onClick={() => {
                       setAccountMenuOpen(false);
-                      handleSpotifyTrigger();
-                    }}
-                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
-                  >
-                    <span className="flex items-center gap-3">
-                      <Disc3 className="w-4 h-4 text-[#1DB954]" />
-                      <span>Connect Spotify</span>
-                    </span>
-                    <span className="text-[11px] text-[#1DB954] font-bold truncate max-w-[96px]">
-                      {spotifySession ? 'Connected' : '1-Tap'}
-                    </span>
-                  </button>
-                  <button
-                    onClick={() => {
-                      setAccountMenuOpen(false);
                       setSettingsOpen(true);
                     }}
                     className="w-full flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
@@ -3279,7 +3114,7 @@ export function App() {
                       <span>Music catalogue</span>
                     </span>
                     <span className="text-[11px] text-white/65 font-semibold">
-                      {catalogueFeed === 'spotify' ? 'Spotify' : 'YouTube Music'}
+                      {catalogueMode === 'hires' ? 'Hi-Res' : 'Worldwide'}
                     </span>
                   </button>
                   <button
@@ -3438,20 +3273,14 @@ export function App() {
               favoriteArtists={settings.favoriteArtists}
               followedArtists={followedArtists}
               onToggleFollowArtist={handleToggleFollowArtist}
-              catalogueFeed={catalogueFeed}
-              spotifyConnected={Boolean(spotifySession)}
-              onOpenSpotifyConnect={handleSpotifyTrigger}
             />
           )}
 
           {activeTab === 'ytmusic' && (
             <YtMusicView
-              ytHubConnected={ytHubConnected}
               currentTrackId={currentTrack?.id ?? null}
               favoriteIds={favoriteIds}
               settings={settings}
-              onConnect={handleConnectYtMusic}
-              onDisconnect={handleDisconnectYtMusic}
               onPlayOnlineTrack={handlePlayOnlineTrack}
               onShuffleOnlineTracks={handleShuffleOnlineTracks}
               onAddOnlineTrackToQueue={handleAddOnlineTrackToQueue}
@@ -3467,7 +3296,6 @@ export function App() {
               playlists={playlists}
               followedArtists={followedArtists}
               settings={settings}
-              ytHubConnected={ytHubConnected}
               searchHistory={searchHistory}
               onPlayTrack={(id, seekTo) => {
                 const t = tracksById[id];
@@ -3519,8 +3347,6 @@ export function App() {
               onCreateFolder={handleCreateFolder}
               onDeleteFolder={handleDeleteFolder}
               onAddTrackToFolder={handleAddTrackToFolder}
-              onOpenSpotifyConnect={handleSpotifyTrigger}
-              spotifyUserName={spotifySession?.displayName ?? null}
             />
           )}
 
@@ -3729,24 +3555,12 @@ export function App() {
       {/* Full Settings Page */}
       <SettingsPage
         isOpen={settingsOpen}
-        catalogueFeed={catalogueFeed}
         settings={settings}
-        spotifyUserName={spotifySession?.displayName}
         userName={userProfile?.name}
         onClose={() => setSettingsOpen(false)}
-        onChangeCatalogueFeed={(feed) => {
-          handleChangeCatalogueFeed(feed);
-          if (feed === 'spotify') {
-            setActiveTab('home');
-          }
-        }}
         onOpenPassStudio={() => {
           setSettingsOpen(false);
           setProfileModalOpen(true);
-        }}
-        onOpenAccountSpotify={() => {
-          setSettingsOpen(false);
-          handleSpotifyTrigger();
         }}
         onOpenPlaybackDsp={() => {
           setSettingsOpen(false);
@@ -3855,7 +3669,7 @@ export function App() {
         }
         onClose={() => setActionModalTrack(null)}
         onPlayNow={(t) => {
-          if (t.audioUrl.startsWith('http') || t.ytVideoId || t.id.startsWith('spotify-')) {
+          if (t.audioUrl.startsWith('http') || t.ytVideoId) {
             handlePlayOnlineTrack(t);
           } else {
             handlePlayTrack(t.id);
@@ -3863,7 +3677,7 @@ export function App() {
         }}
         onPlayNext={handlePlayNextTrack}
         onAddToQueue={(t) => {
-          if (t.audioUrl.startsWith('http') || t.ytVideoId || t.id.startsWith('spotify-')) {
+          if (t.audioUrl.startsWith('http') || t.ytVideoId) {
             handleAddOnlineTrackToQueue(t);
           } else {
             handleAddToQueue(t.id);
@@ -3884,15 +3698,6 @@ export function App() {
         onCancel={handleCancelDownloadBatch}
       />
 
-      {/* 1-Click Spotify Connect & Mix Sync Modal */}
-      <SpotifyConnectModal
-        isOpen={spotifyModalOpen}
-        session={spotifySession}
-        listenerName={userProfile.name}
-        onClose={() => setSpotifyModalOpen(false)}
-        onDisconnect={handleDisconnectSpotify}
-        onAccountSyncComplete={handleSpotifyAccountSyncComplete}
-      />
     </div>
   );
 }

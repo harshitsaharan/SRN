@@ -4,31 +4,23 @@ import {
   Check,
   ChevronRight,
   Cpu,
-  Disc3,
   KeyRound,
   Moon,
   Palette,
   PlayCircle,
   Search,
   Sliders,
-  User,
   Volume2,
   X,
 } from 'lucide-react';
 import { AppSettings, AudioQualityTier } from '../types/music';
 
-export type CatalogueFeed = 'youtube' | 'spotify';
-
 interface SettingsPageProps {
   isOpen: boolean;
-  catalogueFeed: CatalogueFeed;
   settings: AppSettings;
-  spotifyUserName?: string | null;
   userName?: string | null;
   onClose: () => void;
-  onChangeCatalogueFeed: (feed: CatalogueFeed) => void;
   onOpenPassStudio: () => void;
-  onOpenAccountSpotify: () => void;
   onOpenPlaybackDsp: () => void;
   onOpenAppearance: () => void;
   onOpenSleepTimer: () => void;
@@ -56,14 +48,10 @@ const QUALITY_OPTIONS: { id: AudioQualityTier; label: string; desc: string }[] =
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   isOpen,
-  catalogueFeed,
   settings,
-  spotifyUserName,
   userName,
   onClose,
-  onChangeCatalogueFeed,
   onOpenPassStudio,
-  onOpenAccountSpotify,
   onOpenPlaybackDsp,
   onOpenAppearance,
   onOpenSleepTimer,
@@ -71,7 +59,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onUpdateSettings,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [catalogueModalOpen, setCatalogueModalOpen] = useState(false);
   const [audioQualityOpen, setAudioQualityOpen] = useState(false);
 
   const q = searchQuery.trim().toLowerCase();
@@ -86,18 +73,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         onClick: () => {
           onClose();
           onOpenPassStudio();
-        },
-      },
-      {
-        id: 'account',
-        label: 'Account & social',
-        subtitle: spotifyUserName
-          ? `Spotify connected: ${spotifyUserName}`
-          : 'Connect Spotify, switch accounts & ListenBrainz',
-        icon: User,
-        onClick: () => {
-          onClose();
-          onOpenAccountSpotify();
         },
       },
       {
@@ -155,7 +130,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     ],
     [
       onClose,
-      onOpenAccountSpotify,
       onOpenAppearance,
       onOpenPassStudio,
       onOpenPlaybackDsp,
@@ -163,7 +137,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       onOpenTelemetry,
       settings.audioQuality,
       settings.glassStyle,
-      spotifyUserName,
       userName,
     ]
   );
@@ -176,10 +149,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         c.subtitle.toLowerCase().includes(q)
     );
   }, [categories, q]);
-
-  const showCatalogueSection =
-    !q ||
-    'music catalogue spotify youtube music home search flow'.includes(q);
 
   if (!isOpen) return null;
 
@@ -222,40 +191,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           )}
         </div>
 
-        {/* MUSIC CATALOGUE Section */}
-        {showCatalogueSection && (
-          <section className="space-y-2.5">
-            <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/45 px-1">
-              MUSIC CATALOGUE
-            </div>
-
-            <button
-              onClick={() => setCatalogueModalOpen(true)}
-              className="w-full rounded-2xl bg-white/[0.07] hover:bg-white/[0.11] border border-white/10 p-4 flex items-center justify-between gap-3 text-left transition active:scale-[0.99]"
-            >
-              <div className="flex items-center gap-3.5 min-w-0">
-                <Disc3 className="w-5 h-5 text-white/85 shrink-0" />
-                <div className="min-w-0">
-                  <div className="text-sm font-bold truncate">
-                    Spotify or YouTube Music
-                  </div>
-                  <div className="text-xs text-white/75 font-semibold mt-0.5">
-                    {catalogueFeed === 'spotify' ? 'Spotify' : 'YouTube Music'}
-                  </div>
-                  <div className="text-[11px] text-white/50 truncate">
-                    Where Home and Search come from
-                  </div>
-                </div>
-              </div>
-              <ChevronRight className="w-4 h-4 text-white/40 shrink-0" />
-            </button>
-
-            <p className="text-[11px] text-white/50 leading-relaxed px-1">
-              Where the homepage and the search come from. Flow, Autoplay and more like this come from the active catalogue feed.
-            </p>
-          </section>
-        )}
-
         {/* CATEGORIES List Section */}
         <section className="space-y-2.5">
           <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/45 px-1">
@@ -291,72 +226,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
         </section>
       </div>
-
-      {/* Catalogue Picker Dialog (Video Frames 00:00 & 00:02) */}
-      {catalogueModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-5"
-          onClick={() => setCatalogueModalOpen(false)}
-        >
-          <div
-            className="w-full max-w-sm rounded-3xl liquid-glass-sheet p-5 space-y-4 text-white srn-modal-scale"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="space-y-1">
-              <h2 className="text-lg font-extrabold">Catalogue</h2>
-              <p className="text-xs text-white/60">
-                SRN switches Home &amp; discovery layout immediately.
-              </p>
-            </div>
-
-            <div className="space-y-2">
-              <button
-                onClick={() => {
-                  onChangeCatalogueFeed('youtube');
-                  setCatalogueModalOpen(false);
-                }}
-                className={`w-full p-3.5 rounded-2xl text-left flex items-start justify-between gap-3 transition ${
-                  catalogueFeed === 'youtube'
-                    ? 'bg-white/[0.12] border border-white/25'
-                    : 'bg-white/[0.04] hover:bg-white/[0.08] border border-transparent'
-                }`}
-              >
-                <div className="space-y-0.5">
-                  <div className="text-sm font-bold">YouTube Music</div>
-                  <div className="text-[11px] text-white/60 leading-snug">
-                    YouTube Music&apos;s own home and catalogue, and its feed for Flow.
-                  </div>
-                </div>
-                {catalogueFeed === 'youtube' && (
-                  <Check className="w-4 h-4 text-white shrink-0 mt-1" />
-                )}
-              </button>
-
-              <button
-                onClick={() => {
-                  onChangeCatalogueFeed('spotify');
-                  setCatalogueModalOpen(false);
-                }}
-                className={`w-full p-3.5 rounded-2xl text-left flex items-start justify-between gap-3 transition ${
-                  catalogueFeed === 'spotify'
-                    ? 'bg-white/[0.12] border border-white/25'
-                    : 'bg-white/[0.04] hover:bg-white/[0.08] border border-transparent'
-                }`}
-              >
-                <div className="space-y-0.5">
-                  <div className="text-sm font-bold">Spotify</div>
-                  <div className="text-[11px] text-white/60 leading-snug">
-                    Spotify&apos;s own home and catalogue. Signed in, Flow also takes from what you play there.
-                  </div>
-                </div>
-                {catalogueFeed === 'spotify' && (
-                  <Check className="w-4 h-4 text-white shrink-0 mt-1" />
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Inline Audio Quality Selector Modal */}
       {audioQualityOpen && (

@@ -29,7 +29,6 @@ interface SearchViewProps {
   playlists?: Playlist[];
   followedArtists?: FollowedArtist[];
   settings: AppSettings;
-  ytHubConnected: boolean;
   searchHistory?: SearchHistoryItem[];
   onPlayTrack: (trackId: string, seekTo?: number) => void;
   onAddToQueue: (trackId: string) => void;
@@ -54,7 +53,6 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
   playlists = [],
   followedArtists = [],
   settings,
-  ytHubConnected,
   searchHistory = [],
   onPlayTrack,
   onAddToQueue,
@@ -115,7 +113,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
   const trimmed = query.trim().toLowerCase();
 
   useEffect(() => {
-    if (!ytHubConnected || !trimmed || scope === 'library') {
+    if (!trimmed || scope === 'library') {
       searchAbortRef.current?.abort();
       if (!selectedArtist) {
         setOnlineResults([]);
@@ -123,11 +121,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         setOnlineHasMore(false);
       }
       setIsSearchingOnline(false);
-      setOnlineError(
-        !ytHubConnected && trimmed && scope !== 'library'
-          ? 'Online catalog search is turned off. Re-enable it in Settings to search online.'
-          : ''
-      );
+      setOnlineError('');
       setOnlineErrorAction(null);
       return;
     }
@@ -168,7 +162,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [ytHubConnected, trimmed, query, selectedArtist, scope, searchRetryToken]);
+  }, [trimmed, query, selectedArtist, scope, searchRetryToken]);
 
   const handleOpenArtist = async (ar: ArtistMatch) => {
     searchAbortRef.current?.abort();
@@ -557,14 +551,12 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                   className="flex items-center justify-between gap-3 rounded-2xl border border-rose-400/20 bg-rose-400/[0.06] p-4 text-xs"
                 >
                   <span>{onlineError}</span>
-                  {ytHubConnected && (
-                    <button
-                      onClick={retryOnlineSearch}
-                      className="shrink-0 rounded-full bg-white/10 px-3 py-1.5 font-bold hover:bg-white/15"
-                    >
-                      Retry
-                    </button>
-                  )}
+                  <button
+                    onClick={retryOnlineSearch}
+                    className="shrink-0 rounded-full bg-white/10 px-3 py-1.5 font-bold hover:bg-white/15"
+                  >
+                    Retry
+                  </button>
                 </div>
               )}
 

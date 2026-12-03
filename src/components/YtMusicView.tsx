@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ChevronDown,
-  ExternalLink,
   Heart,
   Loader2,
   MoreVertical,
@@ -23,12 +22,9 @@ import { AppSettings, Track } from '../types/music';
 import { formatTime } from '../utils/lrcParser';
 
 interface YtMusicViewProps {
-  ytHubConnected: boolean;
   currentTrackId: string | null;
   favoriteIds: string[];
   settings: AppSettings;
-  onConnect: () => void;
-  onDisconnect: () => void;
   onPlayOnlineTrack: (track: Track, contextTracks?: Track[]) => void;
   onShuffleOnlineTracks: (tracks: Track[]) => void;
   onAddOnlineTrackToQueue: (track: Track) => void;
@@ -47,12 +43,9 @@ const QUICK_CHIPS = [
 ];
 
 export const YtMusicView: React.FC<YtMusicViewProps> = React.memo(({
-  ytHubConnected,
   currentTrackId,
   favoriteIds,
   settings,
-  onConnect,
-  onDisconnect,
   onPlayOnlineTrack,
   onShuffleOnlineTracks,
   onAddOnlineTrackToQueue,
@@ -95,7 +88,7 @@ export const YtMusicView: React.FC<YtMusicViewProps> = React.memo(({
     : 'bg-white/[0.04] border-white/10 hover:bg-white/[0.08]';
 
   useEffect(() => {
-    if (!ytHubConnected || selectedArtist) return;
+    if (selectedArtist) return;
     const reqId = ++searchReqIdRef.current;
     const q = query.trim() || 'Arijit Singh';
     const timer = setTimeout(async () => {
@@ -115,7 +108,7 @@ export const YtMusicView: React.FC<YtMusicViewProps> = React.memo(({
     return () => {
       clearTimeout(timer);
     };
-  }, [ytHubConnected, query, selectedArtist]);
+  }, [query, selectedArtist]);
 
   const handleOpenArtist = async (artist: ArtistMatch) => {
     const reqId = ++searchReqIdRef.current;
@@ -169,58 +162,6 @@ export const YtMusicView: React.FC<YtMusicViewProps> = React.memo(({
     }
   };
 
-  if (!ytHubConnected) {
-    return (
-      <div className="flex items-center justify-center py-10">
-        <div
-          className={`max-w-md w-full rounded-3xl border p-8 shadow-2xl text-center space-y-6 ${
-            isLight
-              ? 'bg-white border-black/10'
-              : 'bg-zinc-900/90 backdrop-blur-2xl border-white/10'
-          }`}
-        >
-          <div className="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-rose-500 to-red-600 flex items-center justify-center shadow-lg shadow-rose-500/30">
-            <Youtube className="w-9 h-9 text-white" />
-          </div>
-
-          <div className="space-y-2">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-500/15 border border-rose-500/25 text-[11px] font-bold tracking-wider uppercase text-rose-400">
-              <span>SRN Studio · Online &amp; Lossless Music</span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-black tracking-tight">Connect YouTube Music</h1>
-            <p className={`text-sm ${muted}`}>
-              Connect YouTube Music in 1 click to search and stream full-length tracks alongside your local lossless library.
-            </p>
-          </div>
-
-          <div className="space-y-3 pt-1">
-            <button
-              onClick={onConnect}
-              className="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-rose-500 to-red-600 hover:from-rose-400 hover:to-red-500 text-white font-bold text-sm flex items-center justify-center gap-2.5 shadow-xl shadow-rose-600/25 transition active:scale-[0.98]"
-            >
-              <Youtube className="w-5 h-5" />
-              <span>Connect with YouTube Music</span>
-            </button>
-
-            <a
-              href="https://music.youtube.com"
-              target="_blank"
-              rel="noreferrer"
-              className={`w-full py-3 px-5 rounded-2xl border text-xs font-semibold flex items-center justify-center gap-2 transition ${
-                isLight
-                  ? 'border-black/15 hover:bg-black/5'
-                  : 'bg-white/5 hover:bg-white/10 border-white/10'
-              }`}
-            >
-              <span>Sign in on Official YouTube Music</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-6 srn-fade-in">
       {/* Banner */}
@@ -228,31 +169,12 @@ export const YtMusicView: React.FC<YtMusicViewProps> = React.memo(({
         <div className="space-y-1">
           <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-rose-500/20 text-rose-300 text-[11px] font-bold">
             <Youtube className="w-3.5 h-3.5" />
-            <span>YouTube Music Connected</span>
+            <span>Worldwide catalog · No sign-in required</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-black tracking-tight">YouTube Music Hub</h1>
           <p className="text-xs text-zinc-300">
             Search any artist or song to browse full discographies and stream 320kbps audio
           </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <a
-            href="https://music.youtube.com"
-            target="_blank"
-            rel="noreferrer"
-            className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center gap-2 shadow-lg transition"
-          >
-            <Youtube className="w-4 h-4" />
-            <span>Official YT Music</span>
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
-          <button
-            onClick={onDisconnect}
-            className="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold flex items-center gap-1.5 transition"
-          >
-            <X className="w-3.5 h-3.5" />
-            Disconnect
-          </button>
         </div>
       </div>
 

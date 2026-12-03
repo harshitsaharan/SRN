@@ -18,6 +18,12 @@ export interface CatalogSearchResult {
   hasMore: boolean;
 }
 
+export interface CurrentChartResult {
+  tracks: Track[];
+  updatedAt: string;
+  source: string;
+}
+
 const artistTokenById = new Map<string, string>();
 
 // In-memory resolved direct audio stream cache (with 20 min TTL for signed CDN URLs)
@@ -92,7 +98,8 @@ async function httpGetJson<T = unknown>(
   url: string,
   timeoutMs = 5000,
   externalSignal?: AbortSignal,
-  headers?: Record<string, string>
+  headers?: Record<string, string>,
+  allowJavascriptContentType = false
 ): Promise<T | null> {
   if (externalSignal?.aborted) return null;
 
@@ -141,7 +148,9 @@ async function httpGetJson<T = unknown>(
   try {
     const res = await fetch(url, { signal, headers });
     const ct = res.headers.get('content-type') || '';
-    if (!res.ok || !ct.includes('json')) return null;
+    if (!res.ok || (!ct.includes('json') && !(allowJavascriptContentType && ct.includes('javascript')))) {
+      return null;
+    }
     return (await res.json()) as T;
   } catch {
     return null;
@@ -201,8 +210,8 @@ function mapDirectSaavnSongToTrack(
   const dur = rawDur > 30 ? rawDur : 220;
 
   const rawImg = upgradeArtworkUrl(String(song.image || ''));
-  const coverUrl =
-    rawImg || generateProceduralCover(title, artist, { label: decrypted ? '320 KBPS' : 'PREVIEW' });
+  if (!rawImg || !artist.trim() || artist === 'Artist' || title === 'Unknown Title') return null;
+  const coverUrl = rawImg;
 
   return {
     id: `saavn-${String(song.id || `${idx}-${tagHint}`)}`,
@@ -251,9 +260,8 @@ function mapLegacySaavnSongToTrack(
   );
   const dur = Number(song.duration) > 30 ? Number(song.duration) : 220;
   const imgs = Array.isArray(song.image) ? (song.image as { url?: string; link?: string }[]) : [];
-  const coverUrl =
-    upgradeArtworkUrl(imgs[imgs.length - 1]?.url || imgs[imgs.length - 1]?.link || '') ||
-    generateProceduralCover(title, artist, { label: '320 KBPS' });
+  const coverUrl = upgradeArtworkUrl(imgs[imgs.length - 1]?.url || imgs[imgs.length - 1]?.link || '');
+  if (!coverUrl || !artist.trim() || artist === 'Artist' || title === 'Unknown Title') return null;
 
   return {
     id: `saavn-${String(song.id || `${idx}-${tagHint}`)}`,
@@ -479,7 +487,11 @@ async function searchAudiusCatalog(
   const data = await httpGetJson<{ data?: Record<string, unknown>[] }>(url, 4500, signal);
   const items = Array.isArray(data?.data) ? data.data : [];
   return items
-    .filter((item) => item?.id && item?.title && Number(item?.duration || 0) > 35)
+    .filter((item) => {
+      const artwork = item.artwork as { '480x480'?: string; '150x150'?: string } | undefined;
+      return item?.id && item?.title && Number(item?.duration || 0) > 35 &&
+        Boolean(artwork?.['480x480'] || artwork?.['150x150']);
+    })
     .slice(0, limit)
     .map((item): Track => {
       const id = String(item.id);
@@ -500,10 +512,7 @@ async function searchAudiusCatalog(
         channels: 2,
         fileSizeBytes: Math.round((320 * 1000 * dur) / 8),
         format: 'MP3 / Stream',
-        coverUrl:
-          artwork?.['480x480'] ||
-          artwork?.['150x150'] ||
-          generateProceduralCover(title, artist, { label: 'AUDIUS' }),
+        coverUrl: artwork?.['480x480'] || artwork?.['150x150'] || '',
         audioUrl: `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(id)}/stream?app_name=SRN`,
         rawLrc: '',
         lyrics: [],
@@ -902,7 +911,7 @@ export async function prefetchTrackStream(
 }
 
 /**
- * Fallback lookup for tracks without direct URLs (e.g. Spotify imports or expired CDN URLs):
+ * Fallback lookup for tracks without direct URLs or with expired CDN URLs:
  * returns either a direct audioUrl or a fallback ytVideoId for the hidden YT background engine.
  */
 export async function resolveAlternateTrackSource(
@@ -1024,8 +1033,184 @@ export async function searchOnlineCatalog(
   return res.tracks.slice(0, limit);
 }
 
+const CHART_CACHE_TTL_MS = 15 * 60 * 1000;
+const currentChartCache = new Map<string, { result: CurrentChartResult; expiresAt: number }>();
+
+interface AppleChartSong {
+  artistName: string;
+  name: string;
+  artworkUrl100: string;
+}
+
+interface AppleChartFeed {
+  feed?: {
+    updated?: string | { label?: string };
+    results?: AppleChartSong[];
+  };
+}
+
+interface ITunesChartFeed {
+  feed?: {
+    entry?: {
+      'im:name'?: { label?: string };
+      'im:artist'?: { label?: string };
+      'im:image'?: { label?: string }[];
+      'im:collection'?: { 'im:name'?: { label?: string } };
+    }[];
+  };
+}
+
+interface RankedChartSong {
+  song: AppleChartSong;
+  score: number;
+}
+
+async function fetchAppleCountryChart(
+  country: string,
+  signal?: AbortSignal
+): Promise<{ country: string; data: AppleChartFeed | null }> {
+  const legacy = await httpGetJson<ITunesChartFeed>(
+    `https://itunes.apple.com/${country}/rss/topsongs/limit=50/json`,
+    6500,
+    signal,
+    undefined,
+    true
+  );
+  const results = (legacy?.feed?.entry || [])
+    .map((entry) => {
+      const name = entry['im:name']?.label;
+      const artistName = entry['im:artist']?.label;
+      if (!name || !artistName) return null;
+      const artworkUrl100 = entry['im:image']?.at(-1)?.label || '';
+      return { name, artistName, artworkUrl100 };
+    })
+    .filter((song): song is AppleChartSong => Boolean(song));
+  if (results.length > 0) {
+    return { country, data: { feed: { updated: new Date().toISOString(), results } } };
+  }
+
+  const data = await httpGetJson<AppleChartFeed>(
+    `https://rss.marketingtools.apple.com/api/v2/${country}/music/most-played/50/songs.json`,
+    6500,
+    signal
+  );
+  return { country, data };
+}
+
+function isChartTrackMatch(track: Track, song: AppleChartSong): boolean {
+  const expectedTitle = normalizeTitleKey(song.name);
+  const foundTitle = normalizeTitleKey(track.title);
+  if (
+    !expectedTitle ||
+    (expectedTitle !== foundTitle &&
+      !expectedTitle.includes(foundTitle) &&
+      !foundTitle.includes(expectedTitle))
+  ) {
+    return false;
+  }
+
+  const expectedArtist = normalizeTitleKey(song.artistName.split(/,|&| feat\.| featuring /i)[0]);
+  return expectedArtist.length > 2 && normalizeTitleKey(track.artist).includes(expectedArtist);
+}
+
+async function findPlayableChartTrack(
+  song: AppleChartSong,
+  signal?: AbortSignal
+): Promise<Track | null> {
+  const query = `${song.name} ${song.artistName}`;
+  const saavn = await fetchSaavnSongsPage(query, 1, 8, signal);
+  let match = saavn.tracks.find((track) => isChartTrackMatch(track, song));
+
+  if (!match && !signal?.aborted) {
+    const globalTracks = await searchGlobalMusicProviders(query, 8, signal);
+    match = globalTracks.find((track) => isChartTrackMatch(track, song));
+  }
+  if (!match || signal?.aborted) return null;
+
+  const coverUrl = song.artworkUrl100
+    ? song.artworkUrl100.replace(/\/\d+x\d+bb\./i, '/600x600bb.')
+    : match.coverUrl;
+  return {
+    ...match,
+    title: song.name,
+    artist: song.artistName,
+    album: match.album || 'Chart track',
+    coverUrl,
+    sourceLabel: 'Apple Music chart · playable catalog match',
+  };
+}
+
 /**
- * Spotify-style Smart Shuffle: discovers similar tracks based on the currently playing song's
+ * Loads Apple's current country charts and resolves each entry to a playable catalog stream.
+ * The worldwide list is a rank-weighted aggregate of several country charts, not a single-country list.
+ */
+export async function fetchCurrentChartTracks(
+  chart: 'global' | 'india',
+  signal?: AbortSignal
+): Promise<CurrentChartResult> {
+  const cached = currentChartCache.get(chart);
+  if (cached && cached.expiresAt > Date.now()) return cached.result;
+
+  const countries = chart === 'india' ? ['in'] : ['us', 'gb', 'au', 'ca', 'in', 'jp', 'br'];
+  const feeds = await Promise.all(countries.map((country) => fetchAppleCountryChart(country, signal)));
+  if (signal?.aborted) return { tracks: [], updatedAt: '', source: '' };
+
+  const availableFeeds = feeds.filter((entry) => Array.isArray(entry.data?.feed?.results));
+  if (availableFeeds.length === 0) {
+    throw new Error('Current Apple Music charts are unavailable.');
+  }
+
+  const ranked = new Map<string, RankedChartSong>();
+  const latestUpdatedAt = availableFeeds
+    .map((entry) => {
+      const updated = entry.data?.feed?.updated;
+      return typeof updated === 'string' ? updated : updated?.label || '';
+    })
+    .filter(Boolean)
+    .sort()
+    .at(-1) || '';
+  for (const { data } of availableFeeds) {
+    const songs = data?.feed?.results || [];
+    songs.forEach((song, index) => {
+      if (!song?.name || !song.artistName) return;
+      const key = `${normalizeTitleKey(song.name)}::${normalizeTitleKey(song.artistName)}`;
+      const score = 1 / (index + 5);
+      const existing = ranked.get(key);
+      if (existing) existing.score += score;
+      else ranked.set(key, { song, score });
+    });
+  }
+
+  const candidates = Array.from(ranked.values())
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 50);
+  const tracks: Track[] = new Array(candidates.length);
+  let nextIndex = 0;
+  const workers = Array.from({ length: Math.min(8, candidates.length) }, async () => {
+    while (!signal?.aborted) {
+      const index = nextIndex++;
+      if (index >= candidates.length) return;
+      const playable = await findPlayableChartTrack(candidates[index].song, signal);
+      if (playable) tracks[index] = playable;
+    }
+  });
+  await Promise.all(workers);
+  if (signal?.aborted) return { tracks: [], updatedAt: '', source: '' };
+
+  const resultTracks = tracks.filter((track): track is Track => Boolean(track));
+  const source =
+    chart === 'india'
+      ? 'Apple Music India Top Songs'
+      : `Apple Music country-chart aggregate (${availableFeeds.map((entry) => entry.country.toUpperCase()).join(', ')})`;
+  const result = { tracks: resultTracks, updatedAt: latestUpdatedAt, source };
+  if (resultTracks.length > 0) {
+    currentChartCache.set(chart, { result, expiresAt: Date.now() + CHART_CACHE_TTL_MS });
+  }
+  return result;
+}
+
+/**
+ * Smart Shuffle discovers similar tracks based on the currently playing song's
  * artist, album/mood, and genre, strictly deduplicating against the active queue & bans.
  */
 export async function fetchSmartShuffleRecommendations(
@@ -1126,23 +1311,49 @@ export async function fetchStationMixFast(
     return cached.tracks;
   }
 
-  const saavn = await fetchSaavnSongsPage(cleanQuery, 1, 24, signal);
-  let pool = saavn.tracks;
+  const [saavn, audius, global, catalog] = await Promise.all([
+    fetchSaavnSongsPage(cleanQuery, 1, 40, signal),
+    searchAudiusCatalog(cleanQuery, 20, signal),
+    searchGlobalMusicProviders(cleanQuery, 24, signal),
+    searchOnlineCatalogPage(cleanQuery, 1, signal),
+  ]);
+  if (signal?.aborted) return [];
 
-  if (pool.length < 4 && !signal?.aborted) {
-    const [audius, globalRes] = await Promise.all([
-      searchAudiusCatalog(cleanQuery, 12, signal),
-      searchGlobalMusicProviders(cleanQuery, 12, signal),
-    ]);
-    const seen = new Set(pool.map((t) => t.id));
-    pool = [...pool, ...[...audius, ...globalRes].filter((t) => !seen.has(t.id))];
-  }
-
-  // Ensure tracks with instant direct 320kbps audioUrl come first
-  const ordered = [
-    ...pool.filter((t) => Boolean(t.audioUrl)),
-    ...pool.filter((t) => !t.audioUrl),
+  const pool = [
+    ...saavn.tracks,
+    ...catalog.tracks,
+    ...global,
+    ...audius,
   ];
+  const seenIds = new Set<string>();
+  const seenTitles = new Set<string>();
+  const unique = pool.filter((track) => {
+    if (!track.audioUrl && !track.ytVideoId) return false;
+    if (!track.coverUrl || track.coverUrl.startsWith('data:image/svg+xml')) return false;
+    const artist = normalizeTitleKey(track.artist);
+    const title = normalizeTitleKey(track.title)
+      .replace(/\b(?:official audio|official video|music video|lyric video|lyrics)\b/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (
+      !title ||
+      !artist ||
+      ['artist', 'unknown artist', 'youtube music'].includes(artist) ||
+      seenIds.has(track.id) ||
+      seenTitles.has(title)
+    ) {
+      return false;
+    }
+    seenIds.add(track.id);
+    seenTitles.add(title);
+    return true;
+  });
+
+  // Keep full-size catalog artwork and direct streams ahead of video-only fallback results.
+  const ordered = [
+    ...unique.filter((track) => Boolean(track.audioUrl)),
+    ...unique.filter((track) => !track.audioUrl),
+  ].slice(0, 40);
 
   if (ordered.length > 0) {
     stationMixCache.set(cacheKey, {
