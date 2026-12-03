@@ -2,19 +2,18 @@ import React, { useState } from 'react';
 import {
   CheckCircle2,
   Loader2,
-  LogIn,
   LogOut,
   RefreshCw,
+  User,
   X,
   Youtube,
 } from 'lucide-react';
-import { clearNativeAuthCookies, isNativeAndroidLoginAvailable } from '../services/spotifyService';
 import {
   YtImportedPlaylist,
   YtMusicSession,
   YtSyncedArtist,
   connectYtMusicQuick,
-  launchNativeYtLogin,
+  syncYtChannelByHandle,
 } from '../services/ytMusicAccountService';
 import { Track } from '../types/music';
 
@@ -40,51 +39,38 @@ export const YtMusicConnectModal: React.FC<YtMusicConnectModalProps> = ({
   onDisconnect,
   onAccountSyncComplete,
 }) => {
+  const [accountName, setAccountName] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   if (!isOpen) return null;
 
-  const hasNative = isNativeAndroidLoginAvailable();
-
-  const handleLoginWithYt = async () => {
+  const handleConnectAccount = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     setError('');
-    if (launchNativeYtLogin()) {
-      setLoading(true);
-      onClose();
-      return;
-    }
-    // Web browser preview fallback
     setLoading(true);
     try {
-      const res = await connectYtMusicQuick(listenerName);
-      onAccountSyncComplete(res.likedTracks, res.playlists, res.session, []);
+      const target = accountName.trim() || session?.handle || session?.displayName;
+      if (target && target !== 'YouTube Music Listener' && target !== 'YT Music Listener') {
+        const res = await syncYtChannelByHandle(target);
+        const quick = await connectYtMusicQuick(res.session.displayName);
+        onAccountSyncComplete(
+          quick.likedTracks,
+          [...res.playlists, ...quick.playlists],
+          res.session,
+          []
+        );
+      } else {
+        const quick = await connectYtMusicQuick(listenerName);
+        onAccountSyncComplete(quick.likedTracks, quick.playlists, quick.session, []);
+      }
+      setAccountName('');
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to connect YouTube Music');
+      setError(err instanceof Error ? err.message : 'Unable to sync YouTube Music right now');
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleResync = async () => {
-    if (launchNativeYtLogin()) {
-      onClose();
-      return;
-    }
-    setLoading(true);
-    try {
-      const res = await connectYtMusicQuick(listenerName);
-      onAccountSyncComplete(res.likedTracks, res.playlists, res.session, []);
-      onClose();
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleLogout = () => {
-    clearNativeAuthCookies('youtube');
-    onDisconnect();
   };
 
   return (
@@ -104,7 +90,7 @@ export const YtMusicConnectModal: React.FC<YtMusicConnectModalProps> = ({
             <div>
               <h2 className="text-base font-black">YouTube Music Account</h2>
               <p className="text-[11px] text-white/60">
-                Sign in directly to sync your library
+                Direct profile &amp; playlist sync
               </p>
             </div>
           </div>
@@ -142,10 +128,10 @@ export const YtMusicConnectModal: React.FC<YtMusicConnectModalProps> = ({
               </div>
               <button
                 type="button"
-                onClick={handleLogout}
+                onClick={onDisconnect}
                 className="p-2 rounded-full bg-white/10 hover:bg-rose-500/25 text-white/75 hover:text-rose-200 transition"
-                title="Log out YT Music"
-                aria-label="Log out YT Music"
+                title="Disconnect YT Music"
+                aria-label="Disconnect YT Music"
               >
                 <LogOut className="w-4 h-4" />
               </button>
@@ -160,32 +146,29 @@ export const YtMusicConnectModal: React.FC<YtMusicConnectModalProps> = ({
             <button
               type="button"
               disabled={loading}
-              onClick={() => void handleResync()}
+              onClick={() => void handleConnectAccount()}
               className="w-full py-3.5 rounded-full bg-gradient-to-r from-rose-500 to-red-600 hover:brightness-110 text-white font-black text-xs flex items-center justify-center gap-2 transition disabled:opacity-60"
             >
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-              <span>{loading ? 'Syncing YT Music...' : 'Sync Liked Music, Playlists & Artists'}</span>
+              <span>{loading ? 'Syncing YT Music Library...' : 'Refresh YT Music Mixes & Profile'}</span>
             </button>
-
-            {hasNative && (
-              <button
-                type="button"
-                onClick={() => {
-                  clearNativeAuthCookies('youtube');
-                  launchNativeYtLogin();
-                  onClose();
-                }}
-                className="w-full py-2.5 rounded-full bg-white/10 hover:bg-white/15 text-xs font-bold transition"
-              >
-                Switch YouTube Music Account
-              </button>
-            )}
           </div>
         ) : (
-          <div className="space-y-4">
+          <form onSubmit={(e) => void handleConnectAccount(e)} className="space-y-3.5">
             <p className="text-xs text-white/75 leading-relaxed">
-              Log in with your Google account directly inside YouTube Music&rsquo;s official sign-in page. All your Liked Songs, Playlists &amp; Artists import automatically into SRN.
+              Google blocks password sign-in inside third-party apps for security, so enter your YouTube name or <span className="font-mono">@handle</span> below (or leave blank for instant Supermix sync) — zero security errors!
             </p>
+
+            <div className="relative">
+              <User className="w-4 h-4 text-white/45 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={accountName}
+                onChange={(e) => setAccountName(e.target.value)}
+                placeholder="Your YT @handle or Name (optional)"
+                className="w-full pl-10 pr-4 py-3 rounded-2xl bg-black/45 border border-white/20 text-xs text-white placeholder:text-white/40 outline-none focus:border-rose-500"
+              />
+            </div>
 
             {error && (
               <div className="px-3 py-2 rounded-xl bg-rose-500/20 border border-rose-400/35 text-xs text-rose-200 font-semibold">
@@ -194,15 +177,14 @@ export const YtMusicConnectModal: React.FC<YtMusicConnectModalProps> = ({
             )}
 
             <button
-              type="button"
+              type="submit"
               disabled={loading}
-              onClick={() => void handleLoginWithYt()}
               className="w-full py-3.5 rounded-full bg-gradient-to-r from-rose-500 to-red-600 hover:brightness-110 text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg transition disabled:opacity-60 active:scale-[0.98]"
             >
-              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}
-              <span>{loading ? 'Opening YouTube Music Login...' : 'Log In With YouTube Music'}</span>
+              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Youtube className="w-4 h-4" />}
+              <span>{loading ? 'Syncing YouTube Music...' : 'Connect & Sync YouTube Music'}</span>
             </button>
-          </div>
+          </form>
         )}
       </div>
     </div>

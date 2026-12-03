@@ -44,9 +44,9 @@ import {
   SpotifyImportedPlaylist,
   SpotifySession,
   SpotifySyncedArtist,
-  buildSpotifySessionFromNativePayload,
   completeSpotifyPkceCallbackIfPresent,
   loadSpotifySession,
+  parseNativeSpotifyAuthPayload,
   saveSpotifySession,
   syncSpotifyAccountLibrary,
 } from './services/spotifyService';
@@ -1960,24 +1960,42 @@ export function App() {
     win.__srnNativeAuthResult = (provider: string, jsonPayload: string) => {
       try {
         const parsed = JSON.parse(jsonPayload) as Record<string, unknown>;
-        if (provider === 'spotify' && parsed?.accessToken) {
-          const sess = buildSpotifySessionFromNativePayload(
+        if (provider === 'spotify') {
+          const parsedSp = parseNativeSpotifyAuthPayload(
             parsed as unknown as NativeSpotifyAuthPayload
           );
-          setSpotifySession(sess);
+          setSpotifySession(parsedSp.session);
           handleChangeCatalogueFeed('spotify');
-          void syncSpotifyAccountLibrary(sess)
-            .then((res) => {
-              handleSpotifyAccountSyncComplete(
-                res.likedTracks,
-                res.playlists,
-                sess,
-                res.followedArtists
-              );
-            })
-            .catch(() => {
-              showToast(`Signed in to Spotify as ${sess.displayName}`);
-            });
+          if (
+            parsedSp.likedTracks.length > 0 ||
+            parsedSp.playlists.length > 0 ||
+            parsedSp.followedArtists.length > 0
+          ) {
+            handleSpotifyAccountSyncComplete(
+              parsedSp.likedTracks,
+              parsedSp.playlists,
+              parsedSp.session,
+              parsedSp.followedArtists
+            );
+          } else if (
+            parsedSp.session.accessToken &&
+            parsedSp.session.accessToken !== 'webview-sync'
+          ) {
+            void syncSpotifyAccountLibrary(parsedSp.session)
+              .then((res) => {
+                handleSpotifyAccountSyncComplete(
+                  res.likedTracks,
+                  res.playlists,
+                  parsedSp.session,
+                  res.followedArtists
+                );
+              })
+              .catch(() => {
+                showToast(`Signed in to Spotify as ${parsedSp.session.displayName}`);
+              });
+          } else {
+            showToast(`Signed in to Spotify as ${parsedSp.session.displayName}`);
+          }
         } else if (provider === 'youtube') {
           const parsedYt = parseNativeYtAuthPayload(
             parsed as unknown as NativeYtAuthPayload
