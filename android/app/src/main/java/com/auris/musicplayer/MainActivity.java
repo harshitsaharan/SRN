@@ -9,7 +9,6 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
-import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
 import android.webkit.WebSettings;
@@ -18,7 +17,6 @@ import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
 import java.lang.ref.WeakReference;
-import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
     private static volatile WeakReference<MainActivity> activeInstance = new WeakReference<>(null);
@@ -66,35 +64,6 @@ public class MainActivity extends BridgeActivity {
             String safeAction = action.replace("'", "");
             webView.evaluateJavascript(
                 "(function(){if(window.__srnMediaAction){window.__srnMediaAction('" + safeAction + "', " + value + ");}})()",
-                null
-            );
-        });
-    }
-
-    public static void dispatchNativeAuthResult(final String provider, final String jsonPayload) {
-        MainActivity activity = activeInstance.get();
-        if (activity == null) return;
-        activity.runOnUiThread(() -> {
-            WebView webView = activity.getBridge() != null ? activity.getBridge().getWebView() : null;
-            if (webView == null) return;
-            String safeProvider = JSONObject.quote(provider != null ? provider : "");
-            String safePayload = JSONObject.quote(jsonPayload != null ? jsonPayload : "{}");
-            webView.evaluateJavascript(
-                "(function(){if(window.__srnNativeAuthResult){window.__srnNativeAuthResult(" + safeProvider + ", " + safePayload + ");}})()",
-                null
-            );
-        });
-    }
-
-    public static void dispatchNativeAuthCancelled(final String provider) {
-        MainActivity activity = activeInstance.get();
-        if (activity == null) return;
-        activity.runOnUiThread(() -> {
-            WebView webView = activity.getBridge() != null ? activity.getBridge().getWebView() : null;
-            if (webView == null) return;
-            String safeProvider = JSONObject.quote(provider != null ? provider : "");
-            webView.evaluateJavascript(
-                "(function(){if(window.__srnNativeAuthCancelled){window.__srnNativeAuthCancelled(" + safeProvider + ");}})()",
                 null
             );
         });
@@ -184,24 +153,6 @@ public class MainActivity extends BridgeActivity {
                     runOnUiThread(() ->
                         pushMediaServiceUpdate(title, artist, album, coverUrl, isPlaying, positionMs, durationMs, playbackRate)
                     );
-                }
-
-                @JavascriptInterface
-                public void openNativeLogin(String provider) {
-                    runOnUiThread(() -> {
-                        Intent intent = new Intent(MainActivity.this, SrnLoginActivity.class);
-                        intent.putExtra(SrnLoginActivity.EXTRA_PROVIDER, provider);
-                        startActivity(intent);
-                    });
-                }
-
-                @JavascriptInterface
-                public void clearNativeCookies(String provider) {
-                    runOnUiThread(() -> {
-                        CookieManager cm = CookieManager.getInstance();
-                        cm.removeAllCookies(null);
-                        cm.flush();
-                    });
                 }
 
                 @JavascriptInterface
