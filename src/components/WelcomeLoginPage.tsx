@@ -51,22 +51,39 @@ export function saveProfileToRegistry(profile: UserProfile): UserProfile[] {
   const normalizedName = profile.name.trim().toLowerCase();
   const enriched: UserProfile = {
     ...profile,
-    id: profile.id || `srn-${normalizedName.replace(/[^a-z0-9]/g, '') || 'listener'}`,
+    id: profile.id || createLocalProfileId(),
     handle:
       profile.handle ||
       `@${normalizedName.replace(/\s+/g, '').replace(/[^a-z0-9_]/g, '') || 'listener'}`,
     lastLoginAt: Date.now(),
   };
-  const filtered = existing.filter(
-    (p) =>
-      p.id !== enriched.id &&
-      p.name.trim().toLowerCase() !== normalizedName
-  );
-  const updated = [enriched, ...filtered].slice(0, 6);
-  try {
-    localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(updated));
-  } catch {}
+  const updated = [
+    enriched,
+    ...existing.filter((saved) =>
+      profile.id
+        ? saved.id !== enriched.id
+        : saved.name.trim().toLowerCase() !== normalizedName
+    ),
+  ];
+  localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(updated));
   return updated;
+}
+
+export function deleteProfileFromRegistry(target: UserProfile): UserProfile[] {
+  const updated = loadSavedProfiles().filter((profile) =>
+    target.id && profile.id
+      ? profile.id !== target.id
+      : profile.name.trim().toLowerCase() !== target.name.trim().toLowerCase()
+  );
+  localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(updated));
+  return updated;
+}
+
+function createLocalProfileId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `srn-${crypto.randomUUID()}`;
+  }
+  return `srn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 const VIBE_COLORS = [
@@ -153,6 +170,7 @@ function buildMatrixDots(seed: string): boolean[] {
 }
 
 interface WelcomeLoginPageProps {
+  initialProfile?: UserProfile | null;
   initialName?: string;
   initialAccent?: string;
   initialGlassStyle?: GlassStyle;
@@ -161,7 +179,8 @@ interface WelcomeLoginPageProps {
   initialInkMode?: 'auto' | 'manual';
   initialFavoriteArtists?: string[];
   previewTrack?: Track | null;
-  startMode?: 'login' | 'studio';
+  profileMode?: 'create' | 'edit';
+  required?: boolean;
   onComplete: (profile: UserProfile) => void;
   onCancel?: () => void;
 }
@@ -169,6 +188,7 @@ interface WelcomeLoginPageProps {
 const TOTAL_STEPS = 5;
 
 export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
+  initialProfile = null,
   initialName = '',
   initialAccent = '#fa2d48',
   initialGlassStyle = 'liquid',
@@ -177,17 +197,21 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
   initialInkMode = 'auto',
   initialFavoriteArtists = [],
   previewTrack = null,
+  profileMode = 'create',
+  required = false,
   onComplete,
   onCancel,
 }) => {
   const [step, setStep] = useState(0);
-  const [name, setName] = useState(initialName);
-  const [accent, setAccent] = useState(initialAccent);
-  const [glassStyle, setGlassStyle] = useState<GlassStyle>(initialGlassStyle);
-  const [audioQuality, setAudioQuality] = useState<AudioQualityTier>(initialAudioQuality);
-  const [dataMode, setDataMode] = useState<DataNetworkMode>(initialDataMode);
-  const [inkMode, setInkMode] = useState<'auto' | 'manual'>(initialInkMode);
-  const [pickedArtists, setPickedArtists] = useState<string[]>(initialFavoriteArtists);
+  const [name, setName] = useState(initialProfile?.name ?? initialName);
+  const [accent, setAccent] = useState(initialProfile?.accentColor ?? initialAccent);
+  const [glassStyle, setGlassStyle] = useState<GlassStyle>(initialProfile?.glassStyle ?? initialGlassStyle);
+  const [audioQuality, setAudioQuality] = useState<AudioQualityTier>(initialProfile?.audioQuality ?? initialAudioQuality);
+  const [dataMode, setDataMode] = useState<DataNetworkMode>(initialProfile?.dataNetworkMode ?? initialDataMode);
+  const [inkMode, setInkMode] = useState<'auto' | 'manual'>(initialProfile?.inkMode ?? initialInkMode);
+  const [pickedArtists, setPickedArtists] = useState<string[]>(
+    initialProfile?.favoriteArtists ?? initialFavoriteArtists
+  );
   const [artistQuery, setArtistQuery] = useState('');
   const [previewPlaying, setPreviewPlaying] = useState(true);
   const [error, setError] = useState('');
@@ -221,8 +245,29 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
   };
 
   const commitLogin = (profile: UserProfile) => {
+    const normalizedName = profile.name.trim().toLowerCase();
+    const duplicateName = loadSavedProfiles().some((saved) => {
+      if (saved.name.trim().toLowerCase() !== normalizedName) return false;
+      if (profile.id && saved.id === profile.id) return false;
+      return !initialProfile || !(
+        (initialProfile.id && saved.id === initialProfile.id) ||
+        (!initialProfile.id &&
+          saved.name.trim().toLowerCase() === initialProfile.name.trim().toLowerCase())
+      );
+    });
+    if (duplicateName) {
+      setError('That display name is already used by another profile on this device.');
+      setEntering(false);
+      return;
+    }
+    try {
+      saveProfileToRegistry(profile);
+    } catch {
+      setError('Could not save this local profile. Check device storage and try again.');
+      setEntering(false);
+      return;
+    }
     setEntering(true);
-    saveProfileToRegistry(profile);
     window.setTimeout(() => {
       onComplete(profile);
     }, 240);
@@ -231,6 +276,7 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
   const finishSetup = (overrideName?: string) => {
     const finalName = (overrideName ?? displayName).slice(0, 28) || 'Listener';
     commitLogin({
+      id: initialProfile?.id ?? createLocalProfileId(),
       name: finalName,
       handle: `@${finalName.toLowerCase().replace(/\s+/g, '').replace(/[^a-z0-9_]/g, '') || 'listener'}`,
       accentColor: accent,
@@ -245,7 +291,7 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
 
   const handleNext = () => {
     if (step === 0 && !trimmed) {
-      setError('Enter your name for your SRN Pass (or tap Skip)');
+      setError('Enter a display name for your local profile.');
       return;
     }
     if (step < TOTAL_STEPS - 1) {
@@ -310,6 +356,7 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
                 onCancel?.();
               }
             }}
+            disabled={required && step === 0}
             className="w-9 h-9 rounded-full flex items-center justify-center transition bg-white/10 hover:bg-white/20 text-white active:scale-90"
             aria-label="Back"
           >
@@ -346,7 +393,7 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
               >
                 <X className="w-4 h-4" />
               </button>
-            ) : (
+            ) : !required ? (
               <button
                 type="button"
                 onClick={() => finishSetup('Listener')}
@@ -354,6 +401,10 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
               >
                 Skip
               </button>
+            ) : (
+              <span className="text-[9px] font-bold uppercase tracking-wider text-white/45">
+                Local profile required
+              </span>
             )}
           </div>
 
@@ -365,7 +416,7 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
                 <StepIcon className="w-5 h-5" />
               </div>
               <span className="text-[11px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full bg-white/10 text-white/75">
-                SRN Studio Setup
+                {profileMode === 'create' ? 'Create your local profile' : 'Manage your profile'}
               </span>
             </div>
 
@@ -373,12 +424,27 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
             {step === 0 && (
               <div className="space-y-5 srn-fade-in">
                 <div className="space-y-1.5">
-                  <h1 className="text-3xl font-black tracking-tight leading-tight">
-                    What should SRN call you?
-                  </h1>
-                  <p className="text-xs sm:text-sm text-white/65 leading-relaxed">
-                    Stored locally on your device — personalizes your Home flow, greetings, and Listener Pass.
-                  </p>
+                  <div className="flex items-center gap-3">
+                    <div className="relative grid h-14 w-14 shrink-0 place-items-center rounded-full border border-white/20 bg-white/[0.08] shadow-[0_0_34px_var(--ink-glow)] srn-float-soft">
+                      <div className="absolute inset-1 rounded-full border border-white/15 srn-logo-orbit" />
+                      <Disc3 className="h-7 w-7 text-white srn-spin-slow" />
+                    </div>
+                    <div className="min-w-0">
+                      <h1 className="text-3xl font-black tracking-tight leading-tight">
+                        {profileMode === 'create' ? 'Your sound. Your space.' : 'Make it yours.'}
+                      </h1>
+                      <p className="mt-1 text-xs sm:text-sm text-white/65 leading-relaxed">
+                        {profileMode === 'create'
+                          ? 'Create a profile for this device and make SRN feel like yours.'
+                          : 'Update your name, sound, and favorite artists.'}
+                      </p>
+                    </div>
+                  </div>
+                  {profileMode === 'create' && (
+                    <p className="text-[10px] leading-relaxed text-white/45">
+                      Device-only profile. No password, online account, or cloud sync.
+                    </p>
+                  )}
                 </div>
 
                 {/* Interactive Metallic SRN Listener Pass Card */}
@@ -411,8 +477,8 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <SrnLogo size={24} animated className="shrink-0" />
-                        <span className="text-[11px] font-extrabold tracking-[0.2em] uppercase">
-                          SRN AUDIO
+                            <span className="text-[11px] font-extrabold tracking-[0.2em] uppercase">
+                              SRN PROFILE
                         </span>
                       </div>
                       <span className="text-[10px] font-mono text-white/65">{passCode}</span>
@@ -432,8 +498,8 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
                         <div className="font-bold capitalize">{glassStyle}</div>
                       </div>
                       <div>
-                        <div className="uppercase tracking-wider text-white/55 text-[8px]">Member</div>
-                        <div className="font-bold">2026</div>
+                        <div className="uppercase tracking-wider text-white/55 text-[8px]">Scope</div>
+                          <div className="font-bold">This device</div>
                       </div>
                     </div>
                   </div>
@@ -453,7 +519,7 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') handleNext();
                     }}
-                    placeholder="Enter your name (e.g. Saharan)..."
+                    placeholder="Choose a display name..."
                     className="w-full px-4 py-3.5 rounded-2xl bg-white/[0.1] border border-white/20 text-white placeholder:text-white/40 text-sm font-bold outline-none focus:border-white/50 transition"
                   />
                   {error && <p className="text-xs text-rose-300 font-semibold">{error}</p>}
@@ -878,7 +944,9 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
             >
               <span>
                 {step === TOTAL_STEPS - 1
-                  ? 'Start Listening'
+                  ? profileMode === 'create'
+                    ? 'Create profile & start listening'
+                    : 'Save profile'
                   : step === 3 && pickedArtists.length > 0
                   ? `Continue with ${pickedArtists.length}`
                   : 'Continue'}

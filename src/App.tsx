@@ -9,13 +9,16 @@ import {
   Library,
   Moon,
   Palette,
+  Plus,
   Radio,
   Search,
   Settings,
   Sliders,
   Sparkles,
+  Trash2,
   User,
   UserCheck,
+  UserPlus,
   Youtube,
 } from 'lucide-react';
 import { dspPipeline } from './audio/dspPipeline';
@@ -35,7 +38,13 @@ import { SignalTelemetryModal } from './components/SignalTelemetryModal';
 import { SleepTimerModal } from './components/SleepTimerModal';
 import { SrnLogo } from './components/SrnLogo';
 import { TrackActionModal } from './components/TrackActionModal';
-import { UserProfile, WelcomeLoginPage } from './components/WelcomeLoginPage';
+import {
+  deleteProfileFromRegistry,
+  loadSavedProfiles,
+  saveProfileToRegistry,
+  UserProfile,
+  WelcomeLoginPage,
+} from './components/WelcomeLoginPage';
 import { YtMusicView } from './components/YtMusicView';
 import { fetchRealLyricsForTrack } from './services/lyricsService';
 import { submitListenBrainz } from './services/listenBrainz';
@@ -116,6 +125,43 @@ function safeUuid(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+const ACTIVE_PROFILE_STORAGE_KEY = 'srn_user_profile_v1';
+const DEFAULT_LOCAL_PROFILE: UserProfile = {
+  id: 'srn-default',
+  name: 'Listener',
+  handle: '@listener',
+  accentColor: '#fa2d48',
+  passCode: 'SRN-STD-26',
+};
+
+function readActiveLocalProfile(): UserProfile | null {
+  try {
+    const raw = localStorage.getItem(ACTIVE_PROFILE_STORAGE_KEY);
+    if (!raw) return null;
+    const profile = JSON.parse(raw) as UserProfile;
+    return profile?.name?.trim() ? profile : null;
+  } catch {
+    return null;
+  }
+}
+
+function isSameLocalProfile(left: UserProfile, right: UserProfile): boolean {
+  if (left.id && right.id) return left.id === right.id;
+  return left.name.trim().toLowerCase() === right.name.trim().toLowerCase();
+}
+
+function loadLocalProfileBootstrap() {
+  const savedProfiles = loadSavedProfiles();
+  const activeProfile = readActiveLocalProfile();
+  const currentProfile = activeProfile ?? savedProfiles[0] ?? DEFAULT_LOCAL_PROFILE;
+  const registered = savedProfiles.some((profile) => isSameLocalProfile(profile, currentProfile));
+  return {
+    savedProfiles: activeProfile && !registered ? [activeProfile, ...savedProfiles] : savedProfiles,
+    currentProfile,
+    requiresSetup: !activeProfile && savedProfiles.length === 0,
+  };
+}
+
 function fisherYatesShuffle<T>(items: readonly T[]): T[] {
   const arr = [...items];
   for (let i = arr.length - 1; i > 0; i--) {
@@ -183,27 +229,19 @@ export function App() {
   const subViewBackRef = useRef<(() => boolean) | null>(null);
   const [hasSubViewBack, setHasSubViewBack] = useState(false);
 
-  // Listener profile defaults automatically on open (Quick Login removed)
-  const [userProfile, setUserProfile] = useState<UserProfile>(() => {
-    try {
-      const raw = localStorage.getItem('srn_user_profile_v1');
-      if (raw) {
-        const parsed = JSON.parse(raw) as UserProfile;
-        if (parsed?.name) return parsed;
-      }
-    } catch {
-      // ignore storage errors
-    }
-    return {
-      id: 'srn-default',
-      name: 'Listener',
-      handle: '@listener',
-      accentColor: '#fa2d48',
-      passCode: 'SRN-STD-26',
-    };
-  });
+  const [profileBootstrap] = useState(() => loadLocalProfileBootstrap());
+  const [savedProfiles, setSavedProfiles] = useState<UserProfile[]>(profileBootstrap.savedProfiles);
+  const [userProfile, setUserProfile] = useState<UserProfile>(profileBootstrap.currentProfile);
+  const [profileSetupRequired, setProfileSetupRequired] = useState(profileBootstrap.requiresSetup);
   const [followedArtists, setFollowedArtists] = useState<FollowedArtist[]>(() => loadFollowedArtists());
-  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(profileBootstrap.requiresSetup);
+  const [profileEditorMode, setProfileEditorMode] = useState<'create' | 'edit'>(
+    profileBootstrap.requiresSetup ? 'create' : 'edit'
+  );
+  const [profileEditingProfile, setProfileEditingProfile] = useState<UserProfile | null>(
+    profileBootstrap.requiresSetup ? null : profileBootstrap.currentProfile
+  );
+  const [profileActionError, setProfileActionError] = useState('');
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [accountMenuView, setAccountMenuView] = useState<'main' | 'catalogue'>('main');
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -216,6 +254,18 @@ export function App() {
   });
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const lyricsFetchedForRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (profileSetupRequired) return;
+    try {
+      localStorage.setItem(ACTIVE_PROFILE_STORAGE_KEY, JSON.stringify(userProfile));
+      const isRegistered = savedProfiles.some((profile) => isSameLocalProfile(profile, userProfile));
+      if (!isRegistered) setSavedProfiles(saveProfileToRegistry(userProfile));
+      setProfileActionError('');
+    } catch {
+      setProfileActionError('Could not save your local profile. Check device storage and try again.');
+    }
+  }, [profileSetupRequired, savedProfiles, userProfile]);
 
   const registerSubViewBack = useCallback((fn: (() => boolean) | null) => {
     subViewBackRef.current = fn;
@@ -2286,8 +2336,11 @@ export function App() {
       setAccountMenuOpen(false);
       return true;
     }
-    if (profileModalOpen && userProfile) {
-      setProfileModalOpen(false);
+    if (profileModalOpen || profileSetupRequired) {
+      if (!profileSetupRequired) {
+        setProfileModalOpen(false);
+        setProfileEditingProfile(null);
+      }
       return true;
     }
     if (telemetryOpen) {
@@ -2336,6 +2389,7 @@ export function App() {
     navHistory,
     nowPlayingOpen,
     profileModalOpen,
+    profileSetupRequired,
     queueDrawerOpen,
     sleepModalOpen,
     telemetryOpen,
@@ -2385,12 +2439,8 @@ export function App() {
     void loadLyricsForTrack(currentTrack, false);
   }, [currentTrack?.id, currentTrack?.lyrics.length, loadLyricsForTrack]);
 
-  const handleSaveUserProfile = useCallback(
+  const applyLocalProfileSettings = useCallback(
     (profile: UserProfile) => {
-      setUserProfile(profile);
-      try {
-        localStorage.setItem('srn_user_profile_v1', JSON.stringify(profile));
-      } catch {}
       const tier = profile.audioQuality ?? stateRef.current.settings.audioQuality;
       const qualityPatch =
         tier === 'studio'
@@ -2411,10 +2461,115 @@ export function App() {
         },
         ...qualityPatch,
       });
+    },
+    [updateSettings]
+  );
+
+  const openCreateLocalProfile = useCallback(() => {
+    setProfileEditorMode('create');
+    setProfileEditingProfile(null);
+    setProfileActionError('');
+    setProfileModalOpen(true);
+    setAccountMenuOpen(false);
+  }, []);
+
+  const openEditLocalProfile = useCallback(
+    (profile: UserProfile) => {
+      const draft = isSameLocalProfile(profile, userProfile)
+        ? {
+            ...profile,
+            accentColor: settings.manualInk.accent,
+            glassStyle: settings.glassStyle,
+            audioQuality: settings.audioQuality,
+            dataNetworkMode: settings.dataNetworkMode,
+            inkMode: settings.inkMode,
+            favoriteArtists: settings.favoriteArtists,
+          }
+        : profile;
+      setProfileEditorMode('edit');
+      setProfileEditingProfile(draft);
+      setProfileActionError('');
+      setProfileModalOpen(true);
+      setAccountMenuOpen(false);
+    },
+    [settings, userProfile]
+  );
+
+  const handleSwitchLocalProfile = useCallback(
+    (profile: UserProfile) => {
+      const updated = { ...profile, lastLoginAt: Date.now() };
+      try {
+        const updatedProfiles = saveProfileToRegistry(updated);
+        localStorage.setItem(ACTIVE_PROFILE_STORAGE_KEY, JSON.stringify(updated));
+        setSavedProfiles(updatedProfiles);
+        setUserProfile(updated);
+        applyLocalProfileSettings(updated);
+        setProfileActionError('');
+        setAccountMenuOpen(false);
+      } catch {
+        setProfileActionError('Could not switch profiles. Check device storage and try again.');
+      }
+    },
+    [applyLocalProfileSettings]
+  );
+
+  const handleDeleteLocalProfile = useCallback(
+    (profile: UserProfile) => {
+      if (!window.confirm(`Delete the local profile "${profile.name}" from this device?`)) return;
+      try {
+        const remainingProfiles = deleteProfileFromRegistry(profile);
+        setSavedProfiles(remainingProfiles);
+        setProfileActionError('');
+        if (!isSameLocalProfile(profile, userProfile)) return;
+
+        if (remainingProfiles.length > 0) {
+          handleSwitchLocalProfile(remainingProfiles[0]);
+          return;
+        }
+
+        localStorage.removeItem(ACTIVE_PROFILE_STORAGE_KEY);
+        setUserProfile(DEFAULT_LOCAL_PROFILE);
+        setProfileSetupRequired(true);
+        setProfileEditorMode('create');
+        setProfileEditingProfile(null);
+        setProfileModalOpen(true);
+        setAccountMenuOpen(false);
+      } catch {
+        setProfileActionError('Could not delete this profile. Check device storage and try again.');
+      }
+    },
+    [handleSwitchLocalProfile, userProfile]
+  );
+
+  const handleSaveUserProfile = useCallback(
+    (profile: UserProfile) => {
+      const shouldActivate =
+        profileEditorMode === 'create' ||
+        (profileEditingProfile !== null && isSameLocalProfile(profileEditingProfile, userProfile));
+      let actionError = '';
+      setSavedProfiles(loadSavedProfiles());
+      if (shouldActivate) {
+        try {
+          localStorage.setItem(ACTIVE_PROFILE_STORAGE_KEY, JSON.stringify(profile));
+          setUserProfile(profile);
+          applyLocalProfileSettings(profile);
+        } catch {
+          actionError = 'Could not activate this profile. Check device storage and try again.';
+        }
+      }
+      setProfileSetupRequired(false);
       setProfileModalOpen(false);
+      setProfileEditingProfile(null);
+      setProfileActionError(actionError);
       showToast(`Welcome to SRN, ${profile.name}!`);
     },
-    [showToast, updateSettings]
+    [
+      applyLocalProfileSettings,
+      profileEditorMode,
+      profileEditingProfile,
+      showToast,
+      userProfile,
+    ]
   );
 
   const handleNextTrack = useCallback(() => {
@@ -2811,7 +2966,7 @@ export function App() {
           <div className="flex items-center justify-between gap-2">
             <button
               type="button"
-              onClick={() => setProfileModalOpen(true)}
+              onClick={() => openEditLocalProfile(userProfile)}
               className="flex items-center gap-2.5 text-left group srn-card-interactive"
               title="Open SRN Pass Studio"
             >
@@ -3026,77 +3181,93 @@ export function App() {
           onClick={() => setAccountMenuOpen(false)}
         >
           <div
-            className="absolute top-[max(4rem,calc(env(safe-area-inset-top)+3.25rem))] right-3.5 w-[290px] rounded-3xl liquid-glass-sheet p-4 text-white space-y-3 srn-popover-in"
+            className="absolute top-[max(4rem,calc(env(safe-area-inset-top)+3.25rem))] right-3.5 w-[min(340px,calc(100vw-1.75rem))] max-h-[calc(100dvh-6rem)] overflow-y-auto rounded-3xl liquid-glass-sheet p-4 text-white space-y-3 srn-popover-in"
             onClick={(e) => e.stopPropagation()}
           >
             {accountMenuView === 'main' ? (
               <>
-                <div>
-                  <div className="text-[15px] font-extrabold px-1">Switch account</div>
-                  <div className="text-[11px] text-white/50 px-1 mt-0.5">
-                    @{(userProfile?.name || 'listener').toLowerCase().replace(/\s+/g, '')}
-                  </div>
-                </div>
-
-                {/* Active Profile Row */}
-                <div className="flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-2xl bg-white/[0.08] border border-white/10">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div
-                      className="w-9 h-9 rounded-full flex items-center justify-center font-black text-xs shrink-0 shadow"
-                      style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
-                    >
-                      {userProfile?.name?.[0]?.toUpperCase() || 'S'}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-xs font-extrabold truncate">
-                        {userProfile?.name || 'SRN Listener'}
-                      </div>
-                      <div className="text-[10px] text-white/55 font-mono truncate">
-                        {userProfile?.passCode || 'SRN-STD-26'}
-                      </div>
-                    </div>
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <div>
+                    <div className="text-[15px] font-extrabold">Profiles on this device</div>
+                    <div className="text-[10px] text-white/50 mt-0.5">Stored on this device · no cloud sync</div>
                   </div>
                   <button
-                    onClick={() => {
-                      setAccountMenuOpen(false);
-                      setProfileModalOpen(true);
-                    }}
-                    className="text-[11px] font-bold text-white/75 hover:text-white px-2.5 py-1 rounded-full hover:bg-white/10 shrink-0 transition"
+                    type="button"
+                    onClick={openCreateLocalProfile}
+                    className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1.5 text-[10px] font-extrabold text-black transition hover:scale-105 active:scale-95"
+                    aria-label="Create a local profile"
                   >
-                    Edit
+                    <Plus className="h-3 w-3" />
+                    Add
                   </button>
                 </div>
 
-                {/* 1-Tap Liquid vs Frosted Glass Switcher */}
-                <div className="p-1 rounded-full bg-white/[0.07] border border-white/10 grid grid-cols-2 gap-1 text-[11px] font-bold">
-                  <button
-                    onClick={() => updateSettings({ glassStyle: 'liquid' })}
-                    className={`py-1.5 rounded-full transition ${
-                      settings.glassStyle === 'liquid'
-                        ? 'bg-white text-black shadow'
-                        : 'text-white/65 hover:text-white'
-                    }`}
-                  >
-                    Liquid Glass
-                  </button>
-                  <button
-                    onClick={() => updateSettings({ glassStyle: 'frosted' })}
-                    className={`py-1.5 rounded-full transition ${
-                      settings.glassStyle === 'frosted'
-                        ? 'bg-white text-black shadow'
-                        : 'text-white/65 hover:text-white'
-                    }`}
-                  >
-                    Frosted Glass
-                  </button>
+                <div className="space-y-1.5">
+                  {savedProfiles.map((profile) => {
+                    const active = isSameLocalProfile(profile, userProfile);
+                    return (
+                      <div
+                        key={profile.id ?? profile.name}
+                        className={`flex items-center gap-1.5 rounded-2xl border px-2 py-1.5 transition ${
+                          active ? 'border-white/25 bg-white/[0.1]' : 'border-white/10 bg-white/[0.035]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleSwitchLocalProfile(profile)}
+                          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl text-left"
+                          aria-label={`Switch to ${profile.name}`}
+                        >
+                          <span
+                            className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-xs font-black shadow"
+                            style={{ background: profile.accentColor || '#fa2d48', color: '#fff' }}
+                          >
+                            {profile.name[0]?.toUpperCase() || 'S'}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-xs font-extrabold">{profile.name}</span>
+                            <span className="block truncate text-[9px] text-white/50">
+                              {active ? 'Active profile' : profile.handle || 'Local profile'}
+                            </span>
+                          </span>
+                          {active && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-300" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditLocalProfile(profile)}
+                          className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-white/60 transition hover:bg-white/10 hover:text-white"
+                          aria-label={`Edit ${profile.name}`}
+                          title="Edit profile"
+                        >
+                          <Settings className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteLocalProfile(profile)}
+                          className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-white/50 transition hover:bg-rose-400/15 hover:text-rose-200"
+                          aria-label={`Delete ${profile.name}`}
+                          title="Delete local profile"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                  {savedProfiles.length === 0 && (
+                    <p className="rounded-2xl border border-dashed border-white/15 px-3 py-4 text-center text-[11px] text-white/55">
+                      Create a local profile to personalize SRN on this device.
+                    </p>
+                  )}
+                  {profileActionError && (
+                    <p role="alert" className="px-2 text-[10px] font-semibold text-rose-200">
+                      {profileActionError}
+                    </p>
+                  )}
                 </div>
 
-                <div className="space-y-0.5 pt-1 border-t border-white/10 text-xs font-semibold">
+                <div className="space-y-0.5 border-t border-white/10 pt-1 text-xs font-semibold">
                   <button
-                    onClick={() => {
-                      setAccountMenuOpen(false);
-                      setProfileModalOpen(true);
-                    }}
+                    onClick={() => openEditLocalProfile(userProfile)}
                     className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
                   >
                     <UserCheck className="w-4 h-4 opacity-85" />
@@ -3475,19 +3646,30 @@ export function App() {
         onRetryFetchLyrics={handleRetryFetchLyrics}
       />
 
-      {/* Optional SRN Pass Studio Customizer (no Quick Login on launch) */}
+      {/* Required first-run local profile setup and self-service profile editor */}
       {profileModalOpen && (
         <WelcomeLoginPage
-          initialName={userProfile.name}
-          initialAccent={userProfile.accentColor ?? settings.manualInk.accent}
-          initialGlassStyle={settings.glassStyle}
-          initialAudioQuality={settings.audioQuality}
-          initialDataMode={settings.dataNetworkMode}
-          initialInkMode={settings.inkMode}
-          initialFavoriteArtists={settings.favoriteArtists}
+          key={`${profileEditorMode}:${profileEditingProfile?.id ?? profileEditingProfile?.name ?? 'new'}`}
+          initialProfile={profileEditingProfile}
+          initialName={profileEditingProfile?.name ?? ''}
+          initialAccent={profileEditingProfile?.accentColor ?? settings.manualInk.accent}
+          initialGlassStyle={profileEditingProfile?.glassStyle ?? settings.glassStyle}
+          initialAudioQuality={profileEditingProfile?.audioQuality ?? settings.audioQuality}
+          initialDataMode={profileEditingProfile?.dataNetworkMode ?? settings.dataNetworkMode}
+          initialInkMode={profileEditingProfile?.inkMode ?? settings.inkMode}
+          initialFavoriteArtists={profileEditingProfile?.favoriteArtists ?? settings.favoriteArtists}
           previewTrack={currentTrack}
+          profileMode={profileEditorMode}
+          required={profileSetupRequired}
           onComplete={handleSaveUserProfile}
-          onCancel={() => setProfileModalOpen(false)}
+          onCancel={
+            profileSetupRequired
+              ? undefined
+              : () => {
+                  setProfileModalOpen(false);
+                  setProfileEditingProfile(null);
+                }
+          }
         />
       )}
 
@@ -3560,7 +3742,7 @@ export function App() {
         onClose={() => setSettingsOpen(false)}
         onOpenPassStudio={() => {
           setSettingsOpen(false);
-          setProfileModalOpen(true);
+         openEditLocalProfile(userProfile);
         }}
         onOpenPlaybackDsp={() => {
           setSettingsOpen(false);

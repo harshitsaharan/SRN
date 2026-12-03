@@ -467,3 +467,19 @@ input[type="range"].srn-slider:hover::-webkit-slider-thumb {
 .scroll-smooth {
   -webkit-overflow-scrolling: touch;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .srn-aura-orb,
+  .srn-aura-orb-reverse,
+  .srn-float-soft,
+  .srn-logo-orbit,
+  .srn-spin-slow,
+  .srn-shimmer-card::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+
+  .srn-card-interactive {
+    transition-duration: 0.01ms !important;
+  }
+}
