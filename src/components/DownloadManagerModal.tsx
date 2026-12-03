@@ -20,7 +20,7 @@ interface DownloadManagerModalProps {
 const STATUS_LABELS: Record<DownloadJob['status'], string> = {
   queued: 'Waiting',
   downloading: 'Preparing',
-  started: 'Started',
+  started: 'Handed off',
   failed: 'Failed',
   cancelled: 'Cancelled',
 };
@@ -58,9 +58,13 @@ export const DownloadManagerModal: React.FC<DownloadManagerModalProps> = ({
           <div className="min-w-0 flex-1">
             <h2 id="download-manager-title" className="text-base font-extrabold">Download manager</h2>
             <p className="text-xs text-white/55">
-              {startedCount} started{failedCount ? ` · ${failedCount} failed` : ''}
+              {startedCount} handed off{failedCount ? ` · ${failedCount} failed` : ''}
               {cancelledCount ? ` · ${cancelledCount} cancelled` : ''}
               {busy ? ' · Preparing downloads' : ''}
+            </p>
+            <p className="mt-1 text-[10px] leading-relaxed text-white/45">
+              Handed off means your browser or Android Downloads accepted the request; check there for completion.
+              Cancel stops queued jobs and browser preparation, but not Android transfers already started.
             </p>
           </div>
           <button onClick={onClose} className="p-2 rounded-full hover:bg-white/10" aria-label="Close download manager">

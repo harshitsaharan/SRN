@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -26,7 +26,7 @@ interface CustomisationDrawerProps {
   autoInkPalette: InkPalette;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onExportBackup?: () => void;
-  onImportBackup?: (jsonText: string) => void;
+  onImportBackup?: (jsonText: string) => void | Promise<void>;
 }
 
 const SHELF_META: Record<ShelfId, { label: string; desc: string }> = {
@@ -48,6 +48,8 @@ export const CustomisationDrawer: React.FC<CustomisationDrawerProps> = ({
   onImportBackup,
 }) => {
   const backupFileRef = useRef<HTMLInputElement | null>(null);
+  const [backupImporting, setBackupImporting] = useState(false);
+  const [backupImportError, setBackupImportError] = useState('');
   if (!isOpen) return null;
 
   const isLight = settings.theme === 'light';
@@ -488,29 +490,51 @@ export const CustomisationDrawer: React.FC<CustomisationDrawerProps> = ({
                   <>
                     <button
                       onClick={() => backupFileRef.current?.click()}
+                      disabled={backupImporting}
+                      aria-busy={backupImporting}
                       className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold border transition ${
-                        isLight ? 'border-zinc-300 hover:bg-zinc-200' : 'border-white/15 hover:bg-white/10'
+                        isLight
+                          ? 'border-zinc-300 hover:bg-zinc-200 disabled:opacity-50'
+                          : 'border-white/15 hover:bg-white/10 disabled:opacity-50'
                       }`}
                     >
                       <Upload className="w-3.5 h-3.5" />
-                      Import JSON
+                      {backupImporting ? 'Restoring...' : 'Import JSON'}
                     </button>
                     <input
                       ref={backupFileRef}
                       type="file"
                       accept=".json,application/json"
                       className="hidden"
+                      disabled={backupImporting}
                       onChange={async (e) => {
                         const f = e.target.files?.[0];
-                        if (f && onImportBackup) {
-                          onImportBackup(await f.text());
-                        }
                         e.target.value = '';
+                        if (!f || !onImportBackup) return;
+                        setBackupImporting(true);
+                        setBackupImportError('');
+                        try {
+                          await onImportBackup(await f.text());
+                        } catch {
+                          setBackupImportError('Could not read this backup file.');
+                        } finally {
+                          setBackupImporting(false);
+                        }
                       }}
                     />
                   </>
                 )}
               </div>
+              {backupImporting && (
+                <p role="status" className={`text-xs ${mutedText}`}>
+                  Validating and restoring your backup...
+                </p>
+              )}
+              {backupImportError && (
+                <p role="alert" className="text-xs text-rose-500">
+                  {backupImportError}
+                </p>
+              )}
             </div>
           )}
         </div>

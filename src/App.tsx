@@ -2115,104 +2115,177 @@ export function App() {
   }, [bannedIds, favoriteIds, flowStats, folders, playlists, recentIds, searchHistory, settings, showToast]);
 
   const handleImportBackup = useCallback(
-    (jsonText: string) => {
+    async (jsonText: string) => {
       try {
         const parsed: unknown = JSON.parse(jsonText);
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          throw new Error('Backup must be a JSON object');
+          throw new Error('The file is not an SRN backup.');
         }
         const backup = parsed as Record<string, unknown>;
         const isRecord = (value: unknown): value is Record<string, unknown> =>
           Boolean(value) && typeof value === 'object' && !Array.isArray(value);
         const isNumber = (value: unknown): value is number =>
           typeof value === 'number' && Number.isFinite(value) && value >= 0;
-        const stringList = (value: unknown): string[] | null =>
-          Array.isArray(value) && value.every((item) => typeof item === 'string') ? value : null;
+        const has = (key: string) => Object.prototype.hasOwnProperty.call(backup, key);
+        const backupKeys = [
+          'settings',
+          'favoriteIds',
+          'bannedIds',
+          'playlists',
+          'folders',
+          'recentIds',
+          'flowStats',
+          'searchHistory',
+        ];
+        if (!backupKeys.some(has)) throw new Error('The file contains no SRN backup data.');
+        if (backup.schemaVersion !== undefined && backup.schemaVersion !== 1 && backup.schemaVersion !== 2) {
+          throw new Error('This backup version is not supported.');
+        }
 
-        if (isRecord(backup.settings)) updateSettings(backup.settings as Partial<AppSettings>);
-        const importedFavorites = stringList(backup.favoriteIds);
-        if (importedFavorites) {
-          setFavoriteIds(importedFavorites);
-          saveFavorites(importedFavorites);
+        const readStringList = (key: string): string[] | undefined => {
+          if (!has(key)) return undefined;
+          const value = backup[key];
+          if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
+            throw new Error(`The backup's ${key} data is invalid.`);
+          }
+          return value;
+        };
+        const importedSettings = has('settings') ? backup.settings : undefined;
+        if (importedSettings !== undefined && !isRecord(importedSettings)) {
+          throw new Error('The backup settings are invalid.');
         }
-        const importedBanned = stringList(backup.bannedIds);
-        if (importedBanned) {
-          setBannedIds(importedBanned);
-          saveBanned(importedBanned);
+        const importedFavorites = readStringList('favoriteIds');
+        const importedBanned = readStringList('bannedIds');
+        const importedRecent = readStringList('recentIds')?.slice(0, 30);
+
+        let importedPlaylists: Playlist[] | undefined;
+        if (has('playlists')) {
+          const values = backup.playlists;
+          if (
+            !Array.isArray(values) ||
+            !values.every(
+              (value) =>
+                isRecord(value) &&
+                typeof value.id === 'string' &&
+                typeof value.name === 'string' &&
+                Array.isArray(value.trackIds) &&
+                value.trackIds.every((id) => typeof id === 'string') &&
+                isNumber(value.createdAt) &&
+                isNumber(value.updatedAt)
+            )
+          ) {
+            throw new Error('The backup playlist data is invalid.');
+          }
+          importedPlaylists = values as Playlist[];
         }
-        if (Array.isArray(backup.playlists)) {
-          const validPlaylists = backup.playlists.filter((value): value is Playlist => {
-            if (!isRecord(value)) return false;
-            return (
-              typeof value.id === 'string' &&
-              typeof value.name === 'string' &&
-              Array.isArray(value.trackIds) &&
-              value.trackIds.every((id) => typeof id === 'string') &&
-              isNumber(value.createdAt) &&
-              isNumber(value.updatedAt)
-            );
-          });
-          setPlaylists(validPlaylists);
-          void saveAllPlaylists(validPlaylists).catch(() => {});
+
+        let importedFolders: CustomFolder[] | undefined;
+        if (has('folders')) {
+          const values = backup.folders;
+          if (
+            !Array.isArray(values) ||
+            !values.every(
+              (value) =>
+                isRecord(value) &&
+                typeof value.id === 'string' &&
+                typeof value.name === 'string' &&
+                Array.isArray(value.trackIds) &&
+                value.trackIds.every((id) => typeof id === 'string') &&
+                typeof value.isAutoImported === 'boolean' &&
+                isNumber(value.createdAt)
+            )
+          ) {
+            throw new Error('The backup folder data is invalid.');
+          }
+          importedFolders = values as CustomFolder[];
         }
-        if (Array.isArray(backup.folders)) {
-          const validFolders = backup.folders.filter((value): value is CustomFolder => {
-            if (!isRecord(value)) return false;
-            return (
-              typeof value.id === 'string' &&
-              typeof value.name === 'string' &&
-              Array.isArray(value.trackIds) &&
-              value.trackIds.every((id) => typeof id === 'string') &&
-              typeof value.isAutoImported === 'boolean' &&
-              isNumber(value.createdAt)
-            );
-          });
-          setFolders(validFolders);
-          void saveAllFolders(validFolders).catch(() => {});
-        }
-        const importedRecent = stringList(backup.recentIds);
-        if (importedRecent) {
-          setRecentIds(importedRecent.slice(0, 30));
-          saveRecent(importedRecent);
-        }
-        if (isRecord(backup.flowStats)) {
-          const validStats: Record<string, FlowTrackStats> = {};
+
+        let importedStats: Record<string, FlowTrackStats> | undefined;
+        if (has('flowStats')) {
+          if (!isRecord(backup.flowStats)) throw new Error('The backup listening stats are invalid.');
+          importedStats = {};
           for (const [id, value] of Object.entries(backup.flowStats)) {
             if (
-              isRecord(value) &&
-              isNumber(value.plays) &&
-              isNumber(value.skips) &&
-              isNumber(value.lastPlayedAt) &&
-              isNumber(value.totalSecondsListened)
+              !isRecord(value) ||
+              !isNumber(value.plays) ||
+              !isNumber(value.skips) ||
+              !isNumber(value.lastPlayedAt) ||
+              !isNumber(value.totalSecondsListened)
             ) {
-              validStats[id] = {
-                plays: value.plays,
-                skips: value.skips,
-                lastPlayedAt: value.lastPlayedAt,
-                totalSecondsListened: value.totalSecondsListened,
-              };
+              throw new Error('The backup listening stats are invalid.');
             }
+            importedStats[id] = {
+              plays: value.plays,
+              skips: value.skips,
+              lastPlayedAt: value.lastPlayedAt,
+              totalSecondsListened: value.totalSecondsListened,
+            };
           }
-          setFlowStats(validStats);
-          saveFlowStats(validStats);
         }
-        if (Array.isArray(backup.searchHistory)) {
-          const validHistory = backup.searchHistory.filter((value): value is SearchHistoryItem => {
-            if (!isRecord(value)) return false;
-            return (
-              typeof value.id === 'string' &&
-              typeof value.title === 'string' &&
-              typeof value.subtitle === 'string' &&
-              typeof value.coverUrl === 'string' &&
-              isNumber(value.timestamp)
-            );
-          }).slice(0, 20);
-          setSearchHistory(validHistory);
-          saveSearchHistory(validHistory);
+
+        let importedHistory: SearchHistoryItem[] | undefined;
+        if (has('searchHistory')) {
+          const values = backup.searchHistory;
+          if (
+            !Array.isArray(values) ||
+            !values.every(
+              (value) =>
+                isRecord(value) &&
+                typeof value.id === 'string' &&
+                typeof value.title === 'string' &&
+                typeof value.subtitle === 'string' &&
+                typeof value.coverUrl === 'string' &&
+                isNumber(value.timestamp)
+            )
+          ) {
+            throw new Error('The backup search history is invalid.');
+          }
+          importedHistory = (values as SearchHistoryItem[]).slice(0, 20);
         }
-        showToast('Imported SRN backup successfully');
-      } catch {
-        showToast('Invalid backup JSON file');
+
+        await Promise.all([
+          importedPlaylists ? saveAllPlaylists(importedPlaylists) : Promise.resolve(),
+          importedFolders ? saveAllFolders(importedFolders) : Promise.resolve(),
+        ]);
+
+        if (importedFavorites) {
+          saveFavorites(importedFavorites);
+          setFavoriteIds(importedFavorites);
+        }
+        if (importedBanned) {
+          saveBanned(importedBanned);
+          setBannedIds(importedBanned);
+        }
+        if (importedPlaylists) setPlaylists(importedPlaylists);
+        if (importedFolders) setFolders(importedFolders);
+        if (importedRecent) {
+          saveRecent(importedRecent);
+          setRecentIds(importedRecent);
+        }
+        if (importedStats) {
+          saveFlowStats(importedStats);
+          setFlowStats(importedStats);
+        }
+        if (importedHistory) {
+          saveSearchHistory(importedHistory);
+          setSearchHistory(importedHistory);
+        }
+        if (importedSettings) updateSettings(importedSettings as Partial<AppSettings>);
+
+        const summary = [
+          importedSettings && 'settings',
+          importedPlaylists && `${importedPlaylists.length} playlists`,
+          importedFolders && `${importedFolders.length} folders`,
+          importedFavorites && `${importedFavorites.length} favorites`,
+          importedBanned && `${importedBanned.length} hidden tracks`,
+          importedRecent && `${importedRecent.length} recent tracks`,
+          importedHistory && `${importedHistory.length} searches`,
+          importedStats && `${Object.keys(importedStats).length} listening records`,
+        ].filter(Boolean);
+        showToast(`Backup restored: ${summary.join(', ') || 'settings updated'}`);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Check the file and available storage.';
+        showToast(`Could not restore backup: ${message}`);
       }
     },
     [showToast, updateSettings]

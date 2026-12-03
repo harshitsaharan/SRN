@@ -80,6 +80,9 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
   const [onlineHasMore, setOnlineHasMore] = useState(false);
   const [isSearchingOnline, setIsSearchingOnline] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [onlineError, setOnlineError] = useState('');
+  const [onlineErrorAction, setOnlineErrorAction] = useState<'search' | 'artist' | 'more' | null>(null);
+  const [searchRetryToken, setSearchRetryToken] = useState(0);
   const [selectedArtist, setSelectedArtist] = useState<ArtistMatch | null>(null);
   const [playlistTargetTrack, setPlaylistTargetTrack] = useState<Track | null>(null);
   const [newPlaylistName, setNewPlaylistName] = useState('');
@@ -112,7 +115,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
   const trimmed = query.trim().toLowerCase();
 
   useEffect(() => {
-    if (!ytHubConnected || !trimmed || selectedArtist || scope === 'library') {
+    if (!ytHubConnected || !trimmed || scope === 'library') {
       searchAbortRef.current?.abort();
       if (!selectedArtist) {
         setOnlineResults([]);
@@ -120,8 +123,15 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         setOnlineHasMore(false);
       }
       setIsSearchingOnline(false);
+      setOnlineError(
+        !ytHubConnected && trimmed && scope !== 'library'
+          ? 'Online catalog search is turned off. Re-enable it in Settings to search online.'
+          : ''
+      );
+      setOnlineErrorAction(null);
       return;
     }
+    if (selectedArtist) return;
 
     const reqId = ++reqIdRef.current;
     const controller = new AbortController();
@@ -129,6 +139,8 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
       searchAbortRef.current?.abort();
       searchAbortRef.current = controller;
       setIsSearchingOnline(true);
+      setOnlineError('');
+      setOnlineErrorAction(null);
       try {
         const res = await searchOnlineCatalogPage(query.trim(), 1, controller.signal);
         if (controller.signal.aborted || reqIdRef.current !== reqId) return;
@@ -137,6 +149,14 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         setOnlineTotal(res.totalAvailable);
         setOnlineNextPage(res.nextPage);
         setOnlineHasMore(res.hasMore);
+      } catch {
+        if (!controller.signal.aborted && reqIdRef.current === reqId) {
+          setOnlineResults([]);
+          setOnlineArtists([]);
+          setOnlineHasMore(false);
+          setOnlineError('Online search failed. Check your connection and try again.');
+          setOnlineErrorAction('search');
+        }
       } finally {
         if (!controller.signal.aborted && reqIdRef.current === reqId) {
           setIsSearchingOnline(false);
@@ -148,7 +168,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [ytHubConnected, trimmed, query, selectedArtist, scope]);
+  }, [ytHubConnected, trimmed, query, selectedArtist, scope, searchRetryToken]);
 
   const handleOpenArtist = async (ar: ArtistMatch) => {
     searchAbortRef.current?.abort();
@@ -157,6 +177,8 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
     const reqId = ++reqIdRef.current;
     setSelectedArtist(ar);
     setIsSearchingOnline(true);
+    setOnlineError('');
+    setOnlineErrorAction(null);
     setOnlineResults([]);
     try {
       const batch = await fetchArtistDiscographyBatch(
@@ -172,6 +194,13 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
       setOnlineTotal(batch.totalAvailable || batch.tracks.length);
       setOnlineNextPage(batch.nextPage);
       setOnlineHasMore(batch.hasMore);
+    } catch {
+      if (!controller.signal.aborted && reqIdRef.current === reqId) {
+        setOnlineResults([]);
+        setOnlineHasMore(false);
+        setOnlineError('Could not load this artist. Check your connection and try again.');
+        setOnlineErrorAction('artist');
+      }
     } finally {
       if (!controller.signal.aborted && reqIdRef.current === reqId) {
         setIsSearchingOnline(false);
@@ -185,6 +214,8 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
     searchAbortRef.current = controller;
     const reqId = reqIdRef.current;
     setIsLoadingMore(true);
+    setOnlineError('');
+    setOnlineErrorAction(null);
     try {
       if (selectedArtist) {
         const batch = await fetchArtistDiscographyBatch(
@@ -212,10 +243,26 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         setOnlineNextPage(res.nextPage);
         setOnlineHasMore(res.hasMore);
       }
+    } catch {
+      if (!controller.signal.aborted && reqIdRef.current === reqId) {
+        setOnlineError('Could not load more tracks. Try again.');
+        setOnlineErrorAction('more');
+      }
     } finally {
       if (!controller.signal.aborted && reqIdRef.current === reqId) {
         setIsLoadingMore(false);
       }
+    }
+  };
+
+  const retryOnlineSearch = () => {
+    setOnlineError('');
+    if (onlineErrorAction === 'more') {
+      void handleLoadMoreOnline();
+    } else if (onlineErrorAction === 'artist' && selectedArtist) {
+      void handleOpenArtist(selectedArtist);
+    } else {
+      setSearchRetryToken((value) => value + 1);
     }
   };
 
@@ -504,11 +551,32 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                 </div>
               )}
 
-              {filteredOnlineResults.length === 0 ? (
-                <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-center text-xs opacity-70">
-                  No matching tracks found for &ldquo;{query}&rdquo;. Try another song title, artist, or switch to All Worldwide.
+              {onlineError && (
+                <div
+                  role="alert"
+                  className="flex items-center justify-between gap-3 rounded-2xl border border-rose-400/20 bg-rose-400/[0.06] p-4 text-xs"
+                >
+                  <span>{onlineError}</span>
+                  {ytHubConnected && (
+                    <button
+                      onClick={retryOnlineSearch}
+                      className="shrink-0 rounded-full bg-white/10 px-3 py-1.5 font-bold hover:bg-white/15"
+                    >
+                      Retry
+                    </button>
+                  )}
                 </div>
-              ) : (
+              )}
+
+              {filteredOnlineResults.length === 0 && !onlineError ? (
+                <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-center text-xs opacity-70">
+                  {selectedArtist
+                    ? `No tracks found for ${selectedArtist.name}. Try another artist or search.`
+                    : scope === 'ytmusic'
+                      ? `No 320k Hi-Res matches found for "${query}". Try All Worldwide.`
+                      : `No matching tracks found for "${query}". Try another song title or artist.`}
+                </div>
+              ) : filteredOnlineResults.length > 0 ? (
                 <div className="space-y-1.5">
                   {filteredOnlineResults.map((track) => (
                     <div
@@ -590,7 +658,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                     </button>
                   )}
                 </div>
-              )}
+              ) : null}
             </>
           )}
         </section>
@@ -660,6 +728,13 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
             ))}
           </div>
         </section>
+      )}
+      {scope === 'library' && localResults.tracks.length === 0 && (
+        <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-center text-xs opacity-70">
+          {trimmed
+            ? `No offline tracks match "${query}".`
+            : 'Your offline library is empty. Import audio files to add tracks here.'}
+        </div>
       )}
 
       {/* Playlist Picker Modal for any Searched Song */}
