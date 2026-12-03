@@ -14,7 +14,6 @@ import {
   X,
   Youtube,
 } from 'lucide-react';
-import { YtMusicSession } from '../services/ytMusicAccountService';
 import {
   ArtistMatch,
   fetchArtistDiscographyBatch,
@@ -25,13 +24,11 @@ import { formatTime } from '../utils/lrcParser';
 
 interface YtMusicViewProps {
   ytHubConnected: boolean;
-  ytAccountSession?: YtMusicSession | null;
   currentTrackId: string | null;
   favoriteIds: string[];
   settings: AppSettings;
   onConnect: () => void;
   onDisconnect: () => void;
-  onOpenAccountSync?: () => void;
   onPlayOnlineTrack: (track: Track, contextTracks?: Track[]) => void;
   onShuffleOnlineTracks: (tracks: Track[]) => void;
   onAddOnlineTrackToQueue: (track: Track) => void;
@@ -51,13 +48,11 @@ const QUICK_CHIPS = [
 
 export const YtMusicView: React.FC<YtMusicViewProps> = React.memo(({
   ytHubConnected,
-  ytAccountSession,
   currentTrackId,
   favoriteIds,
   settings,
   onConnect,
   onDisconnect,
-  onOpenAccountSync,
   onPlayOnlineTrack,
   onShuffleOnlineTracks,
   onAddOnlineTrackToQueue,
@@ -204,18 +199,22 @@ export const YtMusicView: React.FC<YtMusicViewProps> = React.memo(({
               className="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-rose-500 to-red-600 hover:from-rose-400 hover:to-red-500 text-white font-bold text-sm flex items-center justify-center gap-2.5 shadow-xl shadow-rose-600/25 transition active:scale-[0.98]"
             >
               <Youtube className="w-5 h-5" />
-              <span>Connect YouTube Music</span>
+              <span>Connect with YouTube Music</span>
             </button>
 
-            {onOpenAccountSync && (
-              <button
-                onClick={onOpenAccountSync}
-                className="w-full py-3 px-5 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold flex items-center justify-center gap-2 transition"
-              >
-                <User className="w-4 h-4 text-rose-400" />
-                <span>Sync Your YT Music Account / Playlist Link</span>
-              </button>
-            )}
+            <a
+              href="https://music.youtube.com"
+              target="_blank"
+              rel="noreferrer"
+              className={`w-full py-3 px-5 rounded-2xl border text-xs font-semibold flex items-center justify-center gap-2 transition ${
+                isLight
+                  ? 'border-black/15 hover:bg-black/5'
+                  : 'bg-white/5 hover:bg-white/10 border-white/10'
+              }`}
+            >
+              <span>Sign in on Official YouTube Music</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
           </div>
         </div>
       </div>
@@ -228,43 +227,23 @@ export const YtMusicView: React.FC<YtMusicViewProps> = React.memo(({
       <div className="p-6 rounded-3xl bg-gradient-to-br from-rose-600/30 via-zinc-900 to-black border border-rose-500/30 text-white flex flex-wrap items-center justify-between gap-4 srn-shimmer-card">
         <div className="space-y-1">
           <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-rose-500/20 text-rose-300 text-[11px] font-bold">
-            {ytAccountSession?.avatarUrl ? (
-              <img
-                src={ytAccountSession.avatarUrl}
-                alt={ytAccountSession.displayName}
-                className="w-4 h-4 rounded-full object-cover"
-              />
-            ) : (
-              <Youtube className="w-3.5 h-3.5" />
-            )}
-            <span>
-              {ytAccountSession
-                ? `YT Account: ${ytAccountSession.displayName}`
-                : 'YouTube Music Connected'}
-            </span>
+            <Youtube className="w-3.5 h-3.5" />
+            <span>YouTube Music Connected</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-black tracking-tight">YouTube Music Hub</h1>
           <p className="text-xs text-zinc-300">
-            Sync your YT Music account &amp; playlists or search global discographies
+            Search any artist or song to browse full discographies and stream 320kbps audio
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {onOpenAccountSync && (
-            <button
-              onClick={onOpenAccountSync}
-              className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center gap-2 shadow-lg transition"
-            >
-              <Youtube className="w-4 h-4" />
-              <span>{ytAccountSession ? 'Sync YT Account' : 'Connect YT Account'}</span>
-            </button>
-          )}
           <a
             href="https://music.youtube.com"
             target="_blank"
             rel="noreferrer"
-            className="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold flex items-center gap-1.5 transition"
+            className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center gap-2 shadow-lg transition"
           >
-            <span>Open YT Music</span>
+            <Youtube className="w-4 h-4" />
+            <span>Official YT Music</span>
             <ExternalLink className="w-3.5 h-3.5" />
           </a>
           <button

@@ -98,48 +98,13 @@ export async function startSpotifyPkceAuth(clientId: string): Promise<void> {
     response_type: 'code',
     redirect_uri: getSpotifyRedirectUri(),
     scope:
-      'user-read-private user-read-email user-library-read user-follow-read user-top-read user-read-recently-played playlist-read-private playlist-read-collaborative',
+      'user-read-private user-library-read playlist-read-private playlist-read-collaborative',
     code_challenge_method: 'S256',
     code_challenge: challenge,
     state: 'srn-spotify-pkce',
   });
 
   window.location.assign(`https://accounts.spotify.com/authorize?${params.toString()}`);
-}
-
-export interface SpotifySyncedArtist {
-  id: string;
-  name: string;
-  imageUrl: string;
-}
-
-/**
- * Connects directly using a Spotify Web API OAuth Access Token (pasted or retrieved from Spotify Web API).
- */
-export async function connectSpotifyWithAccessToken(accessToken: string): Promise<SpotifySession> {
-  const clean = accessToken.replace(/^Bearer\s+/i, '').trim();
-  if (!clean) throw new Error('Enter a valid Spotify access token');
-  const meRes = await fetch('https://api.spotify.com/v1/me', {
-    headers: { Authorization: `Bearer ${clean}` },
-  });
-  if (!meRes.ok) {
-    throw new Error('Invalid or expired Spotify access token');
-  }
-  const meJson = (await meRes.json()) as {
-    id?: string;
-    display_name?: string;
-    images?: { url?: string }[];
-  };
-  const session: SpotifySession = {
-    accessToken: clean,
-    expiresAt: Date.now() + 3600 * 1000,
-    clientId: getSavedSpotifyClientId() || 'token',
-    userId: meJson.id || 'spotify-user',
-    displayName: meJson.display_name || meJson.id || 'Spotify Listener',
-    avatarUrl: meJson.images?.[0]?.url,
-  };
-  saveSpotifySession(session);
-  return session;
 }
 
 /**
@@ -251,99 +216,49 @@ function mapSpotifyApiTrack(item: Record<string, unknown>, idx: number): Track |
 }
 
 /**
- * Fetches ALL saved Liked Songs, Top Tracks, Saved Albums, Followed Artists, and User Playlists
- * from the authenticated Spotify account.
+ * Fetches all saved Liked Songs + user Playlists from the authenticated Spotify account.
  */
 export async function syncSpotifyAccountLibrary(
   session: SpotifySession
 ): Promise<{
   likedTracks: Track[];
   playlists: SpotifyImportedPlaylist[];
-  followedArtists: SpotifySyncedArtist[];
 }> {
-  if (session.accessToken.startsWith('srn-direct-')) {
-    const direct = await connectSpotifyDirect(session.displayName);
-    return {
-      likedTracks: direct.likedTracks,
-      playlists: direct.playlists,
-      followedArtists: [],
-    };
-  }
-
   const headers = { Authorization: `Bearer ${session.accessToken}` };
 
-  const [savedRes, playlistsRes, topRes, albumsRes, followingRes] = await Promise.all([
+  const [savedRes, playlistsRes] = await Promise.all([
     fetch('https://api.spotify.com/v1/me/tracks?limit=50', { headers }),
-    fetch('https://api.spotify.com/v1/me/playlists?limit=35', { headers }),
-    fetch('https://api.spotify.com/v1/me/top/tracks?limit=30', { headers }),
-    fetch('https://api.spotify.com/v1/me/albums?limit=20', { headers }),
-    fetch('https://api.spotify.com/v1/me/following?type=artist&limit=50', { headers }),
+    fetch('https://api.spotify.com/v1/me/playlists?limit=20', { headers }),
   ]);
 
-  if (savedRes.status === 401 && playlistsRes.status === 401) {
-    throw new Error('Spotify session expired — please sign in again.');
+  if (savedRes.status === 401 || playlistsRes.status === 401) {
+    throw new Error('Spotify session expired — please reconnect your account.');
   }
 
   const likedTracks: Track[] = [];
   if (savedRes.ok) {
-    let nextUrl: string | null = null;
-    const firstJson = (await savedRes.json()) as {
+    const savedJson = (await savedRes.json()) as {
       items?: { track?: Record<string, unknown> }[];
-      next?: string | null;
     };
-    (firstJson.items ?? []).forEach((entry, idx) => {
+    (savedJson.items ?? []).forEach((entry, idx) => {
       if (entry.track) {
         const mapped = mapSpotifyApiTrack(entry.track, idx);
         if (mapped) likedTracks.push(mapped);
       }
     });
-    nextUrl = firstJson.next || null;
-    // Fetch up to 2 additional pages (150 total Liked Songs quickly)
-    let pageGuard = 0;
-    while (nextUrl && pageGuard < 2) {
-      pageGuard += 1;
-      const pageRes = await fetch(nextUrl, { headers });
-      if (!pageRes.ok) break;
-      const pageJson = (await pageRes.json()) as {
-        items?: { track?: Record<string, unknown> }[];
-        next?: string | null;
-      };
-      (pageJson.items ?? []).forEach((entry, idx) => {
-        if (entry.track) {
-          const mapped = mapSpotifyApiTrack(entry.track, likedTracks.length + idx);
-          if (mapped) likedTracks.push(mapped);
-        }
-      });
-      nextUrl = pageJson.next || null;
-    }
   }
 
   const playlists: SpotifyImportedPlaylist[] = [];
-
-  if (topRes.ok) {
-    const topJson = (await topRes.json()) as { items?: Record<string, unknown>[] };
-    const topTracks = (topJson.items ?? [])
-      .map((item, idx) => mapSpotifyApiTrack(item, idx))
-      .filter((t): t is Track => t !== null);
-    if (topTracks.length > 0) {
-      playlists.push({
-        id: 'pl-sp-top-mix',
-        name: 'Your Top Songs (Spotify)',
-        tracks: topTracks,
-      });
-    }
-  }
-
   if (playlistsRes.ok) {
     const plJson = (await playlistsRes.json()) as {
       items?: { id?: string; name?: string }[];
     };
-    const listItems = (plJson.items ?? []).filter((p) => p.id && p.name).slice(0, 20);
+    const listItems = (plJson.items ?? []).filter((p) => p.id && p.name).slice(0, 12);
 
     const fetched = await Promise.all(
       listItems.map(async (pl): Promise<SpotifyImportedPlaylist | null> => {
         const trRes = await fetch(
-          `https://api.spotify.com/v1/playlists/${encodeURIComponent(pl.id!)}/tracks?limit=100`,
+          `https://api.spotify.com/v1/playlists/${encodeURIComponent(pl.id!)}/tracks?limit=50`,
           { headers }
         );
         if (!trRes.ok) return null;
@@ -365,52 +280,7 @@ export async function syncSpotifyAccountLibrary(
     }
   }
 
-  if (albumsRes.ok) {
-    const albJson = (await albumsRes.json()) as {
-      items?: {
-        album?: {
-          id?: string;
-          name?: string;
-          images?: { url?: string }[];
-          tracks?: { items?: Record<string, unknown>[] };
-        };
-      }[];
-    };
-    for (const entry of (albJson.items ?? []).slice(0, 8)) {
-      const alb = entry.album;
-      if (!alb?.id || !alb?.name) continue;
-      const albTracks = (alb.tracks?.items ?? [])
-        .map((t, i) =>
-          mapSpotifyApiTrack({ ...t, album: { name: alb.name, images: alb.images } }, i)
-        )
-        .filter((t): t is Track => t !== null);
-      if (albTracks.length > 0) {
-        playlists.push({
-          id: `pl-sp-alb-${alb.id}`,
-          name: `${alb.name} (Spotify Album)`,
-          tracks: albTracks,
-        });
-      }
-    }
-  }
-
-  const followedArtists: SpotifySyncedArtist[] = [];
-  if (followingRes.ok) {
-    const folJson = (await followingRes.json()) as {
-      artists?: { items?: { id?: string; name?: string; images?: { url?: string }[] }[] };
-    };
-    for (const art of folJson.artists?.items ?? []) {
-      if (art.id && art.name) {
-        followedArtists.push({
-          id: `sp-art-${art.id}`,
-          name: art.name,
-          imageUrl: art.images?.[0]?.url || '',
-        });
-      }
-    }
-  }
-
-  return { likedTracks, playlists, followedArtists };
+  return { likedTracks, playlists };
 }
 
 function parseSpotifyResource(rawInput: string): { type: 'playlist' | 'album' | 'track'; id: string } | null {
@@ -569,144 +439,4 @@ export async function connectSpotifyDirect(listenerName?: string): Promise<{
   }
 
   return { session, likedTracks, playlists };
-}
-
-export interface NativeSpotifyAuthPayload {
-  ok: boolean;
-  provider: string;
-  accessToken: string;
-  userId?: string;
-  displayName?: string;
-  avatarUrl?: string;
-  likedTracks?: {
-    id: string;
-    title: string;
-    artist: string;
-    album?: string;
-    duration?: number;
-    coverUrl?: string;
-  }[];
-  playlists?: {
-    id: string;
-    name: string;
-    tracks: {
-      id: string;
-      title: string;
-      artist: string;
-      album?: string;
-      duration?: number;
-      coverUrl?: string;
-    }[];
-  }[];
-  followedArtists?: {
-    id: string;
-    name: string;
-    imageUrl?: string;
-  }[];
-}
-
-export function isNativeAndroidLoginAvailable(): boolean {
-  const w = window as unknown as {
-    SrnNative?: { openNativeLogin?: (provider: string) => void };
-  };
-  return typeof window !== 'undefined' && Boolean(w.SrnNative?.openNativeLogin);
-}
-
-export function launchNativeSpotifyLogin(): boolean {
-  const w = window as unknown as {
-    SrnNative?: { openNativeLogin?: (provider: string) => void };
-  };
-  if (w.SrnNative?.openNativeLogin) {
-    w.SrnNative.openNativeLogin('spotify');
-    return true;
-  }
-  return false;
-}
-
-export function clearNativeAuthCookies(provider: 'spotify' | 'youtube'): void {
-  const w = window as unknown as {
-    SrnNative?: { clearNativeCookies?: (provider: string) => void };
-  };
-  w.SrnNative?.clearNativeCookies?.(provider);
-}
-
-export function buildSpotifySessionFromNativePayload(
-  payload: NativeSpotifyAuthPayload
-): SpotifySession {
-  const session: SpotifySession = {
-    accessToken: payload.accessToken,
-    expiresAt: Date.now() + 55 * 60 * 1000,
-    clientId: 'native-web-login',
-    userId: payload.userId || 'spotify-user',
-    displayName: payload.displayName || 'Spotify Account',
-    avatarUrl: payload.avatarUrl || undefined,
-  };
-  saveSpotifySession(session);
-  return session;
-}
-
-function mapNativeSpotifyItem(
-  item: {
-    id: string;
-    title: string;
-    artist: string;
-    album?: string;
-    duration?: number;
-    coverUrl?: string;
-  },
-  idx: number
-): Track {
-  const dur = item.duration && item.duration > 20 ? item.duration : 210;
-  return {
-    id: item.id || `sp-web-${idx}-${Date.now()}`,
-    title: item.title || 'Spotify Track',
-    artist: item.artist || 'Spotify Artist',
-    album: item.album || 'Spotify',
-    genre: 'Spotify Import',
-    duration: dur,
-    bitrateKbps: 320,
-    sampleRate: 44100,
-    channels: 2,
-    fileSizeBytes: Math.round((320 * 1000 * dur) / 8),
-    format: 'SRN Auto-Match 320k',
-    coverUrl:
-      item.coverUrl || generateProceduralCover(item.title, item.artist, { label: 'SPOTIFY' }),
-    audioUrl: '',
-    rawLrc: '',
-    lyrics: [],
-    isBuiltIn: false,
-    cachedOffline: false,
-    addedAt: Date.now(),
-    sourceTier: 'ytmusic',
-    sourceLabel: 'Spotify Sync',
-  };
-}
-
-export function parseNativeSpotifyAuthPayload(payload: NativeSpotifyAuthPayload): {
-  session: SpotifySession;
-  likedTracks: Track[];
-  playlists: SpotifyImportedPlaylist[];
-  followedArtists: SpotifySyncedArtist[];
-} {
-  const session = buildSpotifySessionFromNativePayload(payload);
-  const likedTracks = (payload.likedTracks ?? [])
-    .filter((t) => Boolean(t?.title))
-    .map((t, i) => mapNativeSpotifyItem(t, i));
-  const playlists: SpotifyImportedPlaylist[] = (payload.playlists ?? [])
-    .map((pl) => ({
-      id: pl.id || `pl-sp-${Date.now()}`,
-      name: pl.name || 'Spotify Playlist',
-      tracks: (pl.tracks ?? [])
-        .filter((t) => Boolean(t?.title))
-        .map((t, i) => mapNativeSpotifyItem(t, i)),
-    }))
-    .filter((pl) => pl.tracks.length > 0);
-  const followedArtists: SpotifySyncedArtist[] = (payload.followedArtists ?? [])
-    .filter((a) => Boolean(a?.name))
-    .map((a, i) => ({
-      id: a.id || `sp-art-${i}`,
-      name: a.name,
-      imageUrl: a.imageUrl || '',
-    }));
-  return { session, likedTracks, playlists, followedArtists };
 }

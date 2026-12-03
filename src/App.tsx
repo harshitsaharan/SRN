@@ -14,6 +14,7 @@ import {
   Settings,
   Sliders,
   Sparkles,
+  User,
   UserCheck,
   Youtube,
 } from 'lucide-react';
@@ -35,32 +36,16 @@ import { SpotifyConnectModal } from './components/SpotifyConnectModal';
 import { SrnLogo } from './components/SrnLogo';
 import { TrackActionModal } from './components/TrackActionModal';
 import { UserProfile, WelcomeLoginPage } from './components/WelcomeLoginPage';
-import { YtMusicConnectModal } from './components/YtMusicConnectModal';
 import { YtMusicView } from './components/YtMusicView';
 import { fetchRealLyricsForTrack } from './services/lyricsService';
 import { submitListenBrainz } from './services/listenBrainz';
 import {
-  NativeSpotifyAuthPayload,
   SpotifyImportedPlaylist,
   SpotifySession,
-  SpotifySyncedArtist,
-  completeSpotifyPkceCallbackIfPresent,
+  connectSpotifyDirect,
   loadSpotifySession,
-  parseNativeSpotifyAuthPayload,
   saveSpotifySession,
-  syncSpotifyAccountLibrary,
 } from './services/spotifyService';
-import {
-  NativeYtAuthPayload,
-  YtImportedPlaylist,
-  YtMusicSession,
-  YtSyncedArtist,
-  completeYtPkceCallbackIfPresent,
-  loadYtSession,
-  parseNativeYtAuthPayload,
-  saveYtSession,
-  syncYtAccountLibrary,
-} from './services/ytMusicAccountService';
 import {
   fetchArtistProfileQuick,
   fetchSmartShuffleRecommendations,
@@ -187,11 +172,8 @@ export function App() {
   const hiddenYtRef = useRef<HiddenYtHandle | null>(null);
   const usingHiddenYtRef = useRef(false);
   const [actionModalTrack, setActionModalTrack] = useState<Track | null>(null);
-  const [actionModalMode, setActionModalMode] = useState<'actions' | 'playlists'>('actions');
   const [spotifyModalOpen, setSpotifyModalOpen] = useState(false);
   const [spotifySession, setSpotifySession] = useState<SpotifySession | null>(() => loadSpotifySession());
-  const [ytConnectModalOpen, setYtConnectModalOpen] = useState(false);
-  const [ytAccountSession, setYtAccountSession] = useState<YtMusicSession | null>(() => loadYtSession());
   const [onlineTracksMap, setOnlineTracksMap] = useState<Record<string, Track>>(() =>
     loadSavedOnlineTracks()
   );
@@ -686,12 +668,6 @@ export function App() {
       const isStale = () => controller.signal.aborted || seq !== playbackSeqRef.current;
 
       // Optimistic UI update: immediately show title, artwork, reset/resume timestamp & loading state
-      // Immediately stop any active audio or hidden YouTube playback on track switch (unless crossfading)
-      if (!(useCrossfade && cfg.automixEnabled)) {
-        usingHiddenYtRef.current = false;
-        hiddenYtRef.current?.stop();
-        dspPipeline.stopAll();
-      }
       crossfadeTriggeredForIndexRef.current = -1;
       lastTimeTickRef.current = 0;
       scrobbledTrackRef.current = null;
@@ -1225,14 +1201,13 @@ export function App() {
         ? fisherYatesShuffle(restIds)
         : restIds;
 
-      const curQueue = stateRef.current.queueIds;
-      const fallbackIds = curQueue.filter((id) => id !== track.id && !orderedRest.includes(id));
+      const fallbackIds = queueIds.filter((id) => id !== track.id && !orderedRest.includes(id));
       const nextQ = [track.id, ...orderedRest, ...fallbackIds];
       setQueueIds(nextQ);
       stateRef.current.queueIds = nextQ;
       void playAtQueueIndex(0, false);
     },
-    [playAtQueueIndex]
+    [playAtQueueIndex, queueIds]
   );
 
   const handleShuffleOnlineTracks = useCallback(
@@ -1848,13 +1823,12 @@ export function App() {
     []
   );
 
-  const mergeSyncedCatalogContent = useCallback(
-    (
-      sourceLabel: string,
-      likedTracks: Track[],
-      importedPlaylists: { id: string; name: string; tracks: Track[] }[],
-      syncedArtists?: { id: string; name: string; imageUrl: string }[]
-    ) => {
+  const handleSpotifyAccountSyncComplete = useCallback(
+    (likedTracks: Track[], importedPlaylists: SpotifyImportedPlaylist[], nextSession?: SpotifySession) => {
+      if (nextSession) {
+        saveSpotifySession(nextSession);
+        setSpotifySession(nextSession);
+      }
       const allIncoming = [...likedTracks, ...importedPlaylists.flatMap((p) => p.tracks)];
       if (allIncoming.length > 0) {
         const mapEntries: Record<string, Track> = {};
@@ -1900,176 +1874,33 @@ export function App() {
           return next;
         });
       }
-
-      if (syncedArtists && syncedArtists.length > 0) {
-        setFollowedArtists((prev) => {
-          const existingNames = new Set(prev.map((a) => a.name.trim().toLowerCase()));
-          const incoming: FollowedArtist[] = syncedArtists
-            .filter((sa) => sa.name && !existingNames.has(sa.name.trim().toLowerCase()))
-            .map((sa) => ({
-              id: sa.id,
-              name: sa.name.trim(),
-              imageUrl: sa.imageUrl || '',
-              followedAt: Date.now(),
-            }));
-          const next = [...incoming, ...prev];
-          saveFollowedArtists(next);
-          updateSettings({ favoriteArtists: next.map((a) => a.name) });
-          return next;
-        });
-      }
-
-      showToast(`Synced ${importedPlaylists.length} playlists & ${likedTracks.length} liked songs from ${sourceLabel}`);
       setActiveTab('library');
     },
-    [showToast, updateSettings]
+    []
   );
 
-  const handleSpotifyAccountSyncComplete = useCallback(
-    (
-      likedTracks: Track[],
-      importedPlaylists: SpotifyImportedPlaylist[],
-      nextSession?: SpotifySession,
-      syncedArtists?: SpotifySyncedArtist[]
-    ) => {
-      if (nextSession) {
-        saveSpotifySession(nextSession);
-        setSpotifySession(nextSession);
-      }
-      mergeSyncedCatalogContent('Spotify', likedTracks, importedPlaylists, syncedArtists);
-    },
-    [mergeSyncedCatalogContent]
-  );
-
-  const handleYtAccountSyncComplete = useCallback(
-    (
-      likedTracks: Track[],
-      importedPlaylists: YtImportedPlaylist[],
-      nextSession?: YtMusicSession,
-      syncedArtists?: YtSyncedArtist[]
-    ) => {
-      if (nextSession) {
-        saveYtSession(nextSession);
-        setYtAccountSession(nextSession);
-      }
-      mergeSyncedCatalogContent('YouTube Music', likedTracks, importedPlaylists, syncedArtists);
-    },
-    [mergeSyncedCatalogContent]
-  );
-
-  // Receive real native Android WebView login results (Spotify & YouTube Music)
-  useEffect(() => {
-    const win = window as unknown as {
-      __srnNativeAuthResult?: (provider: string, jsonPayload: string) => void;
-      __srnNativeAuthCancelled?: (provider: string) => void;
-    };
-
-    win.__srnNativeAuthResult = (provider: string, jsonPayload: string) => {
-      try {
-        const parsed = JSON.parse(jsonPayload) as Record<string, unknown>;
-        if (provider === 'spotify') {
-          const parsedSp = parseNativeSpotifyAuthPayload(
-            parsed as unknown as NativeSpotifyAuthPayload
-          );
-          setSpotifySession(parsedSp.session);
-          handleChangeCatalogueFeed('spotify');
-          if (
-            parsedSp.likedTracks.length > 0 ||
-            parsedSp.playlists.length > 0 ||
-            parsedSp.followedArtists.length > 0
-          ) {
-            handleSpotifyAccountSyncComplete(
-              parsedSp.likedTracks,
-              parsedSp.playlists,
-              parsedSp.session,
-              parsedSp.followedArtists
-            );
-          } else if (
-            parsedSp.session.accessToken &&
-            parsedSp.session.accessToken !== 'webview-sync'
-          ) {
-            void syncSpotifyAccountLibrary(parsedSp.session)
-              .then((res) => {
-                handleSpotifyAccountSyncComplete(
-                  res.likedTracks,
-                  res.playlists,
-                  parsedSp.session,
-                  res.followedArtists
-                );
-              })
-              .catch(() => {
-                showToast(`Signed in to Spotify as ${parsedSp.session.displayName}`);
-              });
-          } else {
-            showToast(`Signed in to Spotify as ${parsedSp.session.displayName}`);
-          }
-        } else if (provider === 'youtube') {
-          const parsedYt = parseNativeYtAuthPayload(
-            parsed as unknown as NativeYtAuthPayload
-          );
-          setYtHubConnected(true);
-          try {
-            localStorage.setItem('srn_yt_connected', 'true');
-          } catch {}
-          handleYtAccountSyncComplete(
-            parsedYt.likedTracks,
-            parsedYt.playlists,
-            parsedYt.session,
-            parsedYt.followedArtists
-          );
-        }
-      } catch {
-        showToast('Could not read account data — please try signing in again');
-      }
-    };
-
-    win.__srnNativeAuthCancelled = () => {};
-
-    return () => {
-      delete win.__srnNativeAuthResult;
-      delete win.__srnNativeAuthCancelled;
-    };
-  }, [
-    handleChangeCatalogueFeed,
-    handleSpotifyAccountSyncComplete,
-    handleYtAccountSyncComplete,
-    showToast,
-  ]);
-
-  // Handle Spotify & Google/YT Music OAuth PKCE callbacks on app boot
-  useEffect(() => {
-    void completeSpotifyPkceCallbackIfPresent().then((sess) => {
-      if (!sess) return;
-      setSpotifySession(sess);
-      void syncSpotifyAccountLibrary(sess)
-        .then((res) => {
-          handleSpotifyAccountSyncComplete(res.likedTracks, res.playlists, sess, res.followedArtists);
-        })
-        .catch(() => {});
-    });
-    void completeYtPkceCallbackIfPresent().then((ytSess) => {
-      if (!ytSess) return;
-      setYtAccountSession(ytSess);
-      void syncYtAccountLibrary(ytSess)
-        .then((res) => {
-          handleYtAccountSyncComplete(res.likedTracks, res.playlists, ytSess, res.followedArtists);
-        })
-        .catch(() => {});
-    });
-  }, [handleSpotifyAccountSyncComplete, handleYtAccountSyncComplete]);
+  // Direct 1-click Spotify connect (no OAuth client ID or link pasting needed)
+  const handleDirectConnectSpotify = useCallback(async () => {
+    try {
+      const res = await connectSpotifyDirect(userProfile.name);
+      handleSpotifyAccountSyncComplete(res.likedTracks, res.playlists, res.session);
+      handleChangeCatalogueFeed('spotify');
+    } catch {
+      setSpotifyModalOpen(true);
+    }
+  }, [handleChangeCatalogueFeed, handleSpotifyAccountSyncComplete, userProfile.name]);
 
   const handleSpotifyTrigger = useCallback(() => {
-    setSpotifyModalOpen(true);
-  }, []);
+    if (spotifySession) {
+      setSpotifyModalOpen(true);
+    } else {
+      void handleDirectConnectSpotify();
+    }
+  }, [handleDirectConnectSpotify, spotifySession]);
 
   const handleDisconnectSpotify = useCallback(() => {
     saveSpotifySession(null);
     setSpotifySession(null);
-  }, []);
-
-  const handleDisconnectYtAccount = useCallback(() => {
-    saveYtSession(null);
-    setYtAccountSession(null);
   }, []);
 
   const handleToggleFollowArtist = useCallback(
@@ -2294,10 +2125,6 @@ export function App() {
     }
     if (spotifyModalOpen) {
       setSpotifyModalOpen(false);
-      return true;
-    }
-    if (ytConnectModalOpen) {
-      setYtConnectModalOpen(false);
       return true;
     }
     if (settingsOpen) {
@@ -2975,54 +2802,84 @@ export function App() {
         </div>
       </aside>
 
-      {/* Mobile & Tablet Clean Video-Accurate Header */}
+      {/* Mobile & Tablet Clean Screenshot-Matched Header */}
       <header
-        className={`lg:hidden sticky top-0 z-30 backdrop-blur-md srn-gpu px-4 pt-[max(0.85rem,env(safe-area-inset-top))] pb-2 flex items-center justify-between gap-3 ${
+        className={`lg:hidden sticky top-0 z-30 backdrop-blur-md srn-gpu px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2 ${
           isLight
             ? 'bg-white/95'
             : settings.theme === 'oled'
-            ? 'bg-black/90'
+            ? 'bg-black/95'
             : 'bg-zinc-950/90'
         }`}
       >
-        <div className="flex items-center gap-2.5 min-w-0">
-          {(hasSubViewBack || navHistory.length > 0) && (
-            <button
-              onClick={handleGoBack}
-              className="p-2 -ml-1 rounded-full bg-white/[0.08] hover:bg-white/15 active:scale-90 transition shrink-0"
-              aria-label="Back"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-          )}
-          <div className="flex items-center gap-2.5 min-w-0">
-            <SrnLogo size={28} animated playing={isPlaying} className="shrink-0" />
-            <h1 className="text-[26px] sm:text-[28px] leading-none font-black tracking-tight truncate">
-              {activeTab === 'home' && catalogueFeed === 'spotify'
-                ? (() => {
-                    const h = new Date().getHours();
-                    return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
-                  })()
-                : navItems.find((n) => n.id === activeTab)?.label ?? 'Home'}
+        {activeTab === 'home' && !hasSubViewBack && navHistory.length === 0 ? (
+          <div className="space-y-1">
+            <div className="flex items-center justify-end">
+              <button
+                onClick={() => {
+                  setAccountMenuView('main');
+                  setAccountMenuOpen((v) => !v);
+                }}
+                className="w-10 h-10 rounded-full liquid-glass-pill font-black text-xs flex items-center justify-center shrink-0 active:scale-95 transition relative"
+                title="Account & Settings"
+                aria-label="Account and Settings"
+              >
+                {userProfile.name !== 'Listener' ? (
+                  <span>{userProfile.name[0]?.toUpperCase()}</span>
+                ) : (
+                  <User className="w-4 h-4 text-white/85" />
+                )}
+              </button>
+            </div>
+            <h1 className="text-[32px] leading-none font-black tracking-tight">
+              {(() => {
+                const h = new Date().getHours();
+                return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+              })()}
             </h1>
           </div>
-        </div>
+        ) : (
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {(hasSubViewBack || navHistory.length > 0) && (
+                <button
+                  onClick={handleGoBack}
+                  className="p-2 -ml-1 rounded-full bg-white/[0.08] hover:bg-white/15 active:scale-90 transition shrink-0"
+                  aria-label="Back"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+              )}
+              <div className="flex items-center gap-2.5 min-w-0">
+                <SrnLogo size={28} animated playing={isPlaying} className="shrink-0" />
+                <h1 className="text-[26px] sm:text-[28px] leading-none font-black tracking-tight truncate">
+                  {activeTab === 'home'
+                    ? (() => {
+                        const h = new Date().getHours();
+                        return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+                      })()
+                    : navItems.find((n) => n.id === activeTab)?.label ?? 'Home'}
+                </h1>
+              </div>
+            </div>
 
-        <button
-          onClick={() => {
-            setAccountMenuView('main');
-            setAccountMenuOpen((v) => !v);
-          }}
-          className="w-10 h-10 rounded-full liquid-glass-pill font-black text-xs flex items-center justify-center shrink-0 active:scale-95 transition relative"
-          title="Account & Settings"
-          aria-label="Account and Settings"
-        >
-          <span>{userProfile?.name?.[0]?.toUpperCase() || 'S'}</span>
-          <span
-            className="absolute bottom-0.5 right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-black"
-            style={{ backgroundColor: 'var(--ink-primary)' }}
-          />
-        </button>
+            <button
+              onClick={() => {
+                setAccountMenuView('main');
+                setAccountMenuOpen((v) => !v);
+              }}
+              className="w-10 h-10 rounded-full liquid-glass-pill font-black text-xs flex items-center justify-center shrink-0 active:scale-95 transition relative"
+              title="Account & Settings"
+              aria-label="Account and Settings"
+            >
+              {userProfile.name !== 'Listener' ? (
+                <span>{userProfile.name[0]?.toUpperCase()}</span>
+              ) : (
+                <User className="w-4 h-4 text-white/85" />
+              )}
+            </button>
+          </div>
+        )}
       </header>
 
       {/* Floating Liquid Glass Switch Account & Catalogue Popover (Matches Video Frames 00:21 - 00:28) */}
@@ -3120,22 +2977,7 @@ export function App() {
                       <span>Connect Spotify</span>
                     </span>
                     <span className="text-[11px] text-[#1DB954] font-bold truncate max-w-[96px]">
-                      {spotifySession ? spotifySession.displayName : 'Sync'}
-                    </span>
-                  </button>
-                  <button
-                    onClick={() => {
-                      setAccountMenuOpen(false);
-                      setYtConnectModalOpen(true);
-                    }}
-                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
-                  >
-                    <span className="flex items-center gap-3">
-                      <Youtube className="w-4 h-4 text-rose-500" />
-                      <span>Connect YT Music</span>
-                    </span>
-                    <span className="text-[11px] text-rose-400 font-bold truncate max-w-[96px]">
-                      {ytAccountSession ? ytAccountSession.displayName : 'Sync'}
+                      {spotifySession ? 'Connected' : '1-Tap'}
                     </span>
                   </button>
                   <button
@@ -3318,21 +3160,16 @@ export function App() {
           {activeTab === 'ytmusic' && (
             <YtMusicView
               ytHubConnected={ytHubConnected}
-              ytAccountSession={ytAccountSession}
               currentTrackId={currentTrack?.id ?? null}
               favoriteIds={favoriteIds}
               settings={settings}
               onConnect={handleConnectYtMusic}
               onDisconnect={handleDisconnectYtMusic}
-              onOpenAccountSync={() => setYtConnectModalOpen(true)}
               onPlayOnlineTrack={handlePlayOnlineTrack}
               onShuffleOnlineTracks={handleShuffleOnlineTracks}
               onAddOnlineTrackToQueue={handleAddOnlineTrackToQueue}
               onToggleLike={handleToggleLike}
-              onOpenTrackMenu={(track) => {
-                setActionModalMode('actions');
-                setActionModalTrack(track);
-              }}
+              onOpenTrackMenu={setActionModalTrack}
               registerBackHandler={registerSubViewBack}
             />
           )}
@@ -3397,8 +3234,6 @@ export function App() {
               onAddTrackToFolder={handleAddTrackToFolder}
               onOpenSpotifyConnect={handleSpotifyTrigger}
               spotifyUserName={spotifySession?.displayName ?? null}
-              onOpenYtMusicConnect={() => setYtConnectModalOpen(true)}
-              ytMusicUserName={ytAccountSession?.displayName ?? null}
             />
           )}
 
@@ -3520,10 +3355,6 @@ export function App() {
         sleepTimerActive={sleepDeadlineMs !== null || sleepAfterTrack}
         onShareTrack={handleShareTrack}
         onDownloadTrack={handleDownloadSong}
-        onAddToPlaylist={(t) => {
-          setActionModalMode('playlists');
-          setActionModalTrack(t);
-        }}
         onNotify={showToast}
         lyricsLoading={lyricsLoading}
         onRetryFetchLyrics={handleRetryFetchLyrics}
@@ -3724,7 +3555,6 @@ export function App() {
       {/* Unified Three-Dot Action Sheet & Add-to-Playlist Modal */}
       <TrackActionModal
         track={actionModalTrack}
-        initialMode={actionModalMode}
         playlists={playlists}
         isLiked={actionModalTrack ? favoriteIds.includes(actionModalTrack.id) : false}
         isArtistFollowed={
@@ -3732,10 +3562,7 @@ export function App() {
             ? isArtistFollowed(followedArtists, extractPrimaryArtistName(actionModalTrack.artist))
             : false
         }
-        onClose={() => {
-          setActionModalTrack(null);
-          setActionModalMode('actions');
-        }}
+        onClose={() => setActionModalTrack(null)}
         onPlayNow={(t) => {
           if (t.audioUrl.startsWith('http') || t.ytVideoId || t.id.startsWith('spotify-')) {
             handlePlayOnlineTrack(t);
@@ -3753,12 +3580,11 @@ export function App() {
         onToggleLike={handleToggleLike}
         onToggleFollowArtist={handleToggleFollowArtist}
         onAddToPlaylist={handleAddOnlineTrackToPlaylist}
-        onRemoveFromPlaylist={handleRemoveTrackFromPlaylist}
         onCreatePlaylistAndAdd={handleCreatePlaylistAndAddTrack}
         onDownloadTrack={handleDownloadSong}
       />
 
-      {/* Direct Spotify Account Connect & Library Sync Modal */}
+      {/* 1-Click Spotify Connect & Mix Sync Modal */}
       <SpotifyConnectModal
         isOpen={spotifyModalOpen}
         session={spotifySession}
@@ -3766,16 +3592,6 @@ export function App() {
         onClose={() => setSpotifyModalOpen(false)}
         onDisconnect={handleDisconnectSpotify}
         onAccountSyncComplete={handleSpotifyAccountSyncComplete}
-      />
-
-      {/* Direct YouTube Music Account Connect & Library Sync Modal */}
-      <YtMusicConnectModal
-        isOpen={ytConnectModalOpen}
-        session={ytAccountSession}
-        listenerName={userProfile.name}
-        onClose={() => setYtConnectModalOpen(false)}
-        onDisconnect={handleDisconnectYtAccount}
-        onAccountSyncComplete={handleYtAccountSyncComplete}
       />
     </div>
   );

@@ -759,121 +759,24 @@ async function searchNativeOrProxyYt(
   }
 }
 
-async function searchYtInnertubeJson(
-  cleanQuery: string,
-  limit = 16,
-  signal?: AbortSignal
-): Promise<Track[]> {
-  if (signal?.aborted) return [];
-  const payload = {
-    context: {
-      client: {
-        clientName: 'WEB',
-        clientVersion: '2.20241120.01.00',
-        hl: 'en',
-        gl: 'US',
-      },
-    },
-    query: `${cleanQuery} official audio`,
-  };
-  try {
-    let data: Record<string, unknown> | null = null;
-    if (Capacitor.isNativePlatform()) {
-      const res = await CapacitorHttp.post({
-        url: 'https://www.youtube.com/youtubei/v1/search?prettyPrint=false',
-        headers: {
-          'Content-Type': 'application/json',
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-        },
-        data: payload,
-        connectTimeout: 3500,
-        readTimeout: 3500,
-      });
-      if (signal?.aborted) return [];
-      if (res.status >= 200 && res.status < 300) {
-        data = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
-      }
-    }
-    if (!data) return [];
-
-    const tracks: Track[] = [];
-    const seen = new Set<string>();
-    const walk = (node: unknown) => {
-      if (!node || typeof node !== 'object' || tracks.length >= limit) return;
-      if (Array.isArray(node)) {
-        for (const item of node) walk(item);
-        return;
-      }
-      const obj = node as Record<string, unknown>;
-      const v = obj.videoRenderer as Record<string, unknown> | undefined;
-      if (v && typeof v.videoId === 'string' && !seen.has(v.videoId)) {
-        const videoId = v.videoId;
-        const durText = (v.lengthText as { simpleText?: string } | undefined)?.simpleText;
-        const duration = parseDurationText(durText);
-        if (duration >= 40) {
-          seen.add(videoId);
-          const titleRuns = (v.title as { runs?: { text?: string }[] } | undefined)?.runs || [];
-          const title = titleRuns.map((r) => r.text || '').join('') || cleanQuery;
-          const ownerRuns = (v.ownerText as { runs?: { text?: string }[] } | undefined)?.runs || [];
-          const artist =
-            ownerRuns.map((r) => r.text || '').join('').replace(/ - Topic$/i, '').trim() ||
-            cleanQuery;
-          const thumbs =
-            ((v.thumbnail as { thumbnails?: { url?: string }[] } | undefined)?.thumbnails || []);
-          const thumbnail =
-            thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
-          tracks.push(
-            makeYtGlobalTrack({
-              videoId,
-              title,
-              artist,
-              duration,
-              thumbnail,
-              sourceLabel: 'YouTube Music Full Song',
-            })
-          );
-        }
-      }
-      for (const k of Object.keys(obj)) {
-        walk(obj[k]);
-      }
-    };
-    walk(data);
-    return tracks;
-  } catch {
-    return [];
-  }
-}
-
 async function searchGlobalMusicProviders(
   cleanQuery: string,
   limit = 16,
   signal?: AbortSignal
 ): Promise<Track[]> {
   if (signal?.aborted) return [];
-  // Race fast Innertube JSON, HTML/proxy YouTube, and top Piped/Invidious in parallel
-  // instead of blocking sequentially for 10+ seconds on unreachable Piped mirrors!
-  const [innertube, nativeYt, pipedFirst, invidFirst] = await Promise.all([
-    searchYtInnertubeJson(cleanQuery, limit, signal),
-    searchNativeOrProxyYt(cleanQuery, limit, signal),
-    searchPipedCatalog(cleanQuery, limit, signal),
-    searchInvidiousCatalog(cleanQuery, limit, signal),
-  ]);
-  const seen = new Set<string>();
-  const merged: Track[] = [];
-  for (const t of [...innertube, ...nativeYt, ...pipedFirst, ...invidFirst]) {
-    if (seen.has(t.id)) continue;
-    seen.add(t.id);
-    merged.push(t);
-    if (merged.length >= limit) break;
-  }
-  return merged;
+  const piped = await searchPipedCatalog(cleanQuery, limit, signal);
+  if (piped.length > 0) return piped;
+  if (signal?.aborted) return [];
+  const nativeYt = await searchNativeOrProxyYt(cleanQuery, limit, signal);
+  if (nativeYt.length > 0) return nativeYt;
+  if (signal?.aborted) return [];
+  return searchInvidiousCatalog(cleanQuery, limit, signal);
 }
 
 /**
  * Resolves a playable direct audio URL for any track across multi-provider fallback endpoints
- * in parallel with a fast timeout so rapid skips never hang for 15-30 seconds.
+ * (cached direct CDN -> Piped audioStreams -> Invidious adaptiveFormats), supporting AbortSignal.
  */
 export async function resolveTrackStreamUrl(
   track: Track,
@@ -888,6 +791,7 @@ export async function resolveTrackStreamUrl(
     return cached.url;
   }
 
+  // Deduplicate concurrent resolutions for the same videoId
   const existingPromise = inFlightStreamResolutions.get(videoId);
   if (existingPromise) {
     if (!signal) return existingPromise;
@@ -905,17 +809,25 @@ export async function resolveTrackStreamUrl(
     });
   }
 
-  const raceEndpoint = async (url: string, isPiped: boolean): Promise<string> => {
-    const { signal: fastSig, cleanup } = makeTimeoutSignal(2600, signal);
-    try {
-      if (isPiped) {
-        const data = await httpGetJson<{
-          audioStreams?: { url?: string; mimeType?: string; bitrate?: number }[];
-        }>(url, 2600, fastSig);
-        const streams = Array.isArray(data?.audioStreams) ? data.audioStreams : [];
-        const high = streams.filter((s) => Boolean(s.url) && (s.bitrate || 0) >= 64000);
-        const pool = high.length > 0 ? high : streams.filter((s) => Boolean(s.url));
-        pool.sort((a, b) => {
+  const task = (async (): Promise<string | null> => {
+    // 1. Failover across Piped public /streams/:videoId endpoints
+    for (const instance of PIPED_INSTANCES) {
+      if (signal?.aborted) return null;
+      const data = await httpGetJson<{
+        audioStreams?: {
+          url?: string;
+          mimeType?: string;
+          bitrate?: number;
+          audioTrackLocale?: string;
+        }[];
+      }>(`${instance}/streams/${encodeURIComponent(videoId)}`, 3600, signal);
+
+      const streams = Array.isArray(data?.audioStreams) ? data.audioStreams : [];
+      if (streams.length === 0) continue;
+
+      const sorted = [...streams]
+        .filter((s) => Boolean(s.url))
+        .sort((a, b) => {
           const bDiff = (b.bitrate || 0) - (a.bitrate || 0);
           if (Math.abs(bDiff) >= 32000) return bDiff;
           const aMp4 = (a.mimeType || '').includes('mp4') ? 1 : 0;
@@ -923,41 +835,8 @@ export async function resolveTrackStreamUrl(
           if (aMp4 !== bMp4) return bMp4 - aMp4;
           return bDiff;
         });
-        if (pool[0]?.url) return pool[0].url;
-      } else {
-        const data = await httpGetJson<{
-          adaptiveFormats?: { url?: string; type?: string; bitrate?: string | number }[];
-        }>(url, 2600, fastSig);
-        const formats = Array.isArray(data?.adaptiveFormats) ? data.adaptiveFormats : [];
-        const audioOnly = formats
-          .filter((f) => Boolean(f.url) && (f.type || '').startsWith('audio/'))
-          .sort((a, b) => {
-            const bDiff = Number(b.bitrate || 0) - Number(a.bitrate || 0);
-            if (Math.abs(bDiff) >= 32000) return bDiff;
-            const aMp4 = (a.type || '').includes('audio/mp4') ? 1 : 0;
-            const bMp4 = (b.type || '').includes('audio/mp4') ? 1 : 0;
-            if (aMp4 !== bMp4) return bMp4 - aMp4;
-            return bDiff;
-          });
-        if (audioOnly[0]?.url) return audioOnly[0].url;
-      }
-      throw new Error('No audio stream');
-    } finally {
-      cleanup();
-    }
-  };
 
-  const task = (async (): Promise<string | null> => {
-    try {
-      const candidates: Promise<string>[] = [
-        ...PIPED_INSTANCES.slice(0, 3).map((inst) =>
-          raceEndpoint(`${inst}/streams/${encodeURIComponent(videoId)}`, true)
-        ),
-        ...INVIDIOUS_INSTANCES.slice(0, 2).map((inst) =>
-          raceEndpoint(`${inst}/api/v1/videos/${encodeURIComponent(videoId)}`, false)
-        ),
-      ];
-      const bestUrl = await Promise.any(candidates);
+      const bestUrl = sorted[0]?.url;
       if (bestUrl) {
         resolvedStreamCache.set(videoId, {
           url: bestUrl,
@@ -965,10 +844,42 @@ export async function resolveTrackStreamUrl(
         });
         return bestUrl;
       }
-      return null;
-    } catch {
-      return null;
     }
+
+    // 2. Failover across Invidious public /api/v1/videos/:videoId endpoints
+    for (const instance of INVIDIOUS_INSTANCES) {
+      if (signal?.aborted) return null;
+      const data = await httpGetJson<{
+        adaptiveFormats?: {
+          url?: string;
+          type?: string;
+          bitrate?: string | number;
+        }[];
+      }>(`${instance}/api/v1/videos/${encodeURIComponent(videoId)}`, 3600, signal);
+
+      const formats = Array.isArray(data?.adaptiveFormats) ? data.adaptiveFormats : [];
+      const audioOnly = formats
+        .filter((f) => Boolean(f.url) && (f.type || '').startsWith('audio/'))
+        .sort((a, b) => {
+          const bDiff = Number(b.bitrate || 0) - Number(a.bitrate || 0);
+          if (Math.abs(bDiff) >= 32000) return bDiff;
+          const aMp4 = (a.type || '').includes('audio/mp4') ? 1 : 0;
+          const bMp4 = (b.type || '').includes('audio/mp4') ? 1 : 0;
+          if (aMp4 !== bMp4) return bMp4 - aMp4;
+          return bDiff;
+        });
+
+      const bestUrl = audioOnly[0]?.url;
+      if (bestUrl) {
+        resolvedStreamCache.set(videoId, {
+          url: bestUrl,
+          expiresAt: Date.now() + STREAM_CACHE_TTL_MS,
+        });
+        return bestUrl;
+      }
+    }
+
+    return null;
   })().finally(() => {
     inFlightStreamResolutions.delete(videoId);
   });

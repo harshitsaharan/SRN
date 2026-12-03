@@ -6,7 +6,7 @@ export const EQ_LABELS = ['32', '64', '125', '250', '500', '1k', '2k', '4k', '8k
 export const EQ_PRESETS: Record<Exclude<EqPresetName, 'Custom'>, number[]> = {
   Flat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   'Bass Boost': [6.5, 5.5, 4, 2, 0.5, 0, 0.5, 1.2, 1.5, 1.0],
-  'Vocal Clarity': [-0.8, -0.4, 0, 0.5, 1.5, 2.6, 3.0, 2.5, 1.8, 1.2],
+  'Vocal Clarity': [-1.0, -0.5, 0, 0.5, 1.8, 3.4, 4.2, 3.8, 2.6, 1.8],
   Treble: [0, 0, 0, 0, 0.5, 1.5, 2.8, 4.2, 5.5, 6.5],
   Club: [5, 4.5, 2.5, 0.5, -0.5, 0.5, 2.2, 3.5, 4.5, 3.2],
 };
@@ -25,9 +25,9 @@ function computePreEqHeadroomGain(gains: number[]): number {
   for (const g of gains) {
     if (g > maxPositive) maxPositive = g;
   }
-  // Balanced headroom scaling guarantees zero digital clipping across all EQ presets
-  const trimDb = -maxPositive * 0.42;
-  return Math.max(0.56, Math.min(1.0, Math.pow(10, trimDb / 20)));
+  // Balanced headroom scaling preserves punch & clarity while keeping peaks clip-free
+  const trimDb = -maxPositive * 0.34;
+  return Math.max(0.58, Math.min(1.0, Math.pow(10, trimDb / 20)));
 }
 
 function createImpulseResponse(ctx: AudioContext, durationSec = 1.6, decay = 3.2): AudioBuffer {
@@ -102,44 +102,6 @@ export class SrnDspPipeline {
   private onDeckError?: (err: string) => void;
   private onBufferingChange?: (buffering: boolean) => void;
   private loadSeq = 0;
-  private fallbackHandledSeq = -1;
-  private noCorsHosts = new Set<string>();
-
-  private extractHost(url: string): string {
-    try {
-      return new URL(url).host.toLowerCase();
-    } catch {
-      return '';
-    }
-  }
-
-  private async playViaFallbackDeck(
-    audioUrl: string,
-    seq: number,
-    autoplay = true,
-    signal?: AbortSignal
-  ): Promise<void> {
-    if (this.fallbackHandledSeq === seq || signal?.aborted || seq !== this.loadSeq) return;
-    this.fallbackHandledSeq = seq;
-    this.usingFallback = true;
-    this.releaseElement(this.deckA);
-    this.releaseElement(this.deckB);
-
-    this.fallbackDeck.preload = 'auto';
-    this.fallbackDeck.src = audioUrl;
-    this.fallbackDeck.currentTime = 0;
-    this.fallbackDeck.volume = this.muted ? 0 : this.volume;
-    this.applyPlaybackProperties(this.fallbackDeck);
-
-    if (autoplay) {
-      await this.fallbackDeck.play();
-      if (signal?.aborted || seq !== this.loadSeq) {
-        this.releaseElement(this.fallbackDeck);
-        return;
-      }
-    }
-    this.onBufferingChange?.(false);
-  }
 
   constructor() {
     this.deckA = new Audio();
@@ -200,18 +162,18 @@ export class SrnDspPipeline {
         }
       });
       deck.addEventListener('error', () => {
-        const curSrc = deck.getAttribute('src') || '';
-        const seqAtError = this.loadSeq;
-        if (!this.usingFallback && this.activeDeck === id && curSrc) {
-          if (curSrc.startsWith('http://') || curSrc.startsWith('https://')) {
-            const host = this.extractHost(curSrc);
-            if (host) this.noCorsHosts.add(host);
-            if (this.fallbackHandledSeq === seqAtError) return;
-            void this.playViaFallbackDeck(curSrc, seqAtError, true).catch(() => {
-              if (seqAtError === this.loadSeq) {
-                this.onBufferingChange?.(false);
-                this.onDeckError?.('Unable to play remote audio stream');
-              }
+        if (!this.usingFallback && this.activeDeck === id && deck.src) {
+          if (deck.src.startsWith('http://') || deck.src.startsWith('https://')) {
+            // Remote CDN without CORS headers: seamlessly fall back to non-CORS direct audio playback
+            const fallbackUrl = deck.src;
+            this.usingFallback = true;
+            this.releaseElement(deck);
+            this.fallbackDeck.src = fallbackUrl;
+            this.fallbackDeck.volume = this.muted ? 0 : this.volume;
+            this.applyPlaybackProperties(this.fallbackDeck);
+            this.fallbackDeck.play().catch(() => {
+              this.onBufferingChange?.(false);
+              this.onDeckError?.('Unable to play remote audio stream');
             });
           } else {
             this.onBufferingChange?.(false);
@@ -356,10 +318,10 @@ export class SrnDspPipeline {
     this.deckGainA.connect(preEqBus);
     this.deckGainB.connect(preEqBus);
 
-    // 2. Clean Sub-Sonic HPF (25Hz) + Headroom-Compensated 10-Band Parametric Equalizer
+    // 2. Clean Sub-Sonic HPF (28Hz) + Headroom-Compensated 10-Band Parametric Equalizer
     const subSonicHp = ctx.createBiquadFilter();
     subSonicHp.type = 'highpass';
-    subSonicHp.frequency.value = 25;
+    subSonicHp.frequency.value = 28;
     subSonicHp.Q.value = 0.7071;
     preEqBus.connect(subSonicHp);
 
@@ -483,11 +445,11 @@ export class SrnDspPipeline {
 
     this.applySpatialGains(this.spatialEnabled);
 
-    // 5. Studio Crystal Air-Shelf -> AnalyserNode -> Master Gain -> Soft-Knee Mastering Limiter -> Destination
+    // 5. Studio Crystal Air-Shelf -> AnalyserNode -> Master Gain -> Transparent Safety Limiter -> Destination
     const crystalShelf = ctx.createBiquadFilter();
     crystalShelf.type = 'highshelf';
-    crystalShelf.frequency.value = 12000;
-    crystalShelf.gain.value = 0.9;
+    crystalShelf.frequency.value = 10500;
+    crystalShelf.gain.value = 1.6;
 
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 1024;
@@ -496,13 +458,13 @@ export class SrnDspPipeline {
     this.masterGain = ctx.createGain();
     this.masterGain.gain.value = this.muted ? 0 : this.volume;
 
-    // Soft-knee studio peak limiter keeps transients punchy & crystal clear without distortion
+    // Transparent studio peak limiter keeps full clarity and punch without distortion
     this.compressor = ctx.createDynamicsCompressor();
-    this.compressor.threshold.value = -2.0;
-    this.compressor.knee.value = 6;
-    this.compressor.ratio.value = 3.5;
-    this.compressor.attack.value = 0.003;
-    this.compressor.release.value = 0.14;
+    this.compressor.threshold.value = -0.8;
+    this.compressor.knee.value = 4;
+    this.compressor.ratio.value = 3.0;
+    this.compressor.attack.value = 0.004;
+    this.compressor.release.value = 0.16;
 
     spatialSum.connect(crystalShelf);
     crystalShelf.connect(this.analyser);
@@ -521,7 +483,7 @@ export class SrnDspPipeline {
   }
 
   private getNormalizedDeckGain(): number {
-    return this.loudnessNormalization ? 0.86 : 0.95;
+    return this.loudnessNormalization ? 0.9 : 0.98;
   }
 
   private getDeck(which: 'A' | 'B'): HTMLAudioElement {
@@ -546,7 +508,6 @@ export class SrnDspPipeline {
 
   public async loadAndPlay(audioUrl: string, autoplay = true, signal?: AbortSignal): Promise<void> {
     const seq = ++this.loadSeq;
-    this.fallbackHandledSeq = -1;
     this.cancelCrossfade();
     this.usingFallback = false;
     this.releaseElement(this.fallbackDeck);
@@ -560,18 +521,6 @@ export class SrnDspPipeline {
 
     if (signal?.aborted || seq !== this.loadSeq) return;
     this.onBufferingChange?.(true);
-
-    // If this remote CDN host is already known to omit CORS headers, skip straight to fallbackDeck
-    // cleanly without triggering a failed anonymous CORS probe on every song switch.
-    const host = this.extractHost(audioUrl);
-    if (
-      host &&
-      this.noCorsHosts.has(host) &&
-      (audioUrl.startsWith('http://') || audioUrl.startsWith('https://'))
-    ) {
-      await this.playViaFallbackDeck(audioUrl, seq, autoplay, signal);
-      return;
-    }
 
     await this.ensureContext();
     if (signal?.aborted || seq !== this.loadSeq) return;
@@ -613,10 +562,19 @@ export class SrnDspPipeline {
           return;
         }
         if (audioUrl.startsWith('http://') || audioUrl.startsWith('https://')) {
-          if (host) this.noCorsHosts.add(host);
-          if (this.fallbackHandledSeq !== seq) {
-            await this.playViaFallbackDeck(audioUrl, seq, true, signal);
+          this.usingFallback = true;
+          this.releaseElement(active);
+          this.fallbackDeck.preload = 'auto';
+          this.fallbackDeck.src = audioUrl;
+          this.fallbackDeck.currentTime = 0;
+          this.fallbackDeck.volume = this.muted ? 0 : this.volume;
+          this.applyPlaybackProperties(this.fallbackDeck);
+          await this.fallbackDeck.play();
+          if (signal?.aborted || seq !== this.loadSeq) {
+            this.releaseElement(this.fallbackDeck);
+            return;
           }
+          this.onBufferingChange?.(false);
         } else {
           this.onBufferingChange?.(false);
           throw err;
@@ -633,10 +591,8 @@ export class SrnDspPipeline {
     signal?: AbortSignal
   ): Promise<void> {
     const seq = ++this.loadSeq;
-    this.fallbackHandledSeq = -1;
     this.cancelCrossfade();
-    const host = this.extractHost(nextAudioUrl);
-    if (this.usingFallback || (host && this.noCorsHosts.has(host))) {
+    if (this.usingFallback) {
       await this.loadAndPlay(nextAudioUrl, true, signal);
       return;
     }
@@ -698,7 +654,6 @@ export class SrnDspPipeline {
       this.isCrossfadingState = false;
       if (signal?.aborted || seq !== this.loadSeq) return;
       if (nextAudioUrl.startsWith('http://') || nextAudioUrl.startsWith('https://')) {
-        if (host) this.noCorsHosts.add(host);
         await this.loadAndPlay(nextAudioUrl, true, signal);
       }
       return;
@@ -991,9 +946,9 @@ export class SrnDspPipeline {
     if (!this.ctx || !this.spatialDryGain || !this.spatialHaasGain || !this.spatialReverbGain) return;
     const now = this.ctx.currentTime;
     if (enabled) {
-      this.spatialDryGain.gain.setTargetAtTime(0.78, now, 0.03);
-      this.spatialHaasGain.gain.setTargetAtTime(0.24, now, 0.03);
-      this.spatialReverbGain.gain.setTargetAtTime(0.12, now, 0.03);
+      this.spatialDryGain.gain.setTargetAtTime(0.68, now, 0.03);
+      this.spatialHaasGain.gain.setTargetAtTime(0.45, now, 0.03);
+      this.spatialReverbGain.gain.setTargetAtTime(0.24, now, 0.03);
     } else {
       this.spatialDryGain.gain.setTargetAtTime(1.0, now, 0.03);
       this.spatialHaasGain.gain.setTargetAtTime(0.0, now, 0.03);
