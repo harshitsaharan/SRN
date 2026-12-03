@@ -1115,13 +1115,14 @@ function isChartTrackMatch(track: Track, song: AppleChartSong): boolean {
 
 async function findPlayableChartTrack(
   song: AppleChartSong,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  allowGlobalFallback = false
 ): Promise<Track | null> {
   const query = `${song.name} ${song.artistName}`;
   const saavn = await fetchSaavnSongsPage(query, 1, 8, signal);
   let match = saavn.tracks.find((track) => isChartTrackMatch(track, song));
 
-  if (!match && !signal?.aborted) {
+  if (!match && allowGlobalFallback && !signal?.aborted) {
     const globalTracks = await searchGlobalMusicProviders(query, 8, signal);
     match = globalTracks.find((track) => isChartTrackMatch(track, song));
   }
@@ -1146,9 +1147,12 @@ async function findPlayableChartTrack(
  */
 export async function fetchCurrentChartTracks(
   chart: 'global' | 'india',
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  limit = 50
 ): Promise<CurrentChartResult> {
-  const cached = currentChartCache.get(chart);
+  const resultLimit = Math.max(1, Math.min(50, Math.floor(limit)));
+  const cacheKey = `${chart}:${resultLimit}`;
+  const cached = currentChartCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) return cached.result;
 
   const countries = chart === 'india' ? ['in'] : ['us', 'gb', 'au', 'ca', 'in', 'jp', 'br'];
@@ -1183,14 +1187,18 @@ export async function fetchCurrentChartTracks(
 
   const candidates = Array.from(ranked.values())
     .sort((a, b) => b.score - a.score)
-    .slice(0, 50);
+    .slice(0, resultLimit);
   const tracks: Track[] = new Array(candidates.length);
   let nextIndex = 0;
   const workers = Array.from({ length: Math.min(8, candidates.length) }, async () => {
     while (!signal?.aborted) {
       const index = nextIndex++;
       if (index >= candidates.length) return;
-      const playable = await findPlayableChartTrack(candidates[index].song, signal);
+      const playable = await findPlayableChartTrack(
+        candidates[index].song,
+        signal,
+        chart === 'global'
+      );
       if (playable) tracks[index] = playable;
     }
   });
@@ -1200,11 +1208,11 @@ export async function fetchCurrentChartTracks(
   const resultTracks = tracks.filter((track): track is Track => Boolean(track));
   const source =
     chart === 'india'
-      ? 'Apple Music India Top Songs'
-      : `Apple Music country-chart aggregate (${availableFeeds.map((entry) => entry.country.toUpperCase()).join(', ')})`;
+      ? 'Official Apple India Top Songs chart'
+      : `Apple country-chart aggregate (${availableFeeds.map((entry) => entry.country.toUpperCase()).join(', ')})`;
   const result = { tracks: resultTracks, updatedAt: latestUpdatedAt, source };
   if (resultTracks.length > 0) {
-    currentChartCache.set(chart, { result, expiresAt: Date.now() + CHART_CACHE_TTL_MS });
+    currentChartCache.set(cacheKey, { result, expiresAt: Date.now() + CHART_CACHE_TTL_MS });
   }
   return result;
 }
@@ -1362,6 +1370,82 @@ export async function fetchStationMixFast(
     });
   }
   return ordered;
+}
+
+function trackMatchesArtist(track: Track, artistName: string): boolean {
+  const expected = normalizeTitleKey(artistName);
+  const actual = normalizeTitleKey(track.artist);
+  if (!expected || !actual) return false;
+  if (actual.includes(expected)) return true;
+  const words = expected.split(/\s+/).filter((word) => word.length > 2);
+  return words.length > 1 && words.every((word) => actual.includes(word));
+}
+
+/**
+ * Builds a radio queue from separate artist searches and interleaves them so one
+ * artist's relevance-heavy search results cannot dominate the entire station.
+ */
+export async function fetchArtistStationMix(
+  artistNames: string[],
+  signal?: AbortSignal,
+  limit = 40
+): Promise<Track[]> {
+  const artists = Array.from(new Set(artistNames.map((name) => name.trim()).filter(Boolean)));
+  if (artists.length === 0 || signal?.aborted) return [];
+
+  const cacheKey = `radio:${artists.map((name) => name.toLowerCase()).join('|')}`;
+  const cached = stationMixCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.tracks.slice(0, limit);
+
+  const groups = await Promise.all(
+    artists.map(async (artist) => {
+      const query = `${artist} popular songs`;
+      const saavn = await fetchSaavnSongsPage(query, 1, 24, signal);
+      let candidates = saavn.tracks;
+      if (candidates.filter((track) => trackMatchesArtist(track, artist)).length < 4 && !signal?.aborted) {
+        const global = await searchGlobalMusicProviders(query, 12, signal);
+        candidates = [...candidates, ...global];
+      }
+
+      const seen = new Set<string>();
+      return candidates
+        .filter((track) => {
+          if ((!track.audioUrl && !track.ytVideoId) || !track.coverUrl ||
+            track.coverUrl.startsWith('data:image/svg+xml') ||
+            !trackMatchesArtist(track, artist)) {
+            return false;
+          }
+          const title = normalizeTitleKey(track.title);
+          if (!title || seen.has(title)) return false;
+          seen.add(title);
+          return true;
+        })
+        .slice(0, Math.min(16, Math.ceil(limit / artists.length) + 2));
+    })
+  );
+  if (signal?.aborted) return [];
+
+  const seenTitles = new Set<string>();
+  const tracks: Track[] = [];
+  for (let position = 0; tracks.length < limit; position++) {
+    let foundAtPosition = false;
+    for (const group of groups) {
+      const track = group[position];
+      if (!track) continue;
+      foundAtPosition = true;
+      const title = normalizeTitleKey(track.title);
+      if (!title || seenTitles.has(title)) continue;
+      seenTitles.add(title);
+      tracks.push(track);
+      if (tracks.length >= limit) break;
+    }
+    if (!foundAtPosition) break;
+  }
+
+  if (tracks.length > 0) {
+    stationMixCache.set(cacheKey, { tracks, expiresAt: Date.now() + STATION_CACHE_TTL_MS });
+  }
+  return tracks;
 }
 
 /**

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
   ArrowLeft,
@@ -23,8 +23,8 @@ import {
   fetchCurrentChartTracks,
   fetchArtistAvatarsBatch,
   fetchArtistDiscographyBatch,
+  fetchArtistStationMix,
   fetchStationMixFast,
-  prewarmStationMixes,
   searchOnlineCatalogPage,
 } from '../services/ytMusicCatalog';
 import { FollowedArtist, isArtistFollowed } from '../storage/followedArtists';
@@ -86,7 +86,7 @@ const FEATURED_CHARTS: {
   {
     id: 'top-global',
     title: 'Top Songs Global',
-    subtitle: 'Live multi-region Apple Music chart aggregate',
+    subtitle: 'Live multi-region Apple chart aggregate',
     query: 'Global top songs chart trending',
     chartSource: 'global',
     gradient: 'from-indigo-500 via-fuchsia-500 to-rose-500',
@@ -95,7 +95,7 @@ const FEATURED_CHARTS: {
   {
     id: 'top-india',
     title: 'Top Songs India',
-    subtitle: 'Live Apple Music India chart',
+    subtitle: 'Live official India chart',
     query: 'India top songs chart trending Bollywood Punjabi',
     chartSource: 'india',
     gradient: 'from-emerald-400 via-teal-500 to-cyan-600',
@@ -119,13 +119,43 @@ const FEATURED_CHARTS: {
   },
 ];
 
-const VIBE_STATIONS = [
-  { label: 'Bollywood Hits', query: 'Trending Bollywood Hits latest', gradient: 'from-rose-500 to-orange-500' },
-  { label: 'Punjabi Bangers', query: 'Punjabi latest hits Diljit Dosanjh Karan Aujla AP Dhillon', gradient: 'from-violet-600 to-fuchsia-500' },
-  { label: 'Arijit Romance', query: 'Arijit Singh Romantic Hits', gradient: 'from-pink-600 to-rose-400' },
-  { label: 'Midnight Lo-Fi', query: 'Hindi Lofi Chill Slowed Reverb', gradient: 'from-cyan-500 to-blue-600' },
-  { label: 'Global Pop', query: 'Global pop current chart hits', gradient: 'from-emerald-500 to-teal-600' },
-  { label: '90s Evergreen', query: '90s Kumar Sanu Udit Narayan Hits', gradient: 'from-amber-500 to-red-500' },
+const VIBE_STATIONS: { label: string; query: string; artists: string[]; gradient: string }[] = [
+  {
+    label: 'Bollywood Hits',
+    query: 'Bollywood hits',
+    artists: ['Arijit Singh', 'Shreya Ghoshal', 'Pritam', 'Atif Aslam', 'Sunidhi Chauhan'],
+    gradient: 'from-rose-500 to-orange-500',
+  },
+  {
+    label: 'Punjabi Bangers',
+    query: 'Punjabi latest hits',
+    artists: ['Diljit Dosanjh', 'Karan Aujla', 'AP Dhillon', 'Sidhu Moose Wala', 'Shubh'],
+    gradient: 'from-violet-600 to-fuchsia-500',
+  },
+  {
+    label: 'Arijit Romance',
+    query: 'Romantic Hindi songs',
+    artists: ['Arijit Singh', 'Atif Aslam', 'Shreya Ghoshal', 'Armaan Malik', 'Jubin Nautiyal'],
+    gradient: 'from-pink-600 to-rose-400',
+  },
+  {
+    label: 'Midnight Lo-Fi',
+    query: 'Hindi Lofi Chill Slowed Reverb',
+    artists: [],
+    gradient: 'from-cyan-500 to-blue-600',
+  },
+  {
+    label: 'Global Pop',
+    query: 'Global pop hits',
+    artists: ['The Weeknd', 'Dua Lipa', 'Bruno Mars', 'Taylor Swift', 'Billie Eilish'],
+    gradient: 'from-emerald-500 to-teal-600',
+  },
+  {
+    label: '90s Evergreen',
+    query: '90s Hindi hits',
+    artists: ['Kumar Sanu', 'Udit Narayan', 'Alka Yagnik', 'Sonu Nigam', 'Lata Mangeshkar'],
+    gradient: 'from-amber-500 to-red-500',
+  },
 ];
 
 const SPOTLIGHT_ARTISTS = [
@@ -146,14 +176,44 @@ const SPOTLIGHT_ARTISTS = [
   'Bruno Mars',
 ];
 
-const MOOD_CHIPS = [
-  { id: 'all', label: 'All Hits', query: 'Trending Bollywood Punjabi Hits' },
-  { id: 'romantic', label: 'Romantic', query: 'Arijit Singh Atif Aslam Love Songs' },
-  { id: 'gym', label: 'Gym Pump', query: 'Sidhu Moose Wala AP Dhillon Workout Hits' },
-  { id: 'drive', label: 'Long Drive', query: 'Punjabi Long Drive Car Songs' },
-  { id: 'night', label: 'Late Night', query: 'Midnight Hindi Chill Lofi Hits' },
-  { id: 'party', label: 'Party', query: 'Badshah Honey Singh Diljit Party Hits' },
-  { id: 'sad', label: 'Sad Vibes', query: 'Heartbreak Hindi Sad Songs Best' },
+const MOOD_CHIPS: { id: string; label: string; query: string; artists?: string[] }[] = [
+  {
+    id: 'all',
+    label: 'All Hits',
+    query: 'Current India chart hits',
+    artists: ['Arijit Singh', 'Diljit Dosanjh', 'Karan Aujla', 'Shreya Ghoshal'],
+  },
+  {
+    id: 'romantic',
+    label: 'Romantic',
+    query: 'Hindi romantic songs',
+    artists: ['Arijit Singh', 'Atif Aslam', 'Shreya Ghoshal', 'Armaan Malik'],
+  },
+  {
+    id: 'gym',
+    label: 'Gym Pump',
+    query: 'Punjabi workout hits',
+    artists: ['Sidhu Moose Wala', 'AP Dhillon', 'Karan Aujla', 'Badshah'],
+  },
+  {
+    id: 'drive',
+    label: 'Long Drive',
+    query: 'Punjabi long drive songs',
+    artists: ['Diljit Dosanjh', 'Karan Aujla', 'Shubh', 'AP Dhillon'],
+  },
+  { id: 'night', label: 'Late Night', query: 'Hindi chill lofi hits' },
+  {
+    id: 'party',
+    label: 'Party',
+    query: 'Punjabi party hits',
+    artists: ['Badshah', 'Yo Yo Honey Singh', 'Diljit Dosanjh', 'Karan Aujla'],
+  },
+  {
+    id: 'sad',
+    label: 'Sad Vibes',
+    query: 'Hindi heartbreak songs',
+    artists: ['Arijit Singh', 'Jubin Nautiyal', 'Atif Aslam', 'Mohit Chauhan'],
+  },
 ];
 
 interface HomeViewProps {
@@ -215,6 +275,11 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
 }) => {
   const [trendingTracks, setTrendingTracks] = useState<Track[]>([]);
   const [trendingLoading, setTrendingLoading] = useState(true);
+  const [trendingError, setTrendingError] = useState('');
+  const [trendingSource, setTrendingSource] = useState('');
+  const [activeMixTracks, setActiveMixTracks] = useState<Track[]>([]);
+  const [stationLoadingLabel, setStationLoadingLabel] = useState('');
+  const [stationRetry, setStationRetry] = useState<{ query: string; label?: string; artists?: string[] } | null>(null);
   const [recentsGridMode, setRecentsGridMode] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [selectedArtist, setSelectedArtist] = useState<ArtistMatch | null>(null);
@@ -234,6 +299,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   const [activeMoodId, setActiveMoodId] = useState('all');
   const [artistAvatars, setArtistAvatars] = useState<Record<string, ArtistMatch>>({});
   const homeFetchAbortRef = useRef<AbortController | null>(null);
+  const trendingFetchAbortRef = useRef<AbortController | null>(null);
 
   const isLight = settings.theme === 'light';
   const muted = isLight ? 'text-zinc-500' : 'text-zinc-400';
@@ -279,34 +345,32 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
     return list;
   }, [followedArtists, favoriteArtists, artistAvatars]);
 
-  // Always load playable songs on app launch & pre-warm Vibe Stations for instant switching
-  useEffect(() => {
+  const loadTrendingChart = useCallback(async () => {
+    trendingFetchAbortRef.current?.abort();
     const controller = new AbortController();
+    trendingFetchAbortRef.current = controller;
     setTrendingLoading(true);
-    const seedQuery =
-      followedArtists.length > 0
-        ? `${followedArtists.slice(0, 2).map((a) => a.name).join(' ')} Hits`
-        : favoriteArtists.length > 0
-        ? `${favoriteArtists.slice(0, 2).join(' ')} Hits`
-        : MOOD_CHIPS[0].query;
-    fetchStationMixFast(seedQuery, controller.signal)
-      .then((list) => {
-        if (controller.signal.aborted) return;
-        setTrendingTracks(list.slice(0, 24));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setTrendingLoading(false);
-      });
+    setTrendingError('');
+    try {
+      const result = await fetchCurrentChartTracks('india', controller.signal, 12);
+      if (controller.signal.aborted) return;
+      setTrendingTracks(result.tracks);
+      const updatedAt = result.updatedAt ? new Date(result.updatedAt).toLocaleString() : 'just now';
+      setTrendingSource(`${result.source} · updated ${updatedAt}`);
+      if (result.tracks.length === 0) setTrendingError('No playable India chart tracks are available right now.');
+    } catch {
+      if (!controller.signal.aborted) {
+        setTrendingError('Could not load current India chart tracks. Check your connection and retry.');
+      }
+    } finally {
+      if (!controller.signal.aborted) setTrendingLoading(false);
+    }
+  }, []);
 
-    prewarmStationMixes([
-      ...VIBE_STATIONS.map((s) => s.query),
-      ...MOOD_CHIPS.slice(1, 5).map((m) => m.query),
-    ]);
-
-    return () => {
-      controller.abort();
-    };
-  }, [followedArtists.length, favoriteArtists.join('|')]);
+  useEffect(() => {
+    void loadTrendingChart();
+    return () => trendingFetchAbortRef.current?.abort();
+  }, [loadTrendingChart]);
 
   // Load real artist profile pictures (PFPs) cleanly for Top Artists & Followed Artists
   useEffect(() => {
@@ -327,35 +391,42 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
     };
   }, [followedArtists.length, favoriteArtists.join('|')]);
 
-  const handleLoadStation = async (query: string, label?: string) => {
+  const handleLoadStation = async (query: string, label?: string, artists: string[] = []) => {
     homeFetchAbortRef.current?.abort();
     const controller = new AbortController();
     homeFetchAbortRef.current = controller;
-    setTrendingLoading(true);
+    const stationName = label || 'this station';
+    setStationRetry({ query, label, artists });
+    setStationLoadingLabel(stationName);
     setStationError('');
     try {
-      const tracksFast = await fetchStationMixFast(query, controller.signal);
+      const tracksFast = artists.length > 0
+        ? await fetchArtistStationMix(artists, controller.signal)
+        : await fetchStationMixFast(query, controller.signal);
       if (controller.signal.aborted) return;
       if (tracksFast.length > 0) {
-        setTrendingTracks(tracksFast.slice(0, 24));
+        setActiveMixTracks(tracksFast);
         if (onShuffleOnlineTracks) {
           onShuffleOnlineTracks(tracksFast);
-          if (label) onNotify?.(`Playing ${label} mix`);
+          onNotify?.(`Playing ${stationName} mix`);
+        } else {
+          setStationError('Playback is unavailable right now. Try again.');
         }
       } else {
-        setStationError(`No playable tracks were found for ${label || 'this station'}. Try again.`);
+        setStationError(`No playable tracks were found for ${stationName}. Try again.`);
       }
     } catch {
       if (!controller.signal.aborted) {
-        setStationError(`Could not load ${label || 'this station'}. Check your connection and try again.`);
+        setStationError(`Could not load ${stationName}. Check your connection and try again.`);
       }
     } finally {
-      if (!controller.signal.aborted) setTrendingLoading(false);
+      if (!controller.signal.aborted) setStationLoadingLabel('');
     }
   };
 
   const handleOpenChart = async (chart: (typeof FEATURED_CHARTS)[number]) => {
     homeFetchAbortRef.current?.abort();
+    setStationLoadingLabel('');
     const controller = new AbortController();
     homeFetchAbortRef.current = controller;
     setSelectedChart(chart);
@@ -403,24 +474,37 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
     const controller = new AbortController();
     homeFetchAbortRef.current = controller;
     setActiveMoodId(mood.id);
-    setTrendingLoading(true);
+    setStationRetry({ query: mood.query, label: mood.label, artists: mood.artists });
+    setStationLoadingLabel(mood.label);
+    setStationError('');
     try {
-      const tracksFast = await fetchStationMixFast(mood.query, controller.signal);
+      const tracksFast = mood.artists?.length
+        ? await fetchArtistStationMix(mood.artists, controller.signal)
+        : await fetchStationMixFast(mood.query, controller.signal);
       if (controller.signal.aborted) return;
       if (tracksFast.length > 0) {
-        setTrendingTracks(tracksFast.slice(0, 24));
-        if (mood.id !== 'all' && onShuffleOnlineTracks) {
+        setActiveMixTracks(tracksFast);
+        if (onShuffleOnlineTracks) {
           onShuffleOnlineTracks(tracksFast);
           onNotify?.(`${mood.label} mix loaded`);
+        } else {
+          setStationError('Playback is unavailable right now. Try again.');
         }
+      } else {
+        setStationError(`No playable tracks were found for ${mood.label}.`);
+      }
+    } catch {
+      if (!controller.signal.aborted) {
+        setStationError(`Could not load ${mood.label}. Check your connection and try again.`);
       }
     } finally {
-      if (!controller.signal.aborted) setTrendingLoading(false);
+      if (!controller.signal.aborted) setStationLoadingLabel('');
     }
   };
 
   const handleOpenSpotlightArtist = async (artistName: string) => {
     homeFetchAbortRef.current?.abort();
+    setStationLoadingLabel('');
     const controller = new AbortController();
     homeFetchAbortRef.current = controller;
     setArtistLoading(true);
@@ -525,6 +609,12 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
       onShuffleOnlineTracks([...ranked.slice(0, 2), ...trendingTracks]);
     } else if (ranked[0]) {
       onPlayTrack(ranked[0].id);
+    }
+  };
+
+  const handleRetryStation = () => {
+    if (stationRetry) {
+      void handleLoadStation(stationRetry.query, stationRetry.label, stationRetry.artists);
     }
   };
 
@@ -877,23 +967,40 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
 
       {/* Row 2: Trending songs (Square Song Cards Row Matching Screenshot) */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg sm:text-xl font-black tracking-tight">Trending songs</h2>
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-lg sm:text-xl font-black tracking-tight">Trending in India</h2>
+            {trendingSource && <p className={`mt-0.5 truncate text-[10px] ${muted}`}>{trendingSource}</p>}
+          </div>
+          <button
+            onClick={() => void loadTrendingChart()}
+            disabled={trendingLoading}
+            className="shrink-0 rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-[10px] font-bold transition hover:bg-white/10 disabled:opacity-50"
+          >
+            {trendingLoading ? 'Updating…' : 'Refresh'}
+          </button>
         </div>
 
         <div className="flex gap-3.5 overflow-x-auto pb-1 snap-x">
-          {trendingLoading
-            ? [0, 1, 2].map((skeleton) => (
+          {trendingLoading ? (
+            [0, 1, 2].map((skeleton) => (
                 <div key={skeleton} className="shrink-0 w-40 sm:w-44 space-y-2 animate-pulse">
                   <div className="w-40 h-40 sm:w-44 sm:h-44 rounded-xl bg-white/10" />
                   <div className="h-3 w-28 rounded bg-white/10" />
                   <div className="h-2.5 w-20 rounded bg-white/5" />
                 </div>
               ))
-            : (trendingTracks.length > 10
-                ? trendingTracks.slice(10, 22)
-                : trendingTracks.slice(0, 10)
-              ).map((track) => {
+          ) : trendingError ? (
+            <div role="alert" className="flex w-full items-center justify-between gap-3 rounded-xl border border-rose-400/20 bg-rose-400/[0.06] p-3 text-xs">
+              <span>{trendingError}</span>
+              <button onClick={() => void loadTrendingChart()} className="shrink-0 font-bold underline">
+                Retry
+              </button>
+            </div>
+          ) : trendingTracks.length === 0 ? (
+            <p className={`py-6 text-sm ${muted}`}>No playable songs are available in the current chart.</p>
+          ) : (
+            trendingTracks.slice(0, 12).map((track) => {
                 const isCurrent = track.id === currentTrackId;
                 return (
                   <button
@@ -922,7 +1029,8 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                     <div className={`text-[11px] truncate ${muted}`}>{track.artist}</div>
                   </button>
                 );
-              })}
+              })
+          )}
         </div>
       </section>
 
@@ -1297,13 +1405,13 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         </section>
       )}
 
-      {/* Instant Vibe Stations */}
+      {/* Vibe Stations */}
       <section className="space-y-2.5">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-extrabold tracking-tight">Vibe Stations</h2>
-          {trendingTracks.length > 0 && onShuffleOnlineTracks && (
+          {(activeMixTracks.length > 0 || trendingTracks.length > 0) && onShuffleOnlineTracks && (
             <button
-              onClick={() => onShuffleOnlineTracks(trendingTracks)}
+              onClick={() => onShuffleOnlineTracks(activeMixTracks.length > 0 ? activeMixTracks : trendingTracks)}
               className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--ink-primary)] hover:underline"
             >
               <Shuffle className="w-3.5 h-3.5" />
@@ -1315,21 +1423,26 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           {VIBE_STATIONS.map((st) => (
             <button
               key={st.label}
-              onClick={() => void handleLoadStation(st.query, st.label)}
+              onClick={() => void handleLoadStation(st.query, st.label, st.artists)}
+              disabled={stationLoadingLabel === st.label}
               className={`relative overflow-hidden rounded-2xl p-3.5 text-left text-white shadow-lg transition hover:scale-[1.02] active:scale-95 bg-gradient-to-br ${st.gradient}`}
             >
               <div className="text-xs font-extrabold leading-tight drop-shadow">{st.label}</div>
               <div className="text-[10px] opacity-85 mt-1 flex items-center gap-1">
-                <Play className="w-2.5 h-2.5 fill-white" />
-                Play Mix
+                {stationLoadingLabel === st.label ? (
+                  <><Loader2 className="h-2.5 w-2.5 animate-spin" /> Loading mix</>
+                ) : (
+                  <><Play className="w-2.5 h-2.5 fill-white" /> Play Mix</>
+                )}
               </div>
             </button>
           ))}
         </div>
         {stationError && (
-          <p role="alert" className="rounded-xl border border-rose-400/20 bg-rose-400/[0.06] p-3 text-xs">
-            {stationError}
-          </p>
+          <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-rose-400/20 bg-rose-400/[0.06] p-3 text-xs">
+            <span>{stationError}</span>
+            <button onClick={handleRetryStation} className="shrink-0 font-bold underline">Retry</button>
+          </div>
         )}
       </section>
 
@@ -1342,7 +1455,8 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
               {POPULAR_RADIOS.map((radio) => (
                 <button
                   key={radio.id}
-                  onClick={() => void handleLoadStation(radio.query, radio.title)}
+                  onClick={() => void handleLoadStation(radio.query, radio.title, radio.artists)}
+                  disabled={stationLoadingLabel === radio.title}
                   className="snap-start shrink-0 w-40 sm:w-44 text-left group srn-card-interactive"
                 >
                   <div
@@ -1387,7 +1501,10 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                         );
                       })}
                     </div>
-                    <div className="text-xs font-black text-white truncate">{radio.title}</div>
+                    <div className="flex items-center gap-1 text-xs font-black text-white truncate">
+                      {stationLoadingLabel === radio.title && <Loader2 className="h-3 w-3 shrink-0 animate-spin" />}
+                      {radio.title}
+                    </div>
                   </div>
                   <div className="mt-2 text-[13px] font-bold truncate">{radio.title}</div>
                   <div className={`text-[11px] line-clamp-2 leading-snug ${muted}`}>
@@ -1424,7 +1541,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                         {chart.title}
                       </div>
                       <div className="mt-2 inline-block px-2 py-0.5 rounded-md bg-black/30 text-[9px] font-extrabold uppercase tracking-wider text-white/90">
-                        Current Catalog Picks
+                        {chart.chartSource ? 'Live Chart Feed' : 'Catalog Search · Unranked'}
                       </div>
                     </div>
                   </div>
