@@ -11,7 +11,6 @@ import {
   Shuffle,
   User,
   X,
-  Youtube,
 } from 'lucide-react';
 import {
   ArtistMatch,
@@ -164,20 +163,6 @@ export const YtMusicView: React.FC<YtMusicViewProps> = React.memo(({
 
   return (
     <div className="space-y-6 srn-fade-in">
-      {/* Banner */}
-      <div className="p-6 rounded-3xl bg-gradient-to-br from-rose-600/30 via-zinc-900 to-black border border-rose-500/30 text-white flex flex-wrap items-center justify-between gap-4 srn-shimmer-card">
-        <div className="space-y-1">
-          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-rose-500/20 text-rose-300 text-[11px] font-bold">
-            <Youtube className="w-3.5 h-3.5" />
-            <span>Worldwide catalog · No sign-in required</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-black tracking-tight">YouTube Music Hub</h1>
-          <p className="text-xs text-zinc-300">
-            Search any artist or song to browse full discographies and stream 320kbps audio
-          </p>
-        </div>
-      </div>
-
       {/* Quick Chips */}
       <div className="flex flex-wrap gap-2">
         {QUICK_CHIPS.map((chip) => (

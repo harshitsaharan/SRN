@@ -278,7 +278,6 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   const [trendingTracks, setTrendingTracks] = useState<Track[]>([]);
   const [trendingLoading, setTrendingLoading] = useState(true);
   const [trendingError, setTrendingError] = useState('');
-  const [trendingSource, setTrendingSource] = useState('');
   const [activeMixTracks, setActiveMixTracks] = useState<Track[]>([]);
   const [stationLoadingLabel, setStationLoadingLabel] = useState('');
   const [stationRetry, setStationRetry] = useState<{ query: string; label?: string; artists?: string[] } | null>(null);
@@ -393,8 +392,6 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
       const result = await fetchCurrentChartTracks('india', controller.signal, 12);
       if (controller.signal.aborted) return;
       setTrendingTracks(result.tracks);
-      const updatedAt = result.updatedAt ? new Date(result.updatedAt).toLocaleString() : 'just now';
-      setTrendingSource(`${result.source} · updated ${updatedAt}`);
       if (result.tracks.length === 0) setTrendingError('No playable India chart tracks are available right now.');
     } catch {
       if (!controller.signal.aborted) {
@@ -1048,7 +1045,6 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
             <h2 className="text-lg sm:text-xl font-black tracking-tight">Trending in India</h2>
-            {trendingSource && <p className={`mt-0.5 truncate text-[10px] ${muted}`}>{trendingSource}</p>}
           </div>
           <button
             onClick={() => void loadTrendingChart()}
