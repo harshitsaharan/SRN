@@ -505,20 +505,8 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
               )}
 
               {filteredOnlineResults.length === 0 ? (
-                <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-center space-y-3">
-                  <div className="text-xs opacity-75">
-                    {selectedArtist
-                      ? `Could not load tracks for "${selectedArtist.name}".`
-                      : `No matching tracks found for "${query.trim()}". Try another song or artist.`}
-                  </div>
-                  {selectedArtist && (
-                    <button
-                      onClick={() => void handleOpenArtist(selectedArtist)}
-                      className="px-4 py-2 rounded-full bg-white text-black text-xs font-extrabold hover:opacity-90 transition"
-                    >
-                      Retry Loading {selectedArtist.name}
-                    </button>
-                  )}
+                <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-center text-xs opacity-70">
+                  No matching tracks found for &ldquo;{query}&rdquo;. Try another song title, artist, or switch to All Worldwide.
                 </div>
               ) : (
                 <div className="space-y-1.5">

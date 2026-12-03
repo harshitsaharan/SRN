@@ -686,12 +686,6 @@ export function App() {
       const isStale = () => controller.signal.aborted || seq !== playbackSeqRef.current;
 
       // Optimistic UI update: immediately show title, artwork, reset/resume timestamp & loading state
-      // Immediately stop any active audio or hidden YouTube playback on track switch (unless crossfading)
-      if (!(useCrossfade && cfg.automixEnabled)) {
-        usingHiddenYtRef.current = false;
-        hiddenYtRef.current?.stop();
-        dspPipeline.stopAll();
-      }
       crossfadeTriggeredForIndexRef.current = -1;
       lastTimeTickRef.current = 0;
       scrobbledTrackRef.current = null;
@@ -1225,14 +1219,13 @@ export function App() {
         ? fisherYatesShuffle(restIds)
         : restIds;
 
-      const curQueue = stateRef.current.queueIds;
-      const fallbackIds = curQueue.filter((id) => id !== track.id && !orderedRest.includes(id));
+      const fallbackIds = queueIds.filter((id) => id !== track.id && !orderedRest.includes(id));
       const nextQ = [track.id, ...orderedRest, ...fallbackIds];
       setQueueIds(nextQ);
       stateRef.current.queueIds = nextQ;
       void playAtQueueIndex(0, false);
     },
-    [playAtQueueIndex]
+    [playAtQueueIndex, queueIds]
   );
 
   const handleShuffleOnlineTracks = useCallback(

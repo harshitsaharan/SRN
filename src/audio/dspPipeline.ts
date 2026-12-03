@@ -102,44 +102,6 @@ export class SrnDspPipeline {
   private onDeckError?: (err: string) => void;
   private onBufferingChange?: (buffering: boolean) => void;
   private loadSeq = 0;
-  private fallbackHandledSeq = -1;
-  private noCorsHosts = new Set<string>();
-
-  private extractHost(url: string): string {
-    try {
-      return new URL(url).host.toLowerCase();
-    } catch {
-      return '';
-    }
-  }
-
-  private async playViaFallbackDeck(
-    audioUrl: string,
-    seq: number,
-    autoplay = true,
-    signal?: AbortSignal
-  ): Promise<void> {
-    if (this.fallbackHandledSeq === seq || signal?.aborted || seq !== this.loadSeq) return;
-    this.fallbackHandledSeq = seq;
-    this.usingFallback = true;
-    this.releaseElement(this.deckA);
-    this.releaseElement(this.deckB);
-
-    this.fallbackDeck.preload = 'auto';
-    this.fallbackDeck.src = audioUrl;
-    this.fallbackDeck.currentTime = 0;
-    this.fallbackDeck.volume = this.muted ? 0 : this.volume;
-    this.applyPlaybackProperties(this.fallbackDeck);
-
-    if (autoplay) {
-      await this.fallbackDeck.play();
-      if (signal?.aborted || seq !== this.loadSeq) {
-        this.releaseElement(this.fallbackDeck);
-        return;
-      }
-    }
-    this.onBufferingChange?.(false);
-  }
 
   constructor() {
     this.deckA = new Audio();
@@ -200,18 +162,18 @@ export class SrnDspPipeline {
         }
       });
       deck.addEventListener('error', () => {
-        const curSrc = deck.getAttribute('src') || '';
-        const seqAtError = this.loadSeq;
-        if (!this.usingFallback && this.activeDeck === id && curSrc) {
-          if (curSrc.startsWith('http://') || curSrc.startsWith('https://')) {
-            const host = this.extractHost(curSrc);
-            if (host) this.noCorsHosts.add(host);
-            if (this.fallbackHandledSeq === seqAtError) return;
-            void this.playViaFallbackDeck(curSrc, seqAtError, true).catch(() => {
-              if (seqAtError === this.loadSeq) {
-                this.onBufferingChange?.(false);
-                this.onDeckError?.('Unable to play remote audio stream');
-              }
+        if (!this.usingFallback && this.activeDeck === id && deck.src) {
+          if (deck.src.startsWith('http://') || deck.src.startsWith('https://')) {
+            // Remote CDN without CORS headers: seamlessly fall back to non-CORS direct audio playback
+            const fallbackUrl = deck.src;
+            this.usingFallback = true;
+            this.releaseElement(deck);
+            this.fallbackDeck.src = fallbackUrl;
+            this.fallbackDeck.volume = this.muted ? 0 : this.volume;
+            this.applyPlaybackProperties(this.fallbackDeck);
+            this.fallbackDeck.play().catch(() => {
+              this.onBufferingChange?.(false);
+              this.onDeckError?.('Unable to play remote audio stream');
             });
           } else {
             this.onBufferingChange?.(false);
@@ -546,7 +508,6 @@ export class SrnDspPipeline {
 
   public async loadAndPlay(audioUrl: string, autoplay = true, signal?: AbortSignal): Promise<void> {
     const seq = ++this.loadSeq;
-    this.fallbackHandledSeq = -1;
     this.cancelCrossfade();
     this.usingFallback = false;
     this.releaseElement(this.fallbackDeck);
@@ -560,18 +521,6 @@ export class SrnDspPipeline {
 
     if (signal?.aborted || seq !== this.loadSeq) return;
     this.onBufferingChange?.(true);
-
-    // If this remote CDN host is already known to omit CORS headers, skip straight to fallbackDeck
-    // cleanly without triggering a failed anonymous CORS probe on every song switch.
-    const host = this.extractHost(audioUrl);
-    if (
-      host &&
-      this.noCorsHosts.has(host) &&
-      (audioUrl.startsWith('http://') || audioUrl.startsWith('https://'))
-    ) {
-      await this.playViaFallbackDeck(audioUrl, seq, autoplay, signal);
-      return;
-    }
 
     await this.ensureContext();
     if (signal?.aborted || seq !== this.loadSeq) return;
@@ -613,10 +562,19 @@ export class SrnDspPipeline {
           return;
         }
         if (audioUrl.startsWith('http://') || audioUrl.startsWith('https://')) {
-          if (host) this.noCorsHosts.add(host);
-          if (this.fallbackHandledSeq !== seq) {
-            await this.playViaFallbackDeck(audioUrl, seq, true, signal);
+          this.usingFallback = true;
+          this.releaseElement(active);
+          this.fallbackDeck.preload = 'auto';
+          this.fallbackDeck.src = audioUrl;
+          this.fallbackDeck.currentTime = 0;
+          this.fallbackDeck.volume = this.muted ? 0 : this.volume;
+          this.applyPlaybackProperties(this.fallbackDeck);
+          await this.fallbackDeck.play();
+          if (signal?.aborted || seq !== this.loadSeq) {
+            this.releaseElement(this.fallbackDeck);
+            return;
           }
+          this.onBufferingChange?.(false);
         } else {
           this.onBufferingChange?.(false);
           throw err;
@@ -633,10 +591,8 @@ export class SrnDspPipeline {
     signal?: AbortSignal
   ): Promise<void> {
     const seq = ++this.loadSeq;
-    this.fallbackHandledSeq = -1;
     this.cancelCrossfade();
-    const host = this.extractHost(nextAudioUrl);
-    if (this.usingFallback || (host && this.noCorsHosts.has(host))) {
+    if (this.usingFallback) {
       await this.loadAndPlay(nextAudioUrl, true, signal);
       return;
     }
@@ -698,7 +654,6 @@ export class SrnDspPipeline {
       this.isCrossfadingState = false;
       if (signal?.aborted || seq !== this.loadSeq) return;
       if (nextAudioUrl.startsWith('http://') || nextAudioUrl.startsWith('https://')) {
-        if (host) this.noCorsHosts.add(host);
         await this.loadAndPlay(nextAudioUrl, true, signal);
       }
       return;
