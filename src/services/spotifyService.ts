@@ -578,31 +578,6 @@ export interface NativeSpotifyAuthPayload {
   userId?: string;
   displayName?: string;
   avatarUrl?: string;
-  likedTracks?: {
-    id: string;
-    title: string;
-    artist: string;
-    album?: string;
-    duration?: number;
-    coverUrl?: string;
-  }[];
-  playlists?: {
-    id: string;
-    name: string;
-    tracks: {
-      id: string;
-      title: string;
-      artist: string;
-      album?: string;
-      duration?: number;
-      coverUrl?: string;
-    }[];
-  }[];
-  followedArtists?: {
-    id: string;
-    name: string;
-    imageUrl?: string;
-  }[];
 }
 
 export function isNativeAndroidLoginAvailable(): boolean {
@@ -643,70 +618,4 @@ export function buildSpotifySessionFromNativePayload(
   };
   saveSpotifySession(session);
   return session;
-}
-
-function mapNativeSpotifyItem(
-  item: {
-    id: string;
-    title: string;
-    artist: string;
-    album?: string;
-    duration?: number;
-    coverUrl?: string;
-  },
-  idx: number
-): Track {
-  const dur = item.duration && item.duration > 20 ? item.duration : 210;
-  return {
-    id: item.id || `sp-web-${idx}-${Date.now()}`,
-    title: item.title || 'Spotify Track',
-    artist: item.artist || 'Spotify Artist',
-    album: item.album || 'Spotify',
-    genre: 'Spotify Import',
-    duration: dur,
-    bitrateKbps: 320,
-    sampleRate: 44100,
-    channels: 2,
-    fileSizeBytes: Math.round((320 * 1000 * dur) / 8),
-    format: 'SRN Auto-Match 320k',
-    coverUrl:
-      item.coverUrl || generateProceduralCover(item.title, item.artist, { label: 'SPOTIFY' }),
-    audioUrl: '',
-    rawLrc: '',
-    lyrics: [],
-    isBuiltIn: false,
-    cachedOffline: false,
-    addedAt: Date.now(),
-    sourceTier: 'ytmusic',
-    sourceLabel: 'Spotify Sync',
-  };
-}
-
-export function parseNativeSpotifyAuthPayload(payload: NativeSpotifyAuthPayload): {
-  session: SpotifySession;
-  likedTracks: Track[];
-  playlists: SpotifyImportedPlaylist[];
-  followedArtists: SpotifySyncedArtist[];
-} {
-  const session = buildSpotifySessionFromNativePayload(payload);
-  const likedTracks = (payload.likedTracks ?? [])
-    .filter((t) => Boolean(t?.title))
-    .map((t, i) => mapNativeSpotifyItem(t, i));
-  const playlists: SpotifyImportedPlaylist[] = (payload.playlists ?? [])
-    .map((pl) => ({
-      id: pl.id || `pl-sp-${Date.now()}`,
-      name: pl.name || 'Spotify Playlist',
-      tracks: (pl.tracks ?? [])
-        .filter((t) => Boolean(t?.title))
-        .map((t, i) => mapNativeSpotifyItem(t, i)),
-    }))
-    .filter((pl) => pl.tracks.length > 0);
-  const followedArtists: SpotifySyncedArtist[] = (payload.followedArtists ?? [])
-    .filter((a) => Boolean(a?.name))
-    .map((a, i) => ({
-      id: a.id || `sp-art-${i}`,
-      name: a.name,
-      imageUrl: a.imageUrl || '',
-    }));
-  return { session, likedTracks, playlists, followedArtists };
 }

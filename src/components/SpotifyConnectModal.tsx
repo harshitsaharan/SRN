@@ -194,11 +194,8 @@ export const SpotifyConnectModal: React.FC<SpotifyConnectModalProps> = ({
         ) : (
           <div className="space-y-4">
             <p className="text-xs text-white/75 leading-relaxed">
-              Sign in with your Spotify <strong>Email, Password, or 6-digit Email Code</strong> inside Spotify&rsquo;s login screen. All your Liked Songs, Playlists &amp; Followed Artists will sync directly into SRN.
+              Log in with your Spotify email or Google inside Spotify&rsquo;s official sign-in screen. All your Liked Songs, Playlists, Albums &amp; Followed Artists import automatically.
             </p>
-            <div className="px-3 py-2 rounded-xl bg-amber-500/12 border border-amber-400/25 text-[11px] text-amber-200/90 leading-snug">
-              Note: Use Email / Password / OTP on Spotify (Google Sign-In blocks in-app browsers for security).
-            </div>
 
             {error && (
               <div className="px-3 py-2 rounded-xl bg-rose-500/20 border border-rose-400/35 text-xs text-rose-200 font-semibold">
