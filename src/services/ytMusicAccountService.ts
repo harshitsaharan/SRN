@@ -589,3 +589,80 @@ export async function connectYtMusicQuick(listenerName?: string): Promise<{
     playlists,
   };
 }
+
+export interface NativeYtAuthPayload {
+  ok: boolean;
+  provider: string;
+  displayName?: string;
+  handle?: string;
+  avatarUrl?: string;
+  likedTracks?: { videoId: string; title: string; artist: string; coverUrl?: string; album?: string }[];
+  playlists?: {
+    id: string;
+    name: string;
+    tracks: { videoId: string; title: string; artist: string; coverUrl?: string; album?: string }[];
+  }[];
+  followedArtists?: { id: string; name: string; imageUrl?: string }[];
+}
+
+export function launchNativeYtLogin(): boolean {
+  const w = window as unknown as {
+    SrnNative?: { openNativeLogin?: (provider: string) => void };
+  };
+  if (w.SrnNative?.openNativeLogin) {
+    w.SrnNative.openNativeLogin('youtube');
+    return true;
+  }
+  return false;
+}
+
+export function parseNativeYtAuthPayload(payload: NativeYtAuthPayload): {
+  session: YtMusicSession;
+  likedTracks: Track[];
+  playlists: YtImportedPlaylist[];
+  followedArtists: YtSyncedArtist[];
+} {
+  const session: YtMusicSession = {
+    mode: 'channel',
+    displayName: payload.displayName || 'YouTube Music Account',
+    handle: payload.handle || undefined,
+    avatarUrl: payload.avatarUrl || undefined,
+    expiresAt: Date.now() + 90 * 24 * 60 * 60 * 1000,
+  };
+  saveYtSession(session);
+
+  const likedTracks: Track[] = (payload.likedTracks ?? [])
+    .filter((t) => Boolean(t.videoId && t.title))
+    .map((t) =>
+      mapYtItemToTrack(
+        t.videoId,
+        t.title,
+        t.artist,
+        t.coverUrl || '',
+        220,
+        t.album || 'Your Likes (YT Music)'
+      )
+    );
+
+  const playlists: YtImportedPlaylist[] = (payload.playlists ?? [])
+    .map((pl) => ({
+      id: pl.id || `pl-yt-${Date.now()}`,
+      name: pl.name || 'YouTube Music Playlist',
+      tracks: (pl.tracks ?? [])
+        .filter((t) => Boolean(t.videoId && t.title))
+        .map((t) =>
+          mapYtItemToTrack(t.videoId, t.title, t.artist, t.coverUrl || '', 220, pl.name)
+        ),
+    }))
+    .filter((pl) => pl.tracks.length > 0);
+
+  const followedArtists: YtSyncedArtist[] = (payload.followedArtists ?? [])
+    .filter((a) => Boolean(a.name))
+    .map((a, idx) => ({
+      id: a.id || `yt-art-${idx}`,
+      name: a.name,
+      imageUrl: a.imageUrl || '',
+    }));
+
+  return { session, likedTracks, playlists, followedArtists };
+}

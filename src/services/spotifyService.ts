@@ -280,8 +280,8 @@ export async function syncSpotifyAccountLibrary(
     fetch('https://api.spotify.com/v1/me/following?type=artist&limit=50', { headers }),
   ]);
 
-  if (savedRes.status === 401 || playlistsRes.status === 401) {
-    throw new Error('Spotify session expired — please reconnect your Spotify account.');
+  if (savedRes.status === 401 && playlistsRes.status === 401) {
+    throw new Error('Spotify session expired — please sign in again.');
   }
 
   const likedTracks: Track[] = [];
@@ -569,4 +569,53 @@ export async function connectSpotifyDirect(listenerName?: string): Promise<{
   }
 
   return { session, likedTracks, playlists };
+}
+
+export interface NativeSpotifyAuthPayload {
+  ok: boolean;
+  provider: string;
+  accessToken: string;
+  userId?: string;
+  displayName?: string;
+  avatarUrl?: string;
+}
+
+export function isNativeAndroidLoginAvailable(): boolean {
+  const w = window as unknown as {
+    SrnNative?: { openNativeLogin?: (provider: string) => void };
+  };
+  return typeof window !== 'undefined' && Boolean(w.SrnNative?.openNativeLogin);
+}
+
+export function launchNativeSpotifyLogin(): boolean {
+  const w = window as unknown as {
+    SrnNative?: { openNativeLogin?: (provider: string) => void };
+  };
+  if (w.SrnNative?.openNativeLogin) {
+    w.SrnNative.openNativeLogin('spotify');
+    return true;
+  }
+  return false;
+}
+
+export function clearNativeAuthCookies(provider: 'spotify' | 'youtube'): void {
+  const w = window as unknown as {
+    SrnNative?: { clearNativeCookies?: (provider: string) => void };
+  };
+  w.SrnNative?.clearNativeCookies?.(provider);
+}
+
+export function buildSpotifySessionFromNativePayload(
+  payload: NativeSpotifyAuthPayload
+): SpotifySession {
+  const session: SpotifySession = {
+    accessToken: payload.accessToken,
+    expiresAt: Date.now() + 55 * 60 * 1000,
+    clientId: 'native-web-login',
+    userId: payload.userId || 'spotify-user',
+    displayName: payload.displayName || 'Spotify Account',
+    avatarUrl: payload.avatarUrl || undefined,
+  };
+  saveSpotifySession(session);
+  return session;
 }

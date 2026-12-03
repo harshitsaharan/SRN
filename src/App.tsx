@@ -40,20 +40,24 @@ import { YtMusicView } from './components/YtMusicView';
 import { fetchRealLyricsForTrack } from './services/lyricsService';
 import { submitListenBrainz } from './services/listenBrainz';
 import {
+  NativeSpotifyAuthPayload,
   SpotifyImportedPlaylist,
   SpotifySession,
   SpotifySyncedArtist,
+  buildSpotifySessionFromNativePayload,
   completeSpotifyPkceCallbackIfPresent,
   loadSpotifySession,
   saveSpotifySession,
   syncSpotifyAccountLibrary,
 } from './services/spotifyService';
 import {
+  NativeYtAuthPayload,
   YtImportedPlaylist,
   YtMusicSession,
   YtSyncedArtist,
   completeYtPkceCallbackIfPresent,
   loadYtSession,
+  parseNativeYtAuthPayload,
   saveYtSession,
   syncYtAccountLibrary,
 } from './services/ytMusicAccountService';
@@ -1914,16 +1918,6 @@ export function App() {
     [showToast, updateSettings]
   );
 
-  const handleSpotifyImportComplete = useCallback(
-    (playlistName: string, importedTracks: Track[]) => {
-      if (importedTracks.length === 0) return;
-      mergeSyncedCatalogContent('Spotify', [], [
-        { id: `pl-sp-url-${safeUuid()}`, name: playlistName, tracks: importedTracks },
-      ]);
-    },
-    [mergeSyncedCatalogContent]
-  );
-
   const handleSpotifyAccountSyncComplete = useCallback(
     (
       likedTracks: Track[],
@@ -1936,16 +1930,6 @@ export function App() {
         setSpotifySession(nextSession);
       }
       mergeSyncedCatalogContent('Spotify', likedTracks, importedPlaylists, syncedArtists);
-    },
-    [mergeSyncedCatalogContent]
-  );
-
-  const handleYtImportComplete = useCallback(
-    (playlistName: string, importedTracks: Track[]) => {
-      if (importedTracks.length === 0) return;
-      mergeSyncedCatalogContent('YouTube Music', [], [
-        { id: `pl-yt-url-${safeUuid()}`, name: playlistName, tracks: importedTracks },
-      ]);
     },
     [mergeSyncedCatalogContent]
   );
@@ -1965,6 +1949,67 @@ export function App() {
     },
     [mergeSyncedCatalogContent]
   );
+
+  // Receive real native Android WebView login results (Spotify & YouTube Music)
+  useEffect(() => {
+    const win = window as unknown as {
+      __srnNativeAuthResult?: (provider: string, jsonPayload: string) => void;
+      __srnNativeAuthCancelled?: (provider: string) => void;
+    };
+
+    win.__srnNativeAuthResult = (provider: string, jsonPayload: string) => {
+      try {
+        const parsed = JSON.parse(jsonPayload) as Record<string, unknown>;
+        if (provider === 'spotify' && parsed?.accessToken) {
+          const sess = buildSpotifySessionFromNativePayload(
+            parsed as unknown as NativeSpotifyAuthPayload
+          );
+          setSpotifySession(sess);
+          handleChangeCatalogueFeed('spotify');
+          void syncSpotifyAccountLibrary(sess)
+            .then((res) => {
+              handleSpotifyAccountSyncComplete(
+                res.likedTracks,
+                res.playlists,
+                sess,
+                res.followedArtists
+              );
+            })
+            .catch(() => {
+              showToast(`Signed in to Spotify as ${sess.displayName}`);
+            });
+        } else if (provider === 'youtube') {
+          const parsedYt = parseNativeYtAuthPayload(
+            parsed as unknown as NativeYtAuthPayload
+          );
+          setYtHubConnected(true);
+          try {
+            localStorage.setItem('srn_yt_connected', 'true');
+          } catch {}
+          handleYtAccountSyncComplete(
+            parsedYt.likedTracks,
+            parsedYt.playlists,
+            parsedYt.session,
+            parsedYt.followedArtists
+          );
+        }
+      } catch {
+        showToast('Could not read account data — please try signing in again');
+      }
+    };
+
+    win.__srnNativeAuthCancelled = () => {};
+
+    return () => {
+      delete win.__srnNativeAuthResult;
+      delete win.__srnNativeAuthCancelled;
+    };
+  }, [
+    handleChangeCatalogueFeed,
+    handleSpotifyAccountSyncComplete,
+    handleYtAccountSyncComplete,
+    showToast,
+  ]);
 
   // Handle Spotify & Google/YT Music OAuth PKCE callbacks on app boot
   useEffect(() => {
@@ -3688,25 +3733,23 @@ export function App() {
         onDownloadTrack={handleDownloadSong}
       />
 
-      {/* Full Spotify Account Connect, Playlist Import & Quick Sync Modal */}
+      {/* Direct Spotify Account Connect & Library Sync Modal */}
       <SpotifyConnectModal
         isOpen={spotifyModalOpen}
         session={spotifySession}
         listenerName={userProfile.name}
         onClose={() => setSpotifyModalOpen(false)}
         onDisconnect={handleDisconnectSpotify}
-        onImportComplete={handleSpotifyImportComplete}
         onAccountSyncComplete={handleSpotifyAccountSyncComplete}
       />
 
-      {/* Full YouTube Music Account Connect, @Handle / Playlist Import & Quick Sync Modal */}
+      {/* Direct YouTube Music Account Connect & Library Sync Modal */}
       <YtMusicConnectModal
         isOpen={ytConnectModalOpen}
         session={ytAccountSession}
         listenerName={userProfile.name}
         onClose={() => setYtConnectModalOpen(false)}
         onDisconnect={handleDisconnectYtAccount}
-        onImportComplete={handleYtImportComplete}
         onAccountSyncComplete={handleYtAccountSyncComplete}
       />
     </div>
