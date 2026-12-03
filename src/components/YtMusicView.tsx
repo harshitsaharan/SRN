@@ -10,6 +10,8 @@ import {
   Search,
   Shuffle,
   User,
+  UserCheck,
+  UserPlus,
   X,
 } from 'lucide-react';
 import {
@@ -18,16 +20,19 @@ import {
   searchOnlineCatalogPage,
 } from '../services/ytMusicCatalog';
 import { AppSettings, Track } from '../types/music';
+import { FollowedArtist, isArtistFollowed } from '../storage/followedArtists';
 import { formatTime } from '../utils/lrcParser';
 
 interface YtMusicViewProps {
   currentTrackId: string | null;
   favoriteIds: string[];
+  followedArtists?: FollowedArtist[];
   settings: AppSettings;
   onPlayOnlineTrack: (track: Track, contextTracks?: Track[]) => void;
   onShuffleOnlineTracks: (tracks: Track[]) => void;
   onAddOnlineTrackToQueue: (track: Track) => void;
   onToggleLike: (trackId: string) => void;
+  onToggleFollowArtist?: (artist: { id?: string; name: string; imageUrl?: string; token?: string }) => void;
   onOpenTrackMenu?: (track: Track) => void;
   registerBackHandler?: (fn: (() => boolean) | null) => void;
 }
@@ -44,11 +49,13 @@ const QUICK_CHIPS = [
 export const YtMusicView: React.FC<YtMusicViewProps> = React.memo(({
   currentTrackId,
   favoriteIds,
+  followedArtists = [],
   settings,
   onPlayOnlineTrack,
   onShuffleOnlineTracks,
   onAddOnlineTrackToQueue,
   onToggleLike,
+  onToggleFollowArtist,
   onOpenTrackMenu,
   registerBackHandler,
 }) => {
@@ -79,6 +86,9 @@ export const YtMusicView: React.FC<YtMusicViewProps> = React.memo(({
   }, [selectedArtist, registerBackHandler]);
 
   const isLight = settings.theme === 'light';
+  const isSelectedArtistFollowed = selectedArtist
+    ? isArtistFollowed(followedArtists, selectedArtist.name)
+    : false;
   const muted = isLight ? 'text-zinc-500' : 'text-zinc-400';
   const cardBg = isLight
     ? 'bg-white/85 border-black/10 hover:bg-white'
@@ -235,13 +245,34 @@ export const YtMusicView: React.FC<YtMusicViewProps> = React.memo(({
               </p>
             </div>
           </div>
-          <button
-            onClick={() => setSelectedArtist(null)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-500/15 hover:bg-zinc-500/25 text-xs font-semibold transition"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            Back to Search Results
-          </button>
+          <div className="flex items-center gap-2">
+            {onToggleFollowArtist && (
+              <button
+                type="button"
+                onClick={() => onToggleFollowArtist(selectedArtist)}
+                aria-pressed={isSelectedArtistFollowed}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition ${
+                  isSelectedArtistFollowed
+                    ? 'bg-white text-black'
+                    : 'bg-[var(--ink-primary)] text-[var(--ink-on-primary)]'
+                }`}
+              >
+                {isSelectedArtistFollowed ? (
+                  <UserCheck className="w-3.5 h-3.5" />
+                ) : (
+                  <UserPlus className="w-3.5 h-3.5" />
+                )}
+                {isSelectedArtistFollowed ? 'Following' : 'Follow'}
+              </button>
+            )}
+            <button
+              onClick={() => setSelectedArtist(null)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-500/15 hover:bg-zinc-500/25 text-xs font-semibold transition"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Back to Search Results
+            </button>
+          </div>
         </div>
       ) : (
         artists.length > 0 && (

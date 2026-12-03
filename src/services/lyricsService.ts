@@ -197,7 +197,7 @@ export async function fetchRealLyricsForTrack(
           rawLrc,
           lyrics,
           synced: false,
-          source: 'JioSaavn Lyrics',
+          source: 'Online lyrics',
         };
         lyricsCache.set(track.id, resolved);
         return resolved;

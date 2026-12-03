@@ -38,6 +38,7 @@ import { SignalTelemetryModal } from './components/SignalTelemetryModal';
 import { SleepTimerModal } from './components/SleepTimerModal';
 import { SrnLogo } from './components/SrnLogo';
 import { TrackActionModal } from './components/TrackActionModal';
+import { UserProfileDashboard } from './components/UserProfileDashboard';
 import {
   deleteProfileFromRegistry,
   loadSavedProfiles,
@@ -242,6 +243,7 @@ export function App() {
     profileBootstrap.requiresSetup ? null : profileBootstrap.currentProfile
   );
   const [profileActionError, setProfileActionError] = useState('');
+  const [profileDashboardOpen, setProfileDashboardOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [accountMenuView, setAccountMenuView] = useState<'main' | 'catalogue'>('main');
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -2336,6 +2338,10 @@ export function App() {
       setAccountMenuOpen(false);
       return true;
     }
+    if (profileDashboardOpen) {
+      setProfileDashboardOpen(false);
+      return true;
+    }
     if (profileModalOpen || profileSetupRequired) {
       if (!profileSetupRequired) {
         setProfileModalOpen(false);
@@ -2389,6 +2395,7 @@ export function App() {
     navHistory,
     nowPlayingOpen,
     profileModalOpen,
+    profileDashboardOpen,
     profileSetupRequired,
     queueDrawerOpen,
     sleepModalOpen,
@@ -2957,6 +2964,41 @@ export function App() {
         </div>
       )}
 
+      {profileDashboardOpen && (
+        <UserProfileDashboard
+          profile={userProfile}
+          theme={settings.theme}
+          followedArtists={followedArtists}
+          favoriteTracks={favoriteIds.map((id) => tracksById[id]).filter((track): track is Track => Boolean(track))}
+          favoriteCount={favoriteIds.length}
+          recentTracks={recentIds.map((id) => tracksById[id]).filter((track): track is Track => Boolean(track))}
+          playlists={playlists}
+          totalPlays={Object.values(flowStats).reduce((total, stats) => total + (stats.plays || 0), 0)}
+          totalListeningSeconds={Object.values(flowStats).reduce(
+            (total, stats) => total + (stats.totalSecondsListened || 0),
+            0
+          )}
+          onClose={() => setProfileDashboardOpen(false)}
+          onEditProfile={() => {
+            setProfileDashboardOpen(false);
+            openEditLocalProfile(userProfile);
+          }}
+          onToggleFollowArtist={handleToggleFollowArtist}
+          onOpenLibrary={() => {
+            setProfileDashboardOpen(false);
+            navigateTab('library');
+          }}
+          onOpenExplore={() => {
+            setProfileDashboardOpen(false);
+            navigateTab('ytmusic');
+          }}
+          onPlayTrack={(track, contextTracks) => {
+            if (track.isBuiltIn) handlePlayTrack(track.id);
+            else handlePlayOnlineTrack(track, contextTracks);
+          }}
+        />
+      )}
+
       {/* Left Sidebar (Desktop) */}
       <aside
         className={`hidden lg:flex relative z-20 w-64 h-screen sticky top-0 border-r backdrop-blur-md flex-col justify-between p-4 shrink-0 ${sidebarBg}`}
@@ -2966,9 +3008,9 @@ export function App() {
           <div className="flex items-center justify-between gap-2">
             <button
               type="button"
-              onClick={() => openEditLocalProfile(userProfile)}
+              onClick={() => setProfileDashboardOpen(true)}
               className="flex items-center gap-2.5 text-left group srn-card-interactive"
-              title="Open SRN Pass Studio"
+              title="Open My Profile"
             >
               <SrnLogo size={38} animated playing={isPlaying} className="shrink-0 drop-shadow-lg" />
               <div>
@@ -3267,6 +3309,16 @@ export function App() {
 
                 <div className="space-y-0.5 border-t border-white/10 pt-1 text-xs font-semibold">
                   <button
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      setProfileDashboardOpen(true);
+                    }}
+                    className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
+                  >
+                    <User className="w-4 h-4 opacity-85" />
+                    <span>My Profile</span>
+                  </button>
+                  <button
                     onClick={() => openEditLocalProfile(userProfile)}
                     className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
                   >
@@ -3369,7 +3421,7 @@ export function App() {
                     <div className="space-y-0.5">
                       <div className="text-xs font-extrabold">Worldwide All Music</div>
                       <div className="text-[11px] text-white/55 leading-snug">
-                        Full-length songs across YouTube Music, Piped, JioSaavn &amp; Audius in every language.
+                        Full-length songs across worldwide music catalogs in every language.
                       </div>
                     </div>
                     {catalogueMode === 'worldwide' && (
@@ -3451,11 +3503,13 @@ export function App() {
             <YtMusicView
               currentTrackId={currentTrack?.id ?? null}
               favoriteIds={favoriteIds}
+              followedArtists={followedArtists}
               settings={settings}
               onPlayOnlineTrack={handlePlayOnlineTrack}
               onShuffleOnlineTracks={handleShuffleOnlineTracks}
               onAddOnlineTrackToQueue={handleAddOnlineTrackToQueue}
               onToggleLike={handleToggleLike}
+              onToggleFollowArtist={handleToggleFollowArtist}
               onOpenTrackMenu={setActionModalTrack}
               registerBackHandler={registerSubViewBack}
             />

@@ -63,7 +63,7 @@ export const ArtistProfilePanel: React.FC<ArtistProfilePanelProps> = ({
         </div>
       ) : error || !details ? (
         <div className="flex items-center justify-between gap-3 text-xs">
-          <span className={quiet}>Artist biography and follower data are unavailable from JioSaavn right now.</span>
+          <span className={quiet}>Artist details are unavailable right now.</span>
           <button
             type="button"
             onClick={() => setRetry((value) => value + 1)}
@@ -77,7 +77,7 @@ export const ArtistProfilePanel: React.FC<ArtistProfilePanelProps> = ({
         <>
           <div className="grid grid-cols-2 gap-2.5">
             <div className={`rounded-2xl p-3 ${statCard}`}>
-              <div className={`text-[10px] font-bold uppercase tracking-wider ${quiet}`}>Saavn fans</div>
+              <div className={`text-[10px] font-bold uppercase tracking-wider ${quiet}`}>Fans</div>
               <div className="mt-1 text-lg font-black">
                 {details.followers === undefined ? '—' : formatCount(details.followers)}
               </div>
@@ -113,7 +113,7 @@ export const ArtistProfilePanel: React.FC<ArtistProfilePanelProps> = ({
             )}
           </div>
           <div className={`text-[10px] ${quiet}`}>
-            Profile and fan count from JioSaavn · plays count this device’s listening history
+            Your plays are counted from this device’s listening history.
           </div>
         </>
       )}
