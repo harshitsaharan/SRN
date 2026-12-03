@@ -5,6 +5,12 @@ interface SrnNativeBridge {
   downloadTrack?: (url: string, fileName: string, title: string) => boolean;
 }
 
+interface DownloadOptions {
+  signal?: AbortSignal;
+}
+
+const WEB_DOWNLOAD_TIMEOUT_MS = 60_000;
+
 function inferAudioExtension(track: Track, resolvedUrl: string): string {
   const fmt = (track.format || '').toLowerCase();
   const cleanUrl = resolvedUrl.split('?')[0].toLowerCase();
@@ -47,7 +53,14 @@ function triggerBrowserAnchorDownload(href: string, fileName: string, openBlankF
  * - On Android APK: invokes native DownloadManager to save into Downloads/SRN/ with system notification.
  * - On Web Browser: fetches audio blob and triggers browser file download into Downloads.
  */
-export async function downloadSongToDevice(track: Track): Promise<{ ok: boolean; message: string }> {
+export async function downloadSongToDevice(
+  track: Track,
+  options: DownloadOptions = {}
+): Promise<{ ok: boolean; message: string }> {
+  if (options.signal?.aborted) {
+    return { ok: false, message: 'Download cancelled' };
+  }
+
   let url = track.audioUrl;
   if (!url && track.isBuiltIn) {
     const synth = ensureDemoTrackAudioUrl(track.id);
@@ -90,8 +103,13 @@ export async function downloadSongToDevice(track: Track): Promise<{ ok: boolean;
   }
 
   // 3. Standard browser fetch -> Blob -> File Save
+  const controller = new AbortController();
+  const abortFromCaller = () => controller.abort();
+  const timeoutId = window.setTimeout(() => controller.abort(), WEB_DOWNLOAD_TIMEOUT_MS);
+  options.signal?.addEventListener('abort', abortFromCaller, { once: true });
+
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: controller.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const blob = await res.blob();
     const objectUrl = URL.createObjectURL(blob);
@@ -102,11 +120,20 @@ export async function downloadSongToDevice(track: Track): Promise<{ ok: boolean;
       message: `Downloaded "${fileName}" to your device`,
     };
   } catch {
+    if (options.signal?.aborted) {
+      return { ok: false, message: 'Download cancelled' };
+    }
+    if (controller.signal.aborted) {
+      return { ok: false, message: 'Download timed out after 60 seconds' };
+    }
     // Final CORS-safe fallback anchor
     triggerBrowserAnchorDownload(url, fileName, true);
     return {
       ok: true,
       message: `Opening "${fileName}" download in browser`,
     };
+  } finally {
+    window.clearTimeout(timeoutId);
+    options.signal?.removeEventListener('abort', abortFromCaller);
   }
 }

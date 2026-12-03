@@ -176,6 +176,7 @@ export function App() {
   const [downloadManagerOpen, setDownloadManagerOpen] = useState(false);
   const [downloadJobs, setDownloadJobs] = useState<DownloadJob[]>([]);
   const downloadBatchBusyRef = useRef(false);
+  const downloadBatchAbortRef = useRef<AbortController | null>(null);
   const [spotifyModalOpen, setSpotifyModalOpen] = useState(false);
   const [spotifySession, setSpotifySession] = useState<SpotifySession | null>(() => loadSpotifySession());
   const [onlineTracksMap, setOnlineTracksMap] = useState<Record<string, Track>>(() =>
@@ -2245,8 +2246,12 @@ export function App() {
   const handleDownloadSong = useCallback(
     async (track: Track) => {
       showToast(`Preparing download for "${track.title}"...`);
-      const res = await downloadSongToDevice(track);
-      showToast(res.message);
+      try {
+        const res = await downloadSongToDevice(track);
+        showToast(res.message);
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : 'Could not start the download');
+      }
     },
     [showToast]
   );
@@ -2271,20 +2276,40 @@ export function App() {
     }));
     setDownloadJobs(jobs);
     downloadBatchBusyRef.current = true;
+    const controller = new AbortController();
+    downloadBatchAbortRef.current = controller;
 
     try {
       for (let index = 0; index < batch.length; index += 1) {
         const track = batch[index];
         const jobId = jobs[index].id;
+        if (controller.signal.aborted) {
+          setDownloadJobs((current) =>
+            current.map((job) =>
+              job.status === 'queued'
+                ? { ...job, status: 'cancelled', message: 'Cancelled before starting' }
+                : job
+            )
+          );
+          break;
+        }
         setDownloadJobs((current) =>
           current.map((job) => (job.id === jobId ? { ...job, status: 'downloading' } : job))
         );
         try {
-          const result = await downloadSongToDevice(track);
+          const result = await downloadSongToDevice(track, { signal: controller.signal });
           setDownloadJobs((current) =>
             current.map((job) =>
               job.id === jobId
-                ? { ...job, status: result.ok ? 'started' : 'failed', message: result.message }
+                ? {
+                    ...job,
+                    status: controller.signal.aborted
+                      ? 'cancelled'
+                      : result.ok
+                        ? 'started'
+                        : 'failed',
+                    message: result.message,
+                  }
                 : job
             )
           );
@@ -2299,8 +2324,13 @@ export function App() {
       }
     } finally {
       downloadBatchBusyRef.current = false;
+      if (downloadBatchAbortRef.current === controller) downloadBatchAbortRef.current = null;
     }
   }, [currentIndex, queueIds, showToast, tracksById]);
+
+  const handleCancelDownloadBatch = useCallback(() => {
+    downloadBatchAbortRef.current?.abort();
+  }, []);
 
   const handleGoBack = useCallback((): boolean => {
     if (actionModalTrack) {
@@ -3778,6 +3808,7 @@ export function App() {
         jobs={downloadJobs}
         onClose={() => setDownloadManagerOpen(false)}
         onClear={() => setDownloadJobs([])}
+        onCancel={handleCancelDownloadBatch}
       />
 
       {/* 1-Click Spotify Connect & Mix Sync Modal */}

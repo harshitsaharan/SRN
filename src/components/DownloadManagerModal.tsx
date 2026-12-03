@@ -5,7 +5,7 @@ export interface DownloadJob {
   id: string;
   title: string;
   artist: string;
-  status: 'queued' | 'downloading' | 'started' | 'failed';
+  status: 'queued' | 'downloading' | 'started' | 'failed' | 'cancelled';
   message?: string;
 }
 
@@ -14,6 +14,7 @@ interface DownloadManagerModalProps {
   jobs: DownloadJob[];
   onClose: () => void;
   onClear: () => void;
+  onCancel: () => void;
 }
 
 const STATUS_LABELS: Record<DownloadJob['status'], string> = {
@@ -21,6 +22,7 @@ const STATUS_LABELS: Record<DownloadJob['status'], string> = {
   downloading: 'Preparing',
   started: 'Started',
   failed: 'Failed',
+  cancelled: 'Cancelled',
 };
 
 export const DownloadManagerModal: React.FC<DownloadManagerModalProps> = ({
@@ -28,11 +30,13 @@ export const DownloadManagerModal: React.FC<DownloadManagerModalProps> = ({
   jobs,
   onClose,
   onClear,
+  onCancel,
 }) => {
   if (!isOpen) return null;
 
-  const completedCount = jobs.filter((job) => job.status === 'started').length;
+  const startedCount = jobs.filter((job) => job.status === 'started').length;
   const failedCount = jobs.filter((job) => job.status === 'failed').length;
+  const cancelledCount = jobs.filter((job) => job.status === 'cancelled').length;
   const busy = jobs.some((job) => job.status === 'queued' || job.status === 'downloading');
 
   return (
@@ -54,7 +58,8 @@ export const DownloadManagerModal: React.FC<DownloadManagerModalProps> = ({
           <div className="min-w-0 flex-1">
             <h2 id="download-manager-title" className="text-base font-extrabold">Download manager</h2>
             <p className="text-xs text-white/55">
-              {completedCount} sent to device{failedCount ? ` · ${failedCount} failed` : ''}
+              {startedCount} started{failedCount ? ` · ${failedCount} failed` : ''}
+              {cancelledCount ? ` · ${cancelledCount} cancelled` : ''}
               {busy ? ' · Preparing downloads' : ''}
             </p>
           </div>
@@ -96,13 +101,23 @@ export const DownloadManagerModal: React.FC<DownloadManagerModalProps> = ({
           >
             Clear history
           </button>
-          <button
-            onClick={onClose}
-            className="rounded-full px-5 py-2 text-xs font-bold"
-            style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
-          >
-            Done
-          </button>
+          <div className="flex gap-2">
+            {busy && (
+              <button
+                onClick={onCancel}
+                className="rounded-full px-4 py-2 text-xs font-bold text-rose-300 hover:bg-rose-400/10"
+              >
+                Cancel remaining
+              </button>
+            )}
+            <button
+              onClick={onClose}
+              className="rounded-full px-5 py-2 text-xs font-bold"
+              style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
+            >
+              Done
+            </button>
+          </div>
         </footer>
       </section>
     </div>
