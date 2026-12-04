@@ -3301,7 +3301,7 @@ export function App() {
                   setAccountMenuView('main');
                   setAccountMenuOpen((v) => !v);
                 }}
-                className="w-10 h-10 rounded-full liquid-glass-pill font-black text-xs flex items-center justify-center shrink-0 active:scale-95 transition relative"
+                className="w-9 h-9 rounded-full bg-white/[0.08] font-black text-xs flex items-center justify-center shrink-0 active:scale-95 transition relative"
                 title="Account & Settings"
                 aria-label="Account and Settings"
               >
@@ -3312,24 +3312,18 @@ export function App() {
                 )}
               </button>
             </div>
-            <h1 className="text-[32px] leading-none font-black tracking-tight">
-              {(() => {
-                const h = new Date().getHours();
-                return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
-              })()}
+            <h1 className="text-[30px] leading-none font-black tracking-tight">
+              {userProfile.name !== 'Listener' ? userProfile.name : 'Your music'}
             </h1>
           </div>
         ) : (
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="flex items-center gap-2.5 min-w-0">
-                <SrnLogo size={28} animated playing={isPlaying} className="shrink-0" />
-                <h1 className="text-[26px] sm:text-[28px] leading-none font-black tracking-tight truncate">
+                <SrnLogo size={24} animated playing={isPlaying} className="shrink-0" />
+                <h1 className="text-[24px] sm:text-[26px] leading-none font-black tracking-tight truncate">
                   {activeTab === 'home'
-                    ? (() => {
-                        const h = new Date().getHours();
-                        return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
-                      })()
+                    ? (userProfile.name !== 'Listener' ? userProfile.name : 'Your music')
                     : navItems.find((n) => n.id === activeTab)?.label ?? 'Home'}
                 </h1>
               </div>
@@ -3340,7 +3334,7 @@ export function App() {
                 setAccountMenuView('main');
                 setAccountMenuOpen((v) => !v);
               }}
-              className="w-10 h-10 rounded-full liquid-glass-pill font-black text-xs flex items-center justify-center shrink-0 active:scale-95 transition relative"
+              className="w-9 h-9 rounded-full bg-white/[0.08] font-black text-xs flex items-center justify-center shrink-0 active:scale-95 transition relative"
               title="Account & Settings"
               aria-label="Account and Settings"
             >
@@ -3762,7 +3756,7 @@ export function App() {
       {activeTab !== 'search' && (
         <div className="lg:hidden fixed bottom-0 left-3 right-3 z-30 flex items-end gap-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] srn-gpu">
           <nav
-            className="grid h-[62px] min-w-0 flex-1 grid-cols-4 items-center gap-0.5 rounded-full border border-white/10 bg-gradient-to-b from-zinc-800/95 to-zinc-950/95 px-1.5 shadow-2xl backdrop-blur-xl"
+            className="grid h-[58px] min-w-0 flex-1 grid-cols-4 items-center gap-0.5 rounded-full border border-white/10 bg-gradient-to-b from-zinc-800/95 to-zinc-950/95 px-1.5 shadow-2xl backdrop-blur-xl"
             aria-label="Mobile Navigation"
           >
             {navItems
@@ -3775,11 +3769,11 @@ export function App() {
                     key={item.id}
                     onClick={() => navigateTab(item.id)}
                     aria-current={active ? 'page' : undefined}
-                    className={`h-12 min-w-0 rounded-full flex flex-col items-center justify-center gap-0.5 text-[9px] font-semibold transition active:scale-95 ${
+                    className={`h-[50px] min-w-0 rounded-full flex flex-col items-center justify-center gap-0.5 text-[9px] font-semibold transition active:scale-95 ${
                       active ? 'text-white' : 'text-white/55 hover:text-white/90'
                     }`}
                   >
-                    <Icon className={`h-[19px] w-[19px] ${active ? 'stroke-[2.4]' : 'stroke-[1.7]'}`} />
+                    <Icon className={`h-[17px] w-[17px] ${active ? 'stroke-[2.2]' : 'stroke-[1.7]'}`} />
                     <span className="max-w-full truncate">{item.shortLabel}</span>
                   </button>
                 );
@@ -3788,10 +3782,10 @@ export function App() {
 
           <button
             onClick={() => navigateTab('search')}
-            className="grid h-[62px] w-[62px] shrink-0 place-items-center rounded-full border border-white/10 bg-gradient-to-b from-zinc-800/95 to-zinc-950/95 text-white shadow-2xl backdrop-blur-xl active:scale-95"
+            className="grid h-[58px] w-[58px] shrink-0 place-items-center rounded-full border border-white/10 bg-gradient-to-b from-zinc-800/95 to-zinc-950/95 text-white shadow-2xl backdrop-blur-xl active:scale-95"
             aria-label="Search"
           >
-            <Search className="h-6 w-6 stroke-[2.2]" />
+            <Search className="h-[22px] w-[22px] stroke-[2.2]" />
           </button>
         </div>
       )}

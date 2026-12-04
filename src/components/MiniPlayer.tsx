@@ -50,7 +50,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
         <div className="flex items-center gap-2.5 px-2.5 py-2 pr-3">
           <button
             onClick={onTogglePlay}
-            className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white text-black shadow-md transition active:scale-90"
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white text-black shadow-md transition active:scale-90"
             aria-label={isPlaying ? 'Pause' : 'Play'}
           >
             {isBuffering ? (
@@ -90,7 +90,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
 
           <button
             onClick={onNext}
-            className="grid h-9 w-8 shrink-0 place-items-center rounded-full text-white/75 transition hover:bg-white/10 hover:text-white active:scale-90"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-white/75 transition hover:bg-white/10 hover:text-white active:scale-90"
             aria-label="Next track"
           >
             <FastForward className="h-4 w-4 fill-current" />
@@ -98,7 +98,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
 
           <button
             onClick={() => onToggleLike(track.id)}
-            className="grid h-10 w-10 shrink-0 place-items-center rounded-full transition hover:bg-white/10 active:scale-90"
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-full transition hover:bg-white/10 active:scale-90"
             aria-label={isLiked ? `Unlike ${track.title}` : `Like ${track.title}`}
             aria-pressed={isLiked}
           >
