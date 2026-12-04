@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { FollowedArtist, isArtistFollowed } from '../storage/followedArtists';
+import { fetchCollectionCoverArt } from '../services/ytMusicCatalog';
 import { AppSettings, CustomFolder, Playlist, Track } from '../types/music';
 import { formatTime } from '../utils/lrcParser';
 
@@ -97,9 +98,31 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   const [renameDraft, setRenameDraft] = useState('');
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
   const [pickerTrackId, setPickerTrackId] = useState<string | null>(null);
+  const [playlistCovers, setPlaylistCovers] = useState<Record<string, string>>({});
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (playlists.length === 0) return;
+    const controller = new AbortController();
+    void Promise.all(
+      playlists.map(async (pl) => {
+        const url = await fetchCollectionCoverArt(pl.name, controller.signal).catch(() => '');
+        return { id: pl.id, url };
+      })
+    ).then((entries) => {
+      if (controller.signal.aborted) return;
+      const next: Record<string, string> = {};
+      for (const { id, url } of entries) {
+        if (url) next[id] = url;
+      }
+      if (Object.keys(next).length > 0) {
+        setPlaylistCovers((prev) => ({ ...prev, ...next }));
+      }
+    });
+    return () => controller.abort();
+  }, [playlists]);
 
   const isLight = settings.theme === 'light';
   const muted = isLight ? 'text-zinc-500' : 'text-zinc-400';
@@ -335,12 +358,12 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     return (
       <div className="space-y-4 srn-fade-in">
         <div className="rounded-3xl p-5 flex flex-wrap items-center justify-between gap-4 bg-gradient-to-br from-indigo-600/35 via-purple-600/25 to-black border border-white/15">
-          <div className="flex items-center gap-4">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-indigo-400 via-purple-500 to-fuchsia-500 flex items-center justify-center shadow-lg">
-              <ThumbsUp className="w-8 h-8 text-white fill-white" />
+          <div className="flex items-center gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-400 via-purple-500 to-fuchsia-500 flex items-center justify-center shadow-lg">
+              <ThumbsUp className="w-5 h-5 text-white fill-white" />
             </div>
             <div>
-              <h2 className="text-xl font-black">Liked Music</h2>
+              <h2 className="text-lg font-black">Liked Music</h2>
               <p className={`text-xs ${muted}`}>Auto playlist • {favoriteTracks.length} songs</p>
             </div>
           </div>
@@ -376,77 +399,109 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
       .map((id) => tracksById[id])
       .filter((t): t is Track => Boolean(t));
     const resolvedIds = resolvedTracks.map((t) => t.id);
+    const playlistHeroCover =
+      playlistCovers[activeOpenedPlaylist.id] ||
+      resolvedTracks.find((t) => t.coverUrl && !t.coverUrl.startsWith('data:image/svg+xml'))?.coverUrl ||
+      '';
 
     return (
       <div className="space-y-4 srn-fade-in">
-        <div className={`rounded-3xl border p-5 flex flex-wrap items-center justify-between gap-4 ${cardBg}`}>
-          <div className="min-w-0 flex-1">
-            {renamingId === activeOpenedPlaylist.id ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (renameDraft.trim()) onRenamePlaylist(activeOpenedPlaylist.id, renameDraft.trim());
-                  setRenamingId(null);
-                }}
-                className="flex gap-2"
-              >
-                <input
-                  type="text"
-                  value={renameDraft}
-                  onChange={(e) => setRenameDraft(e.target.value)}
-                  autoFocus
-                  className="px-3 py-1.5 rounded-xl bg-black/40 border border-white/25 text-sm font-bold outline-none"
-                />
-                <button type="submit" className="px-3 py-1.5 rounded-xl bg-white text-black text-xs font-bold">
-                  Save
-                </button>
-              </form>
-            ) : (
-              <>
-                <h2 className="text-xl font-black truncate">{activeOpenedPlaylist.name}</h2>
-                <p className={`text-xs ${muted}`}>{resolvedTracks.length} songs • Saved on SRN</p>
-              </>
-            )}
-          </div>
+        <div className="relative overflow-hidden rounded-2xl border border-white/10 shadow-2xl p-4 sm:p-5 bg-gradient-to-br from-zinc-800 via-zinc-900 to-black">
+          {playlistHeroCover && (
+            <img
+              src={playlistHeroCover}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="absolute inset-0 h-full w-full object-cover blur-2xl scale-110 opacity-45 pointer-events-none"
+            />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/55 to-black/25 pointer-events-none" />
+          <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-end gap-4 min-w-0 flex-1">
+              <div className="w-36 h-36 sm:w-40 sm:h-40 shrink-0 mx-auto sm:mx-0 overflow-hidden rounded-xl shadow-2xl border border-white/15 bg-zinc-900 flex items-center justify-center">
+                {playlistHeroCover ? (
+                  <img
+                    src={playlistHeroCover}
+                    alt={activeOpenedPlaylist.name}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover object-center"
+                  />
+                ) : (
+                  <Music className="w-9 h-9 text-white/30" />
+                )}
+              </div>
+              <div className="min-w-0 flex-1 text-center sm:text-left">
+                {renamingId === activeOpenedPlaylist.id ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (renameDraft.trim()) onRenamePlaylist(activeOpenedPlaylist.id, renameDraft.trim());
+                      setRenamingId(null);
+                    }}
+                    className="flex gap-2 justify-center sm:justify-start"
+                  >
+                    <input
+                      type="text"
+                      value={renameDraft}
+                      onChange={(e) => setRenameDraft(e.target.value)}
+                      autoFocus
+                      className="px-3 py-1.5 rounded-xl bg-black/70 border border-white/25 text-sm font-bold text-white outline-none"
+                    />
+                    <button type="submit" className="px-3 py-1.5 rounded-xl bg-white text-black text-xs font-bold">
+                      Save
+                    </button>
+                  </form>
+                ) : (
+                  <>
+                    <h2 className="text-xl sm:text-3xl font-black text-white truncate drop-shadow">
+                      {activeOpenedPlaylist.name}
+                    </h2>
+                    <p className="text-xs text-white/70 mt-0.5">{resolvedTracks.length} songs · Saved on SRN</p>
+                  </>
+                )}
+              </div>
+            </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => {
-                setRenamingId(activeOpenedPlaylist.id);
-                setRenameDraft(activeOpenedPlaylist.name);
-              }}
-              className="p-2 rounded-full bg-white/10 hover:bg-white/20"
-              title="Rename playlist"
-            >
-              <Edit3 className="w-4 h-4" />
-            </button>
-            <button
-              onClick={() => {
-                onDeletePlaylist(activeOpenedPlaylist.id);
-                setOpenPlaylistId(null);
-              }}
-              className="p-2 rounded-full bg-white/10 hover:bg-rose-500/25 hover:text-rose-300"
-              title="Delete playlist"
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
-            <button
-              disabled={resolvedIds.length === 0}
-              onClick={() => onPlayTrackList(resolvedIds, 0, true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold bg-white/10 hover:bg-white/20 disabled:opacity-40"
-            >
-              <Shuffle className="w-3.5 h-3.5" />
-              Shuffle
-            </button>
-            <button
-              disabled={resolvedIds.length === 0}
-              onClick={() => onPlayTrackList(resolvedIds, 0, false)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold disabled:opacity-40"
-              style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
-            >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              Play
-            </button>
+            <div className="flex items-center justify-center sm:justify-end gap-1.5 shrink-0">
+              <button
+                onClick={() => {
+                  setRenamingId(activeOpenedPlaylist.id);
+                  setRenameDraft(activeOpenedPlaylist.name);
+                }}
+                className="grid h-8 w-8 place-items-center rounded-full bg-black/55 border border-white/15 text-white hover:bg-white/20"
+                title="Rename playlist"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={() => {
+                  onDeletePlaylist(activeOpenedPlaylist.id);
+                  setOpenPlaylistId(null);
+                }}
+                className="grid h-8 w-8 place-items-center rounded-full bg-black/55 border border-white/15 text-white hover:bg-rose-500/35 hover:text-rose-200"
+                title="Delete playlist"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                disabled={resolvedIds.length === 0}
+                onClick={() => onPlayTrackList(resolvedIds, 0, true)}
+                className="grid h-8 w-8 place-items-center rounded-full bg-black/55 border border-white/15 text-white hover:bg-white/20 disabled:opacity-40"
+                title="Shuffle playlist"
+              >
+                <Shuffle className="w-3.5 h-3.5" />
+              </button>
+              <button
+                disabled={resolvedIds.length === 0}
+                onClick={() => onPlayTrackList(resolvedIds, 0, false)}
+                className="inline-flex h-9 items-center gap-1.5 px-4 rounded-full text-xs font-bold shadow-lg disabled:opacity-40"
+                style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                Play
+              </button>
+            </div>
           </div>
         </div>
 
@@ -651,7 +706,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                     : 'bg-white/[0.08] border-white/10 group-hover:bg-white/[0.13]'
                 }`}
               >
-                <Plus className="w-11 h-11 opacity-85" />
+                <Plus className="w-7 h-7 opacity-80" />
               </div>
               <div className="mt-2 text-sm font-bold truncate">New playlist</div>
               <div className={`text-xs truncate ${muted}`}>Saved on SRN</div>
@@ -663,7 +718,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
               className="text-left group srn-card-interactive"
             >
               <div className="aspect-square rounded-2xl bg-gradient-to-br from-indigo-400 via-purple-500 to-fuchsia-500 flex items-center justify-center shadow-lg">
-                <ThumbsUp className="w-16 h-16 text-white fill-white drop-shadow-lg group-hover:scale-110 transition-transform" />
+                <ThumbsUp className="w-9 h-9 text-white fill-white drop-shadow-lg group-hover:scale-110 transition-transform" />
               </div>
               <div className="mt-2 text-sm font-bold truncate">Liked Music</div>
               <div className={`text-xs truncate ${muted}`}>
@@ -671,12 +726,14 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
               </div>
             </button>
 
-            {/* User Created Playlists with 2x2 Cover Collage */}
+            {/* User Created Playlists with Name-Matched Hero Cover or 2x2 Collage */}
             {filteredPlaylists.map((pl) => {
               const thumbs = pl.trackIds
                 .map((id) => tracksById[id]?.coverUrl)
-                .filter((u): u is string => Boolean(u))
+                .filter((u): u is string => Boolean(u) && !u.startsWith('data:image/svg+xml'))
                 .slice(0, 4);
+              const nameCover = playlistCovers[pl.id] || '';
+              const primaryCover = nameCover || thumbs[0] || '';
 
               return (
                 <button
@@ -684,20 +741,29 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                   onClick={() => setOpenPlaylistId(pl.id)}
                   className="text-left group srn-card-interactive"
                 >
-                  <div className="aspect-square rounded-2xl overflow-hidden bg-white/[0.06] border border-white/10 shadow-lg">
-                    {thumbs.length >= 4 ? (
+                  <div className="relative aspect-square rounded-2xl overflow-hidden bg-white/[0.06] border border-white/10 shadow-lg">
+                    {thumbs.length >= 4 && !nameCover ? (
                       <div className="grid grid-cols-2 grid-rows-2 w-full h-full">
                         {thumbs.map((url, idx) => (
-                          <img key={idx} src={url} alt="" className="w-full h-full object-cover" />
+                          <img key={idx} src={url} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                         ))}
                       </div>
-                    ) : thumbs[0] ? (
-                      <img src={thumbs[0]} alt={pl.name} className="w-full h-full object-cover" />
+                    ) : primaryCover ? (
+                      <img
+                        src={primaryCover}
+                        alt={pl.name}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover object-top transition-transform duration-300 group-hover:scale-105"
+                      />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-zinc-800 to-zinc-950">
-                        <Music className="w-12 h-12 text-white/40" />
+                        <Music className="w-7 h-7 text-white/40" />
                       </div>
                     )}
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
+                    <div className="absolute bottom-2 left-2.5 right-2.5 text-xs font-black text-white truncate drop-shadow">
+                      {pl.name}
+                    </div>
                   </div>
                   <div className="mt-2 text-sm font-bold truncate">{pl.name}</div>
                   <div className={`text-xs truncate ${muted}`}>{pl.trackIds.length} tracks</div>
@@ -775,7 +841,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                           <img src={fa.imageUrl} alt={fa.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
                         ) : (
                           <div className="w-full h-full flex items-center justify-center">
-                            <User className="w-9 h-9 opacity-45" />
+                            <User className="w-6 h-6 opacity-45" />
                           </div>
                         )}
                       </div>
@@ -821,7 +887,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                           <img src={ar.coverUrl} alt={ar.name} className="w-full h-full object-cover" />
                         ) : (
                           <div className="w-full h-full flex items-center justify-center">
-                            <User className="w-10 h-10 opacity-45" />
+                            <User className="w-7 h-7 opacity-45" />
                           </div>
                         )}
                       </div>
@@ -874,7 +940,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                     <img src={al.coverUrl} alt={al.album} className="w-full h-full object-cover" />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center">
-                      <Disc3 className="w-10 h-10 opacity-45" />
+                      <Disc3 className="w-7 h-7 opacity-45" />
                     </div>
                   )}
                 </div>

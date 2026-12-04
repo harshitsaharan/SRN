@@ -258,7 +258,18 @@ function mapDirectSaavnSongToTrack(
   );
 
   const album = decodeHtmlEntities(String(song.album || more?.album || 'Single'));
-  const genres = metadataStrings(song.genre, more?.genre, song.genres, more?.genres);
+  const rawLang = String(song.language || more?.language || '').trim().toLowerCase();
+  const language =
+    rawLang && !['unknown', 'instrumental', 'none', 'null'].includes(rawLang)
+      ? rawLang
+      : undefined;
+  const rawGenres = metadataStrings(song.genre, more?.genre, song.genres, more?.genres);
+  const genres =
+    rawGenres.length > 0
+      ? rawGenres
+      : language
+        ? [language.charAt(0).toUpperCase() + language.slice(1)]
+        : [];
   const moodTags = metadataStrings(song.mood_tags, more?.mood_tags, song.moods, more?.moods);
   const releaseYear = metadataNumber(song.year, more?.year);
   const rawDur = Number(song.duration || more?.duration || 0);
@@ -295,6 +306,7 @@ function mapDirectSaavnSongToTrack(
     moodTags,
     releaseYear,
     playCount: metadataNumber(song.play_count, more?.play_count) ?? 0,
+    language,
   };
 }
 
@@ -319,7 +331,18 @@ function mapLegacySaavnSongToTrack(
   const album = decodeHtmlEntities(
     typeof albumObj === 'string' ? albumObj : albumObj?.name || 'Single'
   );
-  const genres = metadataStrings(song.genre, song.genres);
+  const rawLang = String(song.language || '').trim().toLowerCase();
+  const language =
+    rawLang && !['unknown', 'instrumental', 'none', 'null'].includes(rawLang)
+      ? rawLang
+      : undefined;
+  const rawGenres = metadataStrings(song.genre, song.genres);
+  const genres =
+    rawGenres.length > 0
+      ? rawGenres
+      : language
+        ? [language.charAt(0).toUpperCase() + language.slice(1)]
+        : [];
   const moodTags = metadataStrings(song.mood_tags, song.moods);
   const releaseYear = metadataNumber(song.year);
   const dur = Number(song.duration) > 30 ? Number(song.duration) : 220;
@@ -354,6 +377,7 @@ function mapLegacySaavnSongToTrack(
     moodTags,
     releaseYear,
     playCount: metadataNumber(song.play_count) ?? 0,
+    language,
   };
 }
 
@@ -1595,75 +1619,416 @@ export async function fetchCurrentChartTracks(
   return result;
 }
 
+interface RadioPlaylistRef {
+  id: string;
+  title: string;
+  language: string;
+  isDedicated: boolean;
+}
+
+interface ArtistRadioContext {
+  topSongs: Track[];
+  playlists: RadioPlaylistRef[];
+  inferredLanguage: string;
+}
+
+const RADIO_CACHE_TTL_MS = 25 * 60 * 1000;
+const artistRadioContextCache = new Map<string, { data: ArtistRadioContext; expiresAt: number }>();
+const radioPlaylistTracksCache = new Map<string, { tracks: Track[]; expiresAt: number }>();
+
+const RADIO_LANGUAGE_PATTERNS: Array<{ lang: string; pattern: RegExp }> = [
+  { lang: 'punjabi', pattern: /\bpunjabi\b/i },
+  { lang: 'haryanvi', pattern: /\bharyanvi\b/i },
+  { lang: 'hindi', pattern: /\b(hindi|bollywood)\b/i },
+  { lang: 'bhojpuri', pattern: /\bbhojpuri\b/i },
+  { lang: 'tamil', pattern: /\btamil\b/i },
+  { lang: 'telugu', pattern: /\btelugu\b/i },
+  { lang: 'malayalam', pattern: /\bmalayalam\b/i },
+  { lang: 'kannada', pattern: /\bkannada\b/i },
+  { lang: 'marathi', pattern: /\bmarathi\b/i },
+  { lang: 'bengali', pattern: /\bbengali\b/i },
+  { lang: 'gujarati', pattern: /\bgujarati\b/i },
+  { lang: 'rajasthani', pattern: /\brajasthani\b/i },
+  { lang: 'urdu', pattern: /\burdu\b/i },
+  { lang: 'korean', pattern: /\b(korean|k-?pop)\b/i },
+  { lang: 'spanish', pattern: /\b(spanish|latin|reggaeton)\b/i },
+  { lang: 'english', pattern: /\b(english|international|pop)\b/i },
+];
+
+function splitArtistCredits(rawArtist: string): string[] {
+  return rawArtist
+    .split(/[,&|•]|\bfeat\.?\b|\bft\.?\b|\bx\b/i)
+    .map((part) =>
+      part
+        .replace(/\b(Official|VEVO|Music|Topic|Records|Label)\b/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    )
+    .filter((name) => name.length >= 2 && !['artist', 'various artists', 'local library'].includes(name.toLowerCase()));
+}
+
+function inferTrackLanguageHint(track: Track): string {
+  const direct = (track.language || '').trim().toLowerCase();
+  if (direct && !['unknown', 'instrumental', 'none'].includes(direct)) return direct;
+  const text = `${track.genre || ''} ${(track.genres ?? []).join(' ')} ${track.album || ''} ${track.title || ''}`;
+  for (const entry of RADIO_LANGUAGE_PATTERNS) {
+    if (entry.pattern.test(text)) return entry.lang;
+  }
+  return '';
+}
+
+function detectRadioMoods(track: Track): string[] {
+  const haystack = `${track.title} ${track.album} ${track.genre} ${(track.genres ?? []).join(' ')} ${(track.moodTags ?? []).join(' ')}`.toLowerCase();
+  const moods: string[] = [];
+  if (/\b(sad|heartbreak|bewafa|dard|broken|cry|pain|tanhai|judai|alone)\b/.test(haystack)) moods.push('sad');
+  if (/\b(love|romantic|ishq|pyaar|pyar|dil|mohabbat|romance)\b/.test(haystack)) moods.push('romantic');
+  if (/\b(hip[\s-]?hop|rap|gangsta|drill|trap|badmosh|mafia|jatt|gang|bandook|boom)\b/.test(haystack)) moods.push('hip hop');
+  if (/\b(party|dance|club|dj|bhangra|nach|disco|groove|banger)\b/.test(haystack)) moods.push('party');
+  if (/\b(lo-?fi|lofi|chill|acoustic|unplugged|slowed|reverb|ambient)\b/.test(haystack)) moods.push('chill');
+  if (/\b(workout|gym|pump|beast|power|cardio)\b/.test(haystack)) moods.push('workout');
+  if (/\b(bhajan|aarti|chalisa|kirtan|sufi|gurbani|shabad|devotional|bhakti)\b/.test(haystack)) moods.push('devotional');
+  if (/\b(k-?pop|kpop|bts|blackpink|jung kook|twice|stray kids)\b/.test(haystack)) moods.push('k-pop');
+  return moods;
+}
+
+function stripTrackVariantKey(title: string): string {
+  return normalizeTitleKey(title)
+    .replace(
+      /\b(slowed|reverb|lofi|lo fi|remix|unplugged|acoustic|karaoke|instrumental|live|sped up|nightcore|8d|audio|video|official|version|edit)\b/g,
+      ''
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isLowQualityVariant(candidate: Track, seedTitleLower: string): boolean {
+  const titleLower = candidate.title.toLowerCase();
+  if (/\b(karaoke|ringtone|8d audio|reaction|tutorial|interview|tribute|sound-?alike|cover version)\b/i.test(titleLower)) {
+    return true;
+  }
+  const seedIsSlowedOrRemix = /\b(slowed|reverb|lofi|lo-fi|remix|sped up)\b/i.test(seedTitleLower);
+  if (!seedIsSlowedOrRemix && /\b(slowed|reverb|sped up|8d)\b/i.test(titleLower)) {
+    return true;
+  }
+  return false;
+}
+
+async function fetchSaavnPlaylistTracks(
+  listId: string,
+  fallbackLanguage?: string,
+  signal?: AbortSignal
+): Promise<Track[]> {
+  if (!listId || signal?.aborted) return [];
+  const cached = radioPlaylistTracksCache.get(listId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.tracks;
+  }
+  const raw = await fetchJioSaavnDirect(
+    {
+      __call: 'playlist.getDetails',
+      listid: listId,
+      _format: 'json',
+      _marker: '0',
+      ctx: 'web6dot0',
+    },
+    signal
+  );
+  const songs = Array.isArray(raw?.songs)
+    ? (raw.songs as Record<string, unknown>[])
+    : Array.isArray(raw?.list)
+      ? (raw.list as Record<string, unknown>[])
+      : [];
+  const mapped = songs
+    .map((song, idx) => mapDirectSaavnSongToTrack(song, idx, `radio-${listId}`))
+    .filter((t): t is Track => t !== null)
+    .map((t) =>
+      !t.language && fallbackLanguage
+        ? {
+            ...t,
+            language: fallbackLanguage,
+            genres:
+              t.genres && t.genres.length > 0
+                ? t.genres
+                : [fallbackLanguage.charAt(0).toUpperCase() + fallbackLanguage.slice(1)],
+            genre:
+              t.genre && t.genre !== 'Online Stream'
+                ? t.genre
+                : fallbackLanguage.charAt(0).toUpperCase() + fallbackLanguage.slice(1),
+          }
+        : t
+    );
+  if (mapped.length > 0) {
+    radioPlaylistTracksCache.set(listId, {
+      tracks: mapped,
+      expiresAt: Date.now() + RADIO_CACHE_TTL_MS,
+    });
+  }
+  return mapped;
+}
+
+async function fetchArtistRadioContext(
+  artistName: string,
+  signal?: AbortSignal
+): Promise<ArtistRadioContext | null> {
+  const cleanName = artistName.trim();
+  if (!cleanName || signal?.aborted) return null;
+  const cacheKey = cleanName.toLowerCase();
+  const cached = artistRadioContextCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+
+  const matches = await searchMatchingArtists(cleanName, 2, signal);
+  const exact =
+    matches.find((m) => normalizeTitleKey(m.name) === normalizeTitleKey(cleanName)) ?? matches[0];
+  const token = exact?.token || (exact?.id ? artistTokenById.get(exact.id) : undefined);
+  if (!token || signal?.aborted) return null;
+
+  const raw = await fetchJioSaavnDirect(
+    {
+      __call: 'webapi.get',
+      token,
+      type: 'artist',
+      p: '0',
+      n_song: '18',
+      n_album: '0',
+      api_version: '4',
+      _format: 'json',
+      _marker: '0',
+      ctx: 'web6dot0',
+    },
+    signal
+  );
+  if (!raw || signal?.aborted) return null;
+
+  const topSongs = (Array.isArray(raw.topSongs) ? (raw.topSongs as Record<string, unknown>[]) : [])
+    .map((song, idx) => mapDirectSaavnSongToTrack(song, idx, `top-${cacheKey}`))
+    .filter((t): t is Track => t !== null);
+
+  const mapPlaylists = (arr: unknown, isDedicated: boolean): RadioPlaylistRef[] =>
+    (Array.isArray(arr) ? arr : [])
+      .map((entry): RadioPlaylistRef | null => {
+        if (!entry || typeof entry !== 'object') return null;
+        const item = entry as Record<string, unknown>;
+        const more = (item.more_info as Record<string, unknown> | undefined) ?? undefined;
+        const id = String(item.id || '').trim();
+        const title = decodeHtmlEntities(String(item.title || '').trim());
+        const lang = String(more?.language || item.language || '').trim().toLowerCase();
+        if (!id || !title) return null;
+        return { id, title, language: lang, isDedicated };
+      })
+      .filter((p): p is RadioPlaylistRef => p !== null);
+
+  const dedicated = mapPlaylists(raw.dedicated_artist_playlist, true);
+  const featured = mapPlaylists(raw.featured_artist_playlist, false);
+  const playlists = [...dedicated, ...featured];
+
+  const langCounts = new Map<string, number>();
+  for (const s of topSongs) {
+    if (s.language) langCounts.set(s.language, (langCounts.get(s.language) ?? 0) + 2);
+  }
+  for (const p of dedicated) {
+    if (p.language) langCounts.set(p.language, (langCounts.get(p.language) ?? 0) + 3);
+  }
+  for (const p of featured.slice(0, 5)) {
+    if (p.language) langCounts.set(p.language, (langCounts.get(p.language) ?? 0) + 1);
+  }
+  const inferredLanguage =
+    [...langCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+
+  const context: ArtistRadioContext = { topSongs, playlists, inferredLanguage };
+  artistRadioContextCache.set(cacheKey, {
+    data: context,
+    expiresAt: Date.now() + RADIO_CACHE_TTL_MS,
+  });
+  return context;
+}
+
 /**
- * Smart Shuffle discovers similar tracks based on the currently playing song's
- * artist, album/mood, and genre, strictly deduplicating against the active queue & bans.
+ * Spotify-style Smart Shuffle discovery: analyzes the seed track's language,
+ * artist scene, moods, and collaborating artists to assemble a diverse online radio pool.
  */
 export async function fetchSmartShuffleRecommendations(
   seedTrack: Track,
   excludeIds: Set<string>,
   excludeTitles: Set<string>,
-  limit = 6,
+  limit = 12,
   signal?: AbortSignal
 ): Promise<Track[]> {
-  const primaryArtist =
-    seedTrack.artist
-      .split(/[,&|•-]/)[0]
-      .replace(/Official|VEVO|Music|Topic/gi, '')
-      .trim() || seedTrack.artist;
+  const artistCredits = splitArtistCredits(seedTrack.artist);
+  const primaryArtist = artistCredits[0] || seedTrack.artist.trim();
+  const featuredArtists = artistCredits.slice(1);
+  const seedTitleLower = seedTrack.title.toLowerCase();
+  const initialLanguage = inferTrackLanguageHint(seedTrack);
+  const moodHints = detectRadioMoods(seedTrack);
 
-  const cleanAlbum =
-    seedTrack.album &&
-    !['Single', 'YouTube Music', 'Global Music Catalog', 'Imported Collection', 'Online Stream'].includes(
-      seedTrack.album
-    )
-      ? seedTrack.album
-      : '';
+  const hasValidArtist = Boolean(primaryArtist && primaryArtist.toLowerCase() !== 'local library');
 
-  const queries: string[] = [];
-  if (primaryArtist && primaryArtist !== 'Local Library') {
-    queries.push(`${primaryArtist} hits`);
+  const [artistCtx, exactSeedSearch] = await Promise.all([
+    hasValidArtist ? fetchArtistRadioContext(primaryArtist, signal) : Promise.resolve(null),
+    !initialLanguage && seedTrack.title
+      ? fetchSaavnSongsPage(`${seedTrack.title} ${primaryArtist}`.trim(), 1, 4, signal)
+      : Promise.resolve({ tracks: [] as Track[], total: 0 }),
+  ]);
+  if (signal?.aborted) return [];
+
+  const matchedSeedTrack = exactSeedSearch.tracks[0];
+  const effectiveLanguage =
+    initialLanguage ||
+    matchedSeedTrack?.language ||
+    artistCtx?.inferredLanguage ||
+    '';
+
+  const effectiveMoods =
+    moodHints.length > 0
+      ? moodHints
+      : matchedSeedTrack
+        ? detectRadioMoods(matchedSeedTrack)
+        : [];
+
+  // Select up to 2 best radio playlists (prioritizing matching language + multi-artist mixes)
+  const playlists = artistCtx?.playlists ?? [];
+  const scoredPlaylists = playlists
+    .map((pl) => {
+      const lowerTitle = pl.title.toLowerCase();
+      let score = 0;
+      if (effectiveLanguage && pl.language === effectiveLanguage) score += 40;
+      else if (effectiveLanguage && pl.language && pl.language !== effectiveLanguage) score -= 25;
+      // Prefer scene/collaborative mixes over solo artist-only compilations for Spotify-like variety
+      if (!pl.isDedicated) score += 16;
+      if (lowerTitle.includes('mix') || lowerTitle.includes('superhits') || lowerTitle.includes('hit')) score += 10;
+      if (lowerTitle.startsWith("let's play")) score -= 6;
+      for (const mood of effectiveMoods) {
+        if (lowerTitle.includes(mood)) score += 18;
+      }
+      if (lowerTitle.includes('k-pop') && effectiveMoods.includes('k-pop')) score += 25;
+      return { pl, score };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  const pickedPlaylists: RadioPlaylistRef[] = [];
+  for (const { pl } of scoredPlaylists) {
+    if (pickedPlaylists.length >= 2) break;
+    if (!pickedPlaylists.some((existing) => existing.id === pl.id)) {
+      pickedPlaylists.push(pl);
+    }
   }
-  if (cleanAlbum) {
-    queries.push(`${cleanAlbum} ${primaryArtist}`);
-  } else {
-    const shortTitle = normalizeTitleKey(seedTrack.title).split(' ').slice(0, 3).join(' ');
-    queries.push(`${shortTitle} ${primaryArtist}`.trim());
+
+  // Discover collaborating / related artists from the seed song & artist's top songs
+  const relatedArtistsSet = new Set<string>(featuredArtists);
+  for (const song of artistCtx?.topSongs ?? []) {
+    for (const credit of splitArtistCredits(song.artist)) {
+      if (normalizeTitleKey(credit) !== normalizeTitleKey(primaryArtist)) {
+        relatedArtistsSet.add(credit);
+      }
+    }
+    if (relatedArtistsSet.size >= 3) break;
+  }
+  const coArtists = [...relatedArtistsSet].slice(0, 2);
+
+  // Build targeted discovery queries
+  const sceneQueries: string[] = [];
+  if (effectiveLanguage) {
+    const moodPart = effectiveMoods[0] || 'top hits';
+    sceneQueries.push(`${effectiveLanguage} ${moodPart}`);
+  }
+  if (hasValidArtist && pickedPlaylists.length === 0) {
+    sceneQueries.push(`${primaryArtist} ${effectiveLanguage || 'hits'}`.trim());
+  } else if (hasValidArtist && (artistCtx?.topSongs.length ?? 0) < 6) {
+    sceneQueries.push(`${primaryArtist} hits`);
+  }
+  for (const coArtist of coArtists) {
+    sceneQueries.push(`${coArtist} ${effectiveLanguage}`.trim());
   }
 
-  const batches = await Promise.all(
-    queries.map((q) => fetchSaavnSongsPage(q, 1, 18, signal).then((r) => r.tracks))
-  );
+  const [playlistBatches, queryBatches] = await Promise.all([
+    Promise.all(
+      pickedPlaylists.map((pl) =>
+        fetchSaavnPlaylistTracks(pl.id, pl.language || effectiveLanguage, signal)
+      )
+    ),
+    Promise.all(
+      sceneQueries.slice(0, 3).map((q) =>
+        fetchSaavnSongsPage(q, 1, 14, signal).then((r) => r.tracks)
+      )
+    ),
+  ]);
+  if (signal?.aborted) return [];
 
-  let pool = batches.flat();
-  if (pool.length < 4 && !signal?.aborted) {
+  // Interleave multi-artist playlist radio, co-artist queries, and seed artist's top hits
+  let pool: Track[] = [
+    ...(playlistBatches[0] ?? []),
+    ...(queryBatches[0] ?? []),
+    ...(playlistBatches[1] ?? []),
+    ...(queryBatches[1] ?? []),
+    ...(artistCtx?.topSongs.slice(0, 8) ?? []),
+    ...(queryBatches[2] ?? []),
+  ];
+
+  // Global/Audius/YouTube fallback for international, indie, or niche tracks
+  if (pool.length < 10 && !signal?.aborted) {
+    const fallbackQuery =
+      effectiveMoods.includes('k-pop')
+        ? `${primaryArtist} k-pop hits`
+        : `${primaryArtist || seedTrack.title} ${effectiveLanguage || effectiveMoods[0] || ''}`.trim();
     const [audius, globalRes] = await Promise.all([
-      searchAudiusCatalog(queries[0] || seedTrack.title, limit, signal),
-      searchGlobalMusicProviders(queries[0] || seedTrack.title, limit, signal),
+      searchAudiusCatalog(fallbackQuery, Math.max(10, limit), signal),
+      searchGlobalMusicProviders(fallbackQuery, Math.max(10, limit), signal),
     ]);
     pool = [...pool, ...audius, ...globalRes];
   }
 
   const seenIds = new Set<string>(excludeIds);
-  const seenTitles = new Set<string>(excludeTitles);
-  const seedKey = normalizeTitleKey(seedTrack.title);
-  if (seedKey) seenTitles.add(seedKey);
+  const seenVariantTitles = new Set<string>();
+  for (const rawTitle of excludeTitles) {
+    const variant = stripTrackVariantKey(rawTitle);
+    if (variant) seenVariantTitles.add(variant);
+    seenVariantTitles.add(rawTitle.toLowerCase().trim());
+  }
+  const seedVariant = stripTrackVariantKey(seedTrack.title);
+  if (seedVariant) seenVariantTitles.add(seedVariant);
+
+  const langLabel = effectiveLanguage
+    ? `${effectiveLanguage.charAt(0).toUpperCase()}${effectiveLanguage.slice(1)} Radio`
+    : 'Smart Radio';
 
   const unique: Track[] = [];
   for (const candidate of pool) {
     if (seenIds.has(candidate.id)) continue;
-    const tKey = normalizeTitleKey(candidate.title);
-    if (tKey && seenTitles.has(tKey)) continue;
+    if (isLowQualityVariant(candidate, seedTitleLower)) continue;
+    const rawKey = normalizeTitleKey(candidate.title);
+    const variantKey = stripTrackVariantKey(candidate.title);
+    if ((rawKey && seenVariantTitles.has(rawKey)) || (variantKey && seenVariantTitles.has(variantKey))) {
+      continue;
+    }
     seenIds.add(candidate.id);
-    if (tKey) seenTitles.add(tKey);
+    if (rawKey) seenVariantTitles.add(rawKey);
+    if (variantKey) seenVariantTitles.add(variantKey);
+
+    const candLang = candidate.language || effectiveLanguage || undefined;
+    const candGenres =
+      candidate.genres && candidate.genres.length > 0
+        ? candidate.genres
+        : candLang
+          ? [candLang.charAt(0).toUpperCase() + candLang.slice(1)]
+          : seedTrack.genres;
+    const candMoods =
+      candidate.moodTags && candidate.moodTags.length > 0
+        ? candidate.moodTags
+        : effectiveMoods;
+
     unique.push({
       ...candidate,
+      language: candLang,
+      genres: candGenres,
+      moodTags: candMoods,
       isSmartPick: true,
       smartSeedTitle: seedTrack.title,
-      sourceLabel: `Smart Pick • ${primaryArtist || seedTrack.genre}`,
+      sourceLabel: `${langLabel} • ${primaryArtist || seedTrack.genre}`,
     });
   }
 
+  // Prefer instant 320kbps direct streams while keeping plenty of candidates for recommendCandidates()
   const withAudio = unique.filter((t) => Boolean(t.audioUrl));
   const withoutAudio = unique.filter((t) => !t.audioUrl);
 
@@ -1675,7 +2040,22 @@ export async function fetchSmartShuffleRecommendations(
     return arr;
   };
 
-  return [...shuffleArr(withAudio), ...shuffleArr(withoutAudio)].slice(0, limit);
+  // Cap any single primary artist inside the candidate pool so one artist doesn't crowd out the radio
+  const diversified: Track[] = [];
+  const overflow: Track[] = [];
+  const artistCounts = new Map<string, number>();
+  for (const t of [...shuffleArr(withAudio), ...shuffleArr(withoutAudio)]) {
+    const pArtist = (splitArtistCredits(t.artist)[0] || t.artist).toLowerCase();
+    const count = artistCounts.get(pArtist) ?? 0;
+    if (count < 3) {
+      artistCounts.set(pArtist, count + 1);
+      diversified.push(t);
+    } else {
+      overflow.push(t);
+    }
+  }
+
+  return [...diversified, ...overflow].slice(0, Math.max(limit, 24));
 }
 
 // Fast Station Mix Cache (avoids slow multi-provider blocking when switching to Vibe Stations mid-playback)
@@ -1948,11 +2328,91 @@ export async function fetchArtistAvatarsBatch(
 ): Promise<Record<string, ArtistMatch>> {
   const unique = Array.from(new Set(names.map((n) => n.trim()).filter(Boolean)));
   const results = await Promise.all(
-    unique.map((n) => fetchArtistProfileQuick(n, signal).catch(() => null))
+    unique.map(async (n) => {
+      const match = await fetchArtistProfileQuick(n, signal).catch(() => null);
+      return { requested: n, match };
+    })
   );
   const map: Record<string, ArtistMatch> = {};
-  for (const r of results) {
-    if (r) map[r.name.toLowerCase()] = r;
+  for (const { requested, match } of results) {
+    if (match) {
+      map[requested.toLowerCase()] = match;
+      map[match.name.toLowerCase()] = match;
+    }
   }
   return map;
 }
+
+const COLLECTION_COVER_CACHE_KEY = 'srn_collection_cover_cache_v1';
+const collectionCoverMemCache = new Map<string, string>();
+
+function loadCollectionCoverCache(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(COLLECTION_COVER_CACHE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveCollectionCoverCache(key: string, url: string): void {
+  try {
+    const cache = loadCollectionCoverCache();
+    const keys = Object.keys(cache);
+    if (keys.length > 150) delete cache[keys[0]];
+    cache[key] = url;
+    localStorage.setItem(COLLECTION_COVER_CACHE_KEY, JSON.stringify(cache));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export async function fetchCollectionCoverArt(
+  name: string,
+  signal?: AbortSignal
+): Promise<string> {
+  const clean = name
+    .replace(/\b(mix|radio|playlist|station|hits|top\s*50|viral\s*50)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim() || name.trim();
+  if (!clean) return '';
+  const key = name.trim().toLowerCase();
+
+  const mem = collectionCoverMemCache.get(key);
+  if (mem) return mem;
+
+  const stored = loadCollectionCoverCache()[key];
+  if (stored && !stored.startsWith('data:image/svg+xml')) {
+    collectionCoverMemCache.set(key, stored);
+    return stored;
+  }
+
+  // Prefer matching artist portrait when the mix/playlist names an artist
+  const artists = await searchMatchingArtists(clean, 2, signal).catch(() => []);
+  const artistMatch = artists.find(
+    (a) =>
+      a.imageUrl &&
+      !a.imageUrl.startsWith('data:image/svg+xml') &&
+      (clean.toLowerCase().includes(a.name.toLowerCase()) ||
+        a.name.toLowerCase().includes(clean.toLowerCase()))
+  );
+  if (artistMatch?.imageUrl) {
+    collectionCoverMemCache.set(key, artistMatch.imageUrl);
+    saveCollectionCoverCache(key, artistMatch.imageUrl);
+    return artistMatch.imageUrl;
+  }
+
+  // Otherwise resolve top track artwork for the playlist/mix theme
+  const saavn = await fetchSaavnSongsPage(name.trim(), 1, 3, signal).catch(() => ({ tracks: [], total: 0 }));
+  const trackImg =
+    saavn.tracks.find((t) => t.coverUrl && !t.coverUrl.startsWith('data:image/svg+xml'))?.coverUrl ||
+    artists[0]?.imageUrl ||
+    '';
+  if (trackImg && !trackImg.startsWith('data:image/svg+xml')) {
+    collectionCoverMemCache.set(key, trackImg);
+    saveCollectionCoverCache(key, trackImg);
+    return trackImg;
+  }
+  return '';
+}
+

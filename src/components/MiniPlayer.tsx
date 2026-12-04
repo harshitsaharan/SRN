@@ -39,7 +39,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
   return (
-    <div className="fixed bottom-[calc(84px+env(safe-area-inset-bottom))] lg:bottom-4 left-3 right-3 sm:left-6 sm:right-6 lg:left-72 z-30 pointer-events-none srn-gpu srn-slide-up">
+    <div className="fixed bottom-[calc(76px+env(safe-area-inset-bottom))] lg:bottom-4 left-3 right-3 sm:left-6 sm:right-6 lg:left-72 z-30 pointer-events-none srn-gpu srn-slide-up">
       <div
         className={`pointer-events-auto relative mx-auto max-w-4xl rounded-full backdrop-blur-md overflow-hidden srn-card-interactive ${
           isLight
@@ -47,27 +47,27 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
             : 'liquid-glass-pill text-white'
         }`}
       >
-        <div className="flex items-center gap-2.5 px-2.5 py-2 pr-3">
+        <div className="flex items-center gap-2 px-2 py-1.5 pr-2.5">
           <button
             onClick={onTogglePlay}
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white text-black shadow-md transition active:scale-90"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white text-black shadow-md transition active:scale-90"
             aria-label={isPlaying ? 'Pause' : 'Play'}
           >
             {isBuffering ? (
-              <Loader2 className="h-5 w-5 animate-spin" />
+              <Loader2 className="h-4 w-4 animate-spin" />
             ) : isPlaying ? (
-              <Pause className="h-5 w-5 fill-current" />
+              <Pause className="h-4 w-4 fill-current" />
             ) : (
-              <Play className="ml-0.5 h-5 w-5 fill-current" />
+              <Play className="ml-0.5 h-4 w-4 fill-current" />
             )}
           </button>
 
           <button
             onClick={onExpand}
-            className="flex min-w-0 flex-1 items-center gap-2.5 text-left group cursor-pointer active:scale-[0.98] transition-transform"
+            className="flex min-w-0 flex-1 items-center gap-2 text-left group cursor-pointer active:scale-[0.98] transition-transform"
             aria-label="Open Now Playing"
           >
-            <div className="relative h-9 w-9 shrink-0 overflow-hidden rounded-lg shadow-md ring-1 ring-white/15">
+            <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-lg shadow-md ring-1 ring-white/15">
               <img
                 src={track.coverUrl}
                 alt={track.title}
@@ -82,27 +82,27 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
                     HQ
                   </span>
                 )}
-                <span className="text-[13px] font-bold truncate">{track.title}</span>
+                <span className="text-[12.5px] font-bold truncate">{track.title}</span>
               </div>
-              <div className="text-[11px] opacity-60 truncate">{track.artist}</div>
+              <div className="text-[10.5px] opacity-60 truncate">{track.artist}</div>
             </div>
           </button>
 
           <button
             onClick={onNext}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-white/75 transition hover:bg-white/10 hover:text-white active:scale-90"
+            className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-white/75 transition hover:bg-white/10 hover:text-white active:scale-90"
             aria-label="Next track"
           >
-            <FastForward className="h-4 w-4 fill-current" />
+            <FastForward className="h-3.5 w-3.5 fill-current" />
           </button>
 
           <button
             onClick={() => onToggleLike(track.id)}
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-full transition hover:bg-white/10 active:scale-90"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-full transition hover:bg-white/10 active:scale-90"
             aria-label={isLiked ? `Unlike ${track.title}` : `Like ${track.title}`}
             aria-pressed={isLiked}
           >
-            <Heart className={`h-5 w-5 ${isLiked ? 'fill-rose-500 text-rose-500' : 'text-white/85'}`} />
+            <Heart className={`h-4 w-4 ${isLiked ? 'fill-rose-500 text-rose-500' : 'text-white/85'}`} />
           </button>
         </div>
 

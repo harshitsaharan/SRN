@@ -37,7 +37,10 @@ export interface Track {
   tempo?: number;
   releaseYear?: number;
   playCount?: number;
+  language?: string;
 }
+
+export type PlayOnlineMode = 'search' | 'artist' | 'collection' | 'radio';
 
 export type PlaybackEventType = 'play_start' | 'play_completed' | 'skip_early' | 'like';
 

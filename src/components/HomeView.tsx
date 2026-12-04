@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import {
   ArtistMatch,
+  fetchCollectionCoverArt,
   fetchCurrentChartTracks,
   fetchArtistAvatarsBatch,
   fetchArtistDiscographyBatch,
@@ -28,7 +29,7 @@ import {
 import { extractPrimaryArtistName, FollowedArtist, isArtistFollowed } from '../storage/followedArtists';
 import { ArtistProfilePanel } from './ArtistProfilePanel';
 import { PlaylistDetailData, PlaylistDetailView } from './PlaylistDetailView';
-import { AppSettings, FlowTrackStats, Track } from '../types/music';
+import { AppSettings, FlowTrackStats, PlayOnlineMode, Track } from '../types/music';
 import { countLocalArtistPlays } from '../utils/artistMetrics';
 import { formatTime } from '../utils/lrcParser';
 
@@ -231,7 +232,7 @@ interface HomeViewProps {
   onStartFlow: () => void;
   onPlayTrack: (trackId: string) => void;
   onAddToQueue: (trackId: string) => void;
-  onPlayOnlineTrack?: (track: Track, contextTracks?: Track[]) => void;
+  onPlayOnlineTrack?: (track: Track, contextTracks?: Track[], mode?: PlayOnlineMode) => void;
   onShuffleOnlineTracks?: (tracks: Track[]) => void;
   onAddOnlineTrackToQueue?: (track: Track) => void;
   onToggleLike: (trackId: string) => void;
@@ -294,12 +295,12 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   const [chartTracks, setChartTracks] = useState<Track[]>([]);
   const [chartLoading, setChartLoading] = useState(false);
   const [chartError, setChartError] = useState('');
-  const [chartDataInfo, setChartDataInfo] = useState('');
   const [stationError, setStationError] = useState('');
   const [tasteRadioLoading, setTasteRadioLoading] = useState(false);
   const [tasteRadioError, setTasteRadioError] = useState('');
   const [activeMoodId, setActiveMoodId] = useState('all');
   const [artistAvatars, setArtistAvatars] = useState<Record<string, ArtistMatch>>({});
+  const [collectionCovers, setCollectionCovers] = useState<Record<string, string>>({});
   const [selectedMix, setSelectedMix] = useState<PlaylistDetailData | null>(null);
   const [topPicksSeed] = useState(() => Date.now());
   const homeFetchAbortRef = useRef<AbortController | null>(null);
@@ -463,6 +464,25 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
       if (controller.signal.aborted) return;
       setArtistAvatars((prev) => ({ ...prev, ...map }));
     });
+    const collectionQueries = [
+      ...VIBE_STATIONS.map((s) => ({ key: s.label.toLowerCase(), query: s.query })),
+      ...FEATURED_CHARTS.map((c) => ({ key: c.title.toLowerCase(), query: c.query })),
+    ];
+    void Promise.all(
+      collectionQueries.map(async ({ key, query }) => {
+        const url = await fetchCollectionCoverArt(query, controller.signal).catch(() => '');
+        return { key, url };
+      })
+    ).then((entries) => {
+      if (controller.signal.aborted) return;
+      const next: Record<string, string> = {};
+      for (const { key, url } of entries) {
+        if (url) next[key] = url;
+      }
+      if (Object.keys(next).length > 0) {
+        setCollectionCovers((prev) => ({ ...prev, ...next }));
+      }
+    });
     return () => {
       controller.abort();
     };
@@ -595,7 +615,6 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
     setSelectedChart(chart);
     setChartTracks([]);
     setChartError('');
-    setChartDataInfo('');
     setChartLoading(true);
     try {
       let tracks: Track[];
@@ -603,8 +622,6 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         const result = await fetchCurrentChartTracks(chart.chartSource, controller.signal);
         if (controller.signal.aborted) return;
         tracks = result.tracks;
-        const updatedAt = result.updatedAt ? new Date(result.updatedAt).toLocaleString() : 'recently';
-        setChartDataInfo(`${result.source} · updated ${updatedAt}`);
       } else {
         const currentChartQuery = `${chart.query} ${new Date().getFullYear()}`;
         const primary = await fetchStationMixFast(currentChartQuery, controller.signal);
@@ -616,7 +633,6 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           const seen = new Set(tracks.map((track) => track.id));
           tracks = [...tracks, ...extra.tracks.filter((track) => !seen.has(track.id))];
         }
-        setChartDataInfo('Catalog search results · not a ranked chart');
       }
       if (tracks.length === 0) {
         setChartError('No playable chart tracks are available right now. Check your connection and retry.');
@@ -787,40 +803,72 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         data={selectedMix}
         currentTrackId={currentTrackId}
         isLight={isLight}
-        onPlayTrack={(track, tracks) => onPlayOnlineTrack?.(track, tracks)}
+        onPlayTrack={(track, tracks) => onPlayOnlineTrack?.(track, tracks, 'collection')}
         onShuffle={(tracks) => onShuffleOnlineTracks?.(tracks)}
+        onAddToQueue={onAddOnlineTrackToQueue}
+        onOpenTrackMenu={onOpenTrackMenu}
       />
     );
   }
 
   if (selectedChart) {
+    const chartHeroCover =
+      chartTracks[0]?.coverUrl ||
+      collectionCovers[selectedChart.title.toLowerCase()] ||
+      (selectedChart.chartSource === 'india' ? trendingTracks[0]?.coverUrl : '') ||
+      '';
     return (
-      <div className="space-y-5 srn-fade-in">
-        <div className="flex items-center justify-between gap-3">
-          {chartTracks.length > 1 && onShuffleOnlineTracks && (
-            <button
-              onClick={() => onShuffleOnlineTracks(chartTracks)}
-              className="inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold"
-              style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
-            >
-              <Shuffle className="h-3.5 w-3.5" />
-              Play chart
-            </button>
-          )}
-        </div>
-        <header>
-          <p className="text-[11px] font-bold uppercase tracking-widest text-[var(--ink-primary)]">
-            Current chart data
-          </p>
-          <h1 className="text-2xl font-black">{selectedChart.title}</h1>
-          <p className={`mt-1 text-xs ${muted}`}>
-            {chartDataInfo || 'Current chart and catalog tracks.'}
-          </p>
+      <div className="space-y-4 srn-fade-in">
+        <header className="space-y-3">
+          <div className={`relative overflow-hidden rounded-2xl shadow-2xl border border-white/10 p-4 sm:p-5 bg-gradient-to-br ${selectedChart.gradient}`}>
+            {chartHeroCover && (
+              <img
+                src={chartHeroCover}
+                alt=""
+                aria-hidden="true"
+                referrerPolicy="no-referrer"
+                className="absolute inset-0 h-full w-full object-cover blur-2xl scale-110 opacity-45 pointer-events-none"
+              />
+            )}
+            <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/55 to-black/25 pointer-events-none" />
+            <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+              <div className="flex flex-col sm:flex-row sm:items-end gap-4 min-w-0 flex-1">
+                {chartHeroCover && (
+                  <div className="w-36 h-36 sm:w-40 sm:h-40 shrink-0 mx-auto sm:mx-0 overflow-hidden rounded-xl shadow-2xl border border-white/15 bg-zinc-900">
+                    <img
+                      src={chartHeroCover}
+                      alt={selectedChart.title}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover object-center"
+                    />
+                  </div>
+                )}
+                <div className="min-w-0 text-center sm:text-left">
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-[var(--ink-primary)] mb-1">
+                    {selectedChart.tag}
+                  </p>
+                  <h1 className="text-xl sm:text-3xl font-black text-white leading-tight truncate">
+                    {selectedChart.title}
+                  </h1>
+                </div>
+              </div>
+              {chartTracks.length > 0 && onShuffleOnlineTracks && (
+                <button
+                  onClick={() => onShuffleOnlineTracks(chartTracks)}
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold shadow-lg transition active:scale-95 mx-auto sm:mx-0"
+                  style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
+                >
+                  <Shuffle className="h-3.5 w-3.5" />
+                  Play chart
+                </button>
+              )}
+            </div>
+          </div>
         </header>
         {chartLoading ? (
-          <div role="status" className="flex items-center justify-center gap-2 py-12 text-sm opacity-75">
-            <Loader2 className="h-5 w-5 animate-spin text-[var(--ink-primary)]" />
-            Loading current chart tracks...
+          <div role="status" className="flex items-center justify-center gap-2 py-10 text-sm opacity-75">
+            <Loader2 className="h-4 w-4 animate-spin text-[var(--ink-primary)]" />
+            Loading chart tracks...
           </div>
         ) : chartError ? (
           <div role="alert" className="space-y-3 rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-center">
@@ -837,21 +885,22 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
             {chartTracks.map((track, index) => (
               <button
                 key={`${track.id}-${index}`}
-                onClick={() => onPlayOnlineTrack?.(track, chartTracks)}
-                className="flex w-full items-center gap-3 rounded-xl p-2 text-left transition hover:bg-white/[0.07]"
+                onClick={() => onPlayOnlineTrack?.(track, chartTracks, 'collection')}
+                className="flex w-full items-center gap-2.5 rounded-xl p-1.5 pr-2.5 text-left transition hover:bg-white/[0.07]"
               >
-                <span className={`w-5 shrink-0 text-xs tabular-nums ${muted}`}>{index + 1}</span>
+                <span className={`w-5 shrink-0 text-center text-[11px] tabular-nums ${muted}`}>{index + 1}</span>
                 <img
                   src={track.coverUrl}
                   alt=""
                   loading="lazy"
-                  className="h-12 w-12 shrink-0 rounded-lg object-cover"
+                  referrerPolicy="no-referrer"
+                  className="h-11 w-11 shrink-0 rounded-lg object-cover"
                 />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-bold">{track.title}</span>
-                  <span className={`block truncate text-xs ${muted}`}>{track.artist}</span>
+                  <span className="block truncate text-[13px] font-bold">{track.title}</span>
+                  <span className={`block truncate text-[11px] ${muted}`}>{track.artist}</span>
                 </span>
-                <Play className="h-4 w-4 shrink-0 fill-current" />
+                <Play className="h-3.5 w-3.5 shrink-0 fill-current opacity-75" />
               </button>
             ))}
           </div>
@@ -953,13 +1002,13 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                   }`}
                 >
                   <button
-                    onClick={() => onPlayOnlineTrack?.(track, artistTracks)}
+                    onClick={() => onPlayOnlineTrack?.(track, artistTracks, 'artist')}
                     className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 shadow"
                   >
                     <img src={track.coverUrl} alt={track.title} className="w-full h-full object-cover" />
                   </button>
                   <button
-                    onClick={() => onPlayOnlineTrack?.(track, artistTracks)}
+                    onClick={() => onPlayOnlineTrack?.(track, artistTracks, 'artist')}
                     className="min-w-0 flex-1 text-left"
                   >
                     <div
@@ -1033,93 +1082,110 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
 
   return (
     <div className="space-y-6 srn-fade-in -mt-1">
-      {/* Compact Replay & FLOW Shortcut Pills (Matches Screenshot Top Strip) */}
+      {/* Compact Replay & FLOW Shortcut Pills */}
       <div className="grid grid-cols-2 gap-2.5">
         <button
           onClick={handlePlayReplayMix}
-          className={`flex items-center gap-2.5 rounded-xl p-1.5 pr-3 border text-left transition hover:scale-[1.01] active:scale-95 ${
+          className={`flex items-center gap-2 rounded-xl p-1.5 pr-2.5 border text-left transition hover:scale-[1.01] active:scale-95 ${
             isLight
               ? 'bg-black/[0.04] border-black/10 hover:bg-black/[0.08]'
               : 'bg-white/[0.09] border-white/[0.08] hover:bg-white/[0.14]'
           }`}
         >
-          <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-amber-400 via-orange-500 to-fuchsia-600 flex flex-col items-start justify-end p-1.5 shrink-0 shadow relative overflow-hidden">
-            <Music className="w-2.5 h-2.5 text-white/90 absolute top-1 right-1" />
-            <span className="text-[8px] font-black text-white leading-none">Replay</span>
+          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-amber-400 via-orange-500 to-fuchsia-600 flex flex-col items-start justify-end p-1 shrink-0 shadow relative overflow-hidden">
+            <Music className="w-2.5 h-2.5 text-white/90 absolute top-0.5 right-0.5" />
+            <span className="text-[7px] font-black text-white leading-none">Replay</span>
           </div>
           <span className="text-xs font-extrabold truncate">Replay</span>
         </button>
 
         <button
           onClick={onStartFlow}
-          className={`flex items-center gap-2.5 rounded-xl p-1.5 pr-3 border text-left transition hover:scale-[1.01] active:scale-95 ${
+          className={`flex items-center gap-2 rounded-xl p-1.5 pr-2.5 border text-left transition hover:scale-[1.01] active:scale-95 ${
             isLight
               ? 'bg-black/[0.04] border-black/10 hover:bg-black/[0.08]'
               : 'bg-white/[0.09] border-white/[0.08] hover:bg-white/[0.14]'
           }`}
         >
           <div
-            className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 shadow"
+            className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 shadow"
             style={{
               background:
                 'linear-gradient(135deg, #d8d4e8 0%, #f5e1e6 42%, #b8c0e6 100%)',
             }}
           >
-            <span className="text-[10px] font-black tracking-wider text-zinc-900">FLOW</span>
+            <span className="text-[9px] font-black tracking-wider text-zinc-900">FLOW</span>
           </div>
           <span className="text-xs font-extrabold truncate">FLOW</span>
         </button>
       </div>
 
       {/* Personalized top mix carousel */}
-      <section className="space-y-3">
+      <section className="space-y-2.5">
         <div className="flex items-center justify-between">
-          <h2 className="text-lg sm:text-xl font-black tracking-tight flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-white/95" />
+          <h2 className="text-base sm:text-lg font-black tracking-tight flex items-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
             <span>Your top mixes</span>
           </h2>
         </div>
 
-        <div className="flex gap-3.5 overflow-x-auto pb-1 snap-x">
-          {topMixCards.map((mix) => (
-            <button
-              key={mix.id}
-              type="button"
-              onClick={() => void handleOpenMix(
-                mix.id,
-                mix.title,
-                mix.subtitle,
-                mix.coverUrl,
-                mix.accent,
-                `${mix.artist} Mix`,
-                [mix.artist]
-              )}
-              className="snap-start shrink-0 w-40 sm:w-44 text-left group srn-card-interactive"
-            >
-              <div className="relative h-40 w-40 sm:h-44 sm:w-44 overflow-hidden rounded-xl bg-zinc-900 shadow-xl">
-                {mix.coverUrl ? (
-                  <img
-                    src={mix.coverUrl}
-                    alt=""
-                    onError={(event) => {
-                      event.currentTarget.style.display = 'none';
-                    }}
-                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                  />
-                ) : (
-                  <div className="h-full w-full bg-gradient-to-br from-zinc-700 via-zinc-900 to-black" />
+        <div className="flex gap-3 overflow-x-auto pb-1 snap-x">
+          {topMixCards.map((mix) => {
+            const fallbackCover =
+              mix.coverUrl ||
+              trendingTracks.find((t) =>
+                t.artist.toLowerCase().includes(mix.artist.toLowerCase())
+              )?.coverUrl ||
+              '';
+            return (
+              <button
+                key={mix.id}
+                type="button"
+                onClick={() => void handleOpenMix(
+                  mix.id,
+                  mix.title,
+                  mix.subtitle,
+                  fallbackCover,
+                  mix.accent,
+                  `${mix.artist} Mix`,
+                  [mix.artist]
                 )}
-                <span className="absolute left-2 top-2 grid h-5 w-5 place-items-center rounded-full bg-white text-[8px] font-black text-black shadow">
-                  S
-                </span>
-                <div className="absolute bottom-0 left-0 right-0 flex items-stretch bg-[#e7efc8] text-zinc-950">
-                  <span className="h-full w-1.5 shrink-0" style={{ background: mix.accent }} />
-                  <span className="min-w-0 truncate px-2 py-2 text-[14px] font-black">{mix.title}</span>
+                className="snap-start shrink-0 w-36 sm:w-40 text-left group srn-card-interactive"
+              >
+                <div className="relative h-36 w-36 sm:h-40 sm:w-40 overflow-hidden rounded-xl bg-zinc-900 shadow-xl border border-white/10">
+                  {fallbackCover ? (
+                    <img
+                      src={fallbackCover}
+                      alt={mix.title}
+                      referrerPolicy="no-referrer"
+                      onError={(event) => {
+                        event.currentTarget.style.display = 'none';
+                      }}
+                      className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-105"
+                    />
+                  ) : (
+                    <div
+                      className="h-full w-full"
+                      style={{
+                        background: `linear-gradient(145deg, ${mix.accent}66 0%, #18181b 60%, #09090b 100%)`,
+                      }}
+                    />
+                  )}
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-transparent" />
+                  <span className="absolute left-2 top-2 grid h-4 w-4 place-items-center rounded-full bg-black/65 backdrop-blur-sm border border-white/20 text-[7px] font-black text-white shadow">
+                    S
+                  </span>
+                  <div className="absolute bottom-2 left-2 right-2 flex items-center gap-1.5">
+                    <span className="h-4 w-1 shrink-0 rounded-full" style={{ background: mix.accent }} />
+                    <span className="min-w-0 truncate text-[13px] font-black text-white drop-shadow">
+                      {mix.title}
+                    </span>
+                  </div>
                 </div>
-              </div>
-              <div className={`mt-2 line-clamp-2 text-[11px] leading-snug ${muted}`}>{mix.subtitle}</div>
-            </button>
-          ))}
+                <div className={`mt-1.5 line-clamp-2 text-[11px] leading-snug ${muted}`}>{mix.subtitle}</div>
+              </button>
+            );
+          })}
         </div>
       </section>
 
@@ -1200,17 +1266,17 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
       </section>
 
       {/* Row 3: Popular artists (Circular PFPs + 1-Tap Follow / Following) */}
-      <section className="space-y-3">
+      <section className="space-y-2.5">
         <div className="flex items-center justify-between">
-          <h2 className="text-lg sm:text-xl font-black tracking-tight">
+          <h2 className="text-base sm:text-lg font-black tracking-tight">
             {followedArtists.length > 0 ? 'Popular & Following artists' : 'Popular artists'}
           </h2>
         </div>
-        <div className="flex gap-3 overflow-x-auto pb-1.5 snap-x">
+        <div className="flex gap-2.5 overflow-x-auto pb-1.5 snap-x">
           {orderedArtists.map((artist) => (
             <div
               key={artist.name}
-              className={`snap-start shrink-0 w-32 rounded-2xl border p-2.5 flex flex-col items-center text-center gap-2 transition ${
+              className={`snap-start shrink-0 w-28 rounded-2xl border p-2 flex flex-col items-center text-center gap-1.5 transition ${
                 artist.followed
                   ? 'border-[var(--ink-primary)]/45 bg-[var(--ink-primary)]/10'
                   : cardBg
@@ -1220,20 +1286,21 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                 onClick={() => void handleOpenSpotlightArtist(artist.name)}
                 className="flex flex-col items-center gap-1.5 w-full group"
               >
-                <div className="w-16 h-16 rounded-full overflow-hidden bg-white/10 border border-white/15 shadow-md shrink-0">
+                <div className="w-14 h-14 rounded-full overflow-hidden bg-white/10 border border-white/15 shadow-md shrink-0">
                   {artist.imageUrl ? (
                     <img
                       src={artist.imageUrl}
                       alt={artist.name}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform"
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center">
-                      <User className="w-7 h-7 text-[var(--ink-primary)]" />
+                      <User className="w-5 h-5 text-[var(--ink-primary)]" />
                     </div>
                   )}
                 </div>
-                <div className="text-xs font-bold truncate w-full">{artist.name}</div>
+                <div className="text-[11px] font-bold truncate w-full">{artist.name}</div>
               </button>
 
               {onToggleFollowArtist && (
@@ -1254,12 +1321,12 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                 >
                   {artist.followed ? (
                     <>
-                      <UserCheck className="w-3 h-3" />
+                      <UserCheck className="w-2.5 h-2.5" />
                       <span>Following</span>
                     </>
                   ) : (
                     <>
-                      <UserPlus className="w-3 h-3" />
+                      <UserPlus className="w-2.5 h-2.5" />
                       <span>Follow</span>
                     </>
                   )}
@@ -1332,7 +1399,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                   key={t.id}
                   onClick={() =>
                     t.audioUrl.startsWith('http') && onPlayOnlineTrack
-                      ? onPlayOnlineTrack(t, displayRecentPool)
+                      ? onPlayOnlineTrack(t, displayRecentPool, 'search')
                       : onPlayTrack(t.id)
                   }
                   className="text-left group active:scale-[0.97] transition-transform"
@@ -1370,7 +1437,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                       <button
                         onClick={() =>
                           t.audioUrl.startsWith('http') && onPlayOnlineTrack
-                            ? onPlayOnlineTrack(t, displayRecentPool)
+                            ? onPlayOnlineTrack(t, displayRecentPool, 'search')
                             : onPlayTrack(t.id)
                         }
                         className="flex items-center gap-3 min-w-0 flex-1 text-left active:scale-[0.98] transition-transform"
@@ -1536,7 +1603,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                   key={`listen-${track.id}`}
                   onClick={() =>
                     (track.audioUrl.startsWith('http') || track.ytVideoId) && onPlayOnlineTrack
-                      ? onPlayOnlineTrack(track, displayRecentPool)
+                      ? onPlayOnlineTrack(track, displayRecentPool, 'search')
                       : onPlayTrack(track.id)
                   }
                   className="snap-start shrink-0 w-36 sm:w-40 text-left group srn-card-interactive"
@@ -1551,8 +1618,8 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                       alt={track.title}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
-                    <div className="absolute bottom-2 right-2 w-8 h-8 rounded-full bg-black/65 backdrop-blur-sm flex items-center justify-center shadow">
-                      <Play className="w-3.5 h-3.5 text-white fill-white ml-0.5" />
+                    <div className="absolute bottom-2 right-2 w-7 h-7 rounded-full bg-black/65 backdrop-blur-sm flex items-center justify-center shadow">
+                      <Play className="w-3 h-3 text-white fill-white ml-0.5" />
                     </div>
                   </div>
                   <div
@@ -1573,7 +1640,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
       {/* Vibe Stations */}
       <section className="space-y-2.5">
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-extrabold tracking-tight">Vibe Stations</h2>
+          <h2 className="text-base sm:text-lg font-extrabold tracking-tight">Vibe Stations</h2>
           {(activeMixTracks.length > 0 || trendingTracks.length > 0) && onShuffleOnlineTracks && (
             <button
               onClick={() => onShuffleOnlineTracks(activeMixTracks.length > 0 ? activeMixTracks : trendingTracks)}
@@ -1592,53 +1659,68 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                 if (profile && !profile.startsWith('data:image/svg+xml')) return profile;
                 return Object.values(tracksById).find((track) =>
                   extractPrimaryArtistName(track.artist).toLowerCase() === artist.toLowerCase() &&
-                  Boolean(track.coverUrl)
+                  Boolean(track.coverUrl) &&
+                  !track.coverUrl.startsWith('data:image/svg+xml')
                 )?.coverUrl || '';
               })
               .filter((cover, index, list) => Boolean(cover) && list.indexOf(cover) === index)
               .slice(0, 3);
+            const stationCover =
+              collectionCovers[st.label.toLowerCase()] ||
+              artistCovers[0] ||
+              trendingTracks.find((track) =>
+                st.artists.some((artist) => track.artist.toLowerCase().includes(artist.toLowerCase()))
+              )?.coverUrl ||
+              '';
             return (
-            <button
-              key={st.label}
-              onClick={() => void handleOpenMix(
-                `vibe-${st.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-                st.label,
-                st.artists.length > 0 ? `Featuring ${st.artists.slice(0, 3).join(', ')} and more` : 'A personalized station mix',
-                trendingTracks.find((track) => st.artists.some((artist) =>
-                  track.artist.toLowerCase().includes(artist.toLowerCase())
-                ))?.coverUrl || '',
-                '#ff375f',
-                st.query,
-                st.artists
-              )}
-              className={`relative overflow-hidden rounded-2xl p-3.5 text-left text-white shadow-lg transition hover:scale-[1.02] active:scale-95 bg-gradient-to-br ${st.gradient}`}
-            >
-              {artistCovers.length > 0 ? (
-                <div className="absolute inset-0 flex opacity-45">
-                  {artistCovers.map((cover, coverIndex) => (
-                    <img
-                      key={cover}
-                      src={cover}
-                      alt=""
-                      loading="lazy"
-                      className="h-full min-w-0 flex-1 object-cover"
-                      style={{ marginLeft: coverIndex > 0 ? '-12%' : 0 }}
-                    />
-                  ))}
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-black/5" />
-                </div>
-              ) : null}
-              <div className="relative z-10">
-              <div className="text-xs font-extrabold leading-tight drop-shadow">{st.label}</div>
-              <div className="text-[10px] opacity-85 mt-1 flex items-center gap-1">
-                {stationLoadingLabel === st.label ? (
-                  <><Loader2 className="h-2.5 w-2.5 animate-spin" /> Loading mix</>
-                ) : (
-                  <><Play className="w-2.5 h-2.5 fill-white" /> Play Mix</>
+              <button
+                key={st.label}
+                onClick={() => void handleOpenMix(
+                  `vibe-${st.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+                  st.label,
+                  st.artists.length > 0 ? `Featuring ${st.artists.slice(0, 3).join(', ')} and more` : 'Curated chill & lo-fi station mix',
+                  stationCover,
+                  '#ff375f',
+                  st.query,
+                  st.artists
                 )}
-              </div>
-              </div>
-            </button>
+                className={`relative h-28 sm:h-32 overflow-hidden rounded-2xl p-3 flex flex-col justify-end text-left text-white shadow-lg transition hover:scale-[1.02] active:scale-95 bg-gradient-to-br ${st.gradient}`}
+              >
+                {artistCovers.length > 1 ? (
+                  <div className="absolute inset-0 flex opacity-70">
+                    {artistCovers.map((cover, coverIndex) => (
+                      <img
+                        key={cover}
+                        src={cover}
+                        alt=""
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        className="h-full min-w-0 flex-1 object-cover object-[50%_22%]"
+                        style={{ marginLeft: coverIndex > 0 ? '-10%' : 0 }}
+                      />
+                    ))}
+                  </div>
+                ) : stationCover ? (
+                  <img
+                    src={stationCover}
+                    alt={st.label}
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 h-full w-full object-cover object-[50%_22%] opacity-75"
+                  />
+                ) : null}
+                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/35 to-black/10" />
+                <div className="relative z-10">
+                  <div className="text-xs font-extrabold leading-tight drop-shadow">{st.label}</div>
+                  <div className="text-[10px] opacity-85 mt-0.5 flex items-center gap-1">
+                    {stationLoadingLabel === st.label ? (
+                      <><Loader2 className="h-2.5 w-2.5 animate-spin" /> Loading mix</>
+                    ) : (
+                      <><Play className="w-2.5 h-2.5 fill-white" /> Open Mix</>
+                    )}
+                  </div>
+                </div>
+              </button>
             );
           })}
         </div>
@@ -1656,7 +1738,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
             <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-[var(--ink-primary)]">
               Your listening interests
             </p>
-            <h2 className="mt-1 text-lg font-black tracking-tight">Your Taste Radio</h2>
+            <h2 className="mt-0.5 text-base sm:text-lg font-black tracking-tight">Your Taste Radio</h2>
             <p className={`mt-0.5 text-xs ${muted}`}>A distinct radio mix for each top artist.</p>
           </div>
         </div>
@@ -1664,9 +1746,12 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           <div className="flex gap-3 overflow-x-auto pb-1 snap-x">
             {tasteRadioArtists.map((artist, index) => {
               const profile = artistAvatars[artist.toLowerCase()];
-              const cover = profile?.imageUrl || trendingTracks.find((track) =>
-                track.artist.toLowerCase().includes(artist.toLowerCase())
-              )?.coverUrl || '';
+              const cover =
+                (profile?.imageUrl && !profile.imageUrl.startsWith('data:image/svg+xml') ? profile.imageUrl : '') ||
+                trendingTracks.find((track) =>
+                  track.artist.toLowerCase().includes(artist.toLowerCase())
+                )?.coverUrl ||
+                '';
               return (
                 <button
                   key={artist}
@@ -1680,27 +1765,29 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                     `${artist} radio`,
                     [artist]
                   )}
-                  className="snap-start w-40 shrink-0 text-left sm:w-44"
+                  className="snap-start w-36 shrink-0 text-left sm:w-40 group"
                 >
-                  <div className="relative h-40 w-40 overflow-hidden rounded-xl bg-gradient-to-br from-zinc-700 to-zinc-950 sm:h-44 sm:w-44">
+                  <div className="relative h-36 w-36 overflow-hidden rounded-xl bg-gradient-to-br from-zinc-700 to-zinc-950 sm:h-40 sm:w-40 shadow-lg border border-white/10">
                     {cover ? (
                       <img
                         src={cover}
-                        alt=""
+                        alt={`${artist} Radio`}
                         loading="lazy"
+                        referrerPolicy="no-referrer"
                         onError={(event) => {
                           event.currentTarget.style.display = 'none';
                         }}
-                        className="h-full w-full object-cover"
+                        className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-105"
                       />
                     ) : (
                       <div className="h-full w-full bg-gradient-to-br from-zinc-700 to-zinc-950" />
                     )}
-                    <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-white px-2 py-1 text-[8px] font-black uppercase text-black">
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
+                    <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/65 backdrop-blur-sm border border-white/15 px-2 py-0.5 text-[8px] font-black uppercase text-white">
                       <Radio className="h-2.5 w-2.5" /> Radio
                     </span>
                   </div>
-                  <div className="mt-2 truncate text-[13px] font-bold">{artist} Radio</div>
+                  <div className="mt-1.5 truncate text-[13px] font-bold">{artist} Radio</div>
                   <div className={`mt-0.5 line-clamp-2 text-[11px] ${muted}`}>Personal mix for {artist}</div>
                 </button>
               );
@@ -1724,125 +1811,121 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
       </section>
 
       {/* Popular radio & Featured Charts */}
-          <section className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg sm:text-xl font-extrabold tracking-tight">Popular radio</h2>
-            </div>
-            <div className="flex gap-3.5 overflow-x-auto pb-2 snap-x">
-              {POPULAR_RADIOS.map((radio) => (
-                <button
-                  key={radio.id}
-                  onClick={() => void handleOpenMix(
-                    radio.id,
-                    radio.title,
-                    radio.subtitle,
-                    artistAvatars[radio.artists[0].toLowerCase()]?.imageUrl || '',
-                    '#ff375f',
-                    radio.query,
-                    radio.artists
+      <section className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base sm:text-lg font-extrabold tracking-tight">Popular radio</h2>
+        </div>
+        <div className="flex gap-3 overflow-x-auto pb-2 snap-x">
+          {POPULAR_RADIOS.map((radio) => {
+            const leadAvatar = artistAvatars[radio.artists[0].toLowerCase()]?.imageUrl;
+            const leadCover =
+              (leadAvatar && !leadAvatar.startsWith('data:image/svg+xml') ? leadAvatar : '') ||
+              trendingTracks.find((track) =>
+                track.artist.toLowerCase().includes(radio.artists[0].toLowerCase())
+              )?.coverUrl ||
+              '';
+            return (
+              <button
+                key={radio.id}
+                onClick={() => void handleOpenMix(
+                  radio.id,
+                  radio.title,
+                  radio.subtitle,
+                  leadCover,
+                  '#ff375f',
+                  radio.query,
+                  radio.artists
+                )}
+                className="snap-start shrink-0 w-36 sm:w-40 text-left group srn-card-interactive"
+              >
+                <div
+                  className={`relative w-36 h-36 sm:w-40 sm:h-40 rounded-xl overflow-hidden p-3 flex flex-col justify-between shadow-xl bg-gradient-to-br ${radio.accentBg} border border-white/10`}
+                >
+                  {leadCover && (
+                    <img
+                      src={leadCover}
+                      alt={radio.title}
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                      onError={(event) => {
+                        event.currentTarget.style.display = 'none';
+                      }}
+                      className="absolute inset-0 h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-105"
+                    />
                   )}
-                  className="snap-start shrink-0 w-40 sm:w-44 text-left group srn-card-interactive"
-                >
-                  <div
-                    className={`relative w-40 h-40 sm:w-44 sm:h-44 rounded-xl overflow-hidden p-3.5 flex flex-col justify-between shadow-xl bg-gradient-to-br ${radio.accentBg} border border-white/10`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="inline-flex items-center gap-1 text-[9px] font-extrabold uppercase tracking-widest text-white/80">
-                        <Radio className="w-3 h-3" />
-                        Radio
-                      </span>
-                      {artistAvatars[radio.artists[0].toLowerCase()]?.imageUrl &&
-                        !artistAvatars[radio.artists[0].toLowerCase()].imageUrl.startsWith('data:image/svg+xml') && (
-                          <img
-                            src={artistAvatars[radio.artists[0].toLowerCase()].imageUrl}
-                            alt={radio.artists[0]}
-                            onError={(event) => {
-                              event.currentTarget.style.display = 'none';
-                            }}
-                            className="h-7 w-7 rounded-full object-cover shadow"
-                          />
-                        )}
-                    </div>
-                    <div className="grid grid-cols-3 gap-1.5 my-1">
-                      {radio.artists.map((name) => {
-                        const profile = artistAvatars[name.toLowerCase()];
-                        const artwork = profile?.imageUrl && !profile.imageUrl.startsWith('data:image/svg+xml')
-                          ? profile.imageUrl
-                          : trendingTracks.find((track) =>
-                              track.artist.toLowerCase().includes(name.toLowerCase())
-                            )?.coverUrl;
-                        return artwork ? (
-                          <img
-                            key={name}
-                            src={artwork}
-                            alt={name}
-                            loading="lazy"
-                            onError={(event) => {
-                              event.currentTarget.style.display = 'none';
-                            }}
-                            className="h-11 w-full rounded-lg border border-white/10 object-cover"
-                          />
-                        ) : (
-                          <span
-                            key={name}
-                            aria-hidden="true"
-                            className={`h-11 rounded-lg bg-gradient-to-br ${radio.accentBg} opacity-60`}
-                          />
-                        );
-                      })}
-                    </div>
-                    <div className="flex items-center gap-1 text-xs font-black text-white truncate">
-                      {stationLoadingLabel === radio.title && <Loader2 className="h-3 w-3 shrink-0 animate-spin" />}
-                      {radio.title}
-                    </div>
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-black/25" />
+                  <div className="relative z-10 flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-black/60 backdrop-blur-sm border border-white/15 px-2 py-0.5 text-[8px] font-extrabold uppercase tracking-wider text-white/90">
+                      <Radio className="w-2.5 h-2.5" />
+                      Radio
+                    </span>
                   </div>
-                  <div className="mt-2 text-[13px] font-bold truncate">{radio.title}</div>
-                  <div className={`text-[11px] line-clamp-2 leading-snug ${muted}`}>
-                    {radio.subtitle}
+                  <div className="relative z-10 flex items-center gap-1 text-xs font-black text-white truncate drop-shadow">
+                    {stationLoadingLabel === radio.title && <Loader2 className="h-3 w-3 shrink-0 animate-spin" />}
+                    <span className="truncate">{radio.title}</span>
                   </div>
-                </button>
-              ))}
-            </div>
-          </section>
+                </div>
+                <div className="mt-1.5 text-[13px] font-bold truncate">{radio.title}</div>
+                <div className={`text-[11px] line-clamp-2 leading-snug ${muted}`}>
+                  {radio.subtitle}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
-          <section className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg sm:text-xl font-extrabold tracking-tight flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-[var(--ink-primary)]" />
-                <span>Featured Charts</span>
-              </h2>
-            </div>
-            <div className="flex gap-3.5 overflow-x-auto pb-2 snap-x">
-              {FEATURED_CHARTS.map((chart) => (
-                <button
-                  key={chart.id}
-                  onClick={() => void handleOpenChart(chart)}
-                  className="snap-start shrink-0 w-40 sm:w-44 text-left group srn-card-interactive"
-                  aria-label={`Open ${chart.title} tracklist`}
+      <section className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base sm:text-lg font-extrabold tracking-tight flex items-center gap-1.5">
+            <TrendingUp className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
+            <span>Featured Charts</span>
+          </h2>
+        </div>
+        <div className="flex gap-3 overflow-x-auto pb-2 snap-x">
+          {FEATURED_CHARTS.map((chart) => {
+            const chartCover =
+              (chart.chartSource === 'india' ? trendingTracks[0]?.coverUrl : '') ||
+              collectionCovers[chart.title.toLowerCase()] ||
+              '';
+            return (
+              <button
+                key={chart.id}
+                onClick={() => void handleOpenChart(chart)}
+                className="snap-start shrink-0 w-36 sm:w-40 text-left group srn-card-interactive"
+                aria-label={`Open ${chart.title} tracklist`}
+              >
+                <div
+                  className={`relative w-36 h-36 sm:w-40 sm:h-40 rounded-xl overflow-hidden p-3.5 flex flex-col justify-between shadow-xl bg-gradient-to-br ${chart.gradient} border border-white/10`}
                 >
-                  <div
-                    className={`relative w-40 h-40 sm:w-44 sm:h-44 rounded-xl overflow-hidden p-4 flex flex-col justify-between shadow-xl bg-gradient-to-br ${chart.gradient}`}
-                  >
-                    <div className="text-[10px] font-black uppercase tracking-widest text-white/85">
-                      {chart.tag}
-                    </div>
-                    <div>
-                      <div className="text-lg font-black text-white leading-tight drop-shadow">
-                        {chart.title}
-                      </div>
-                      <div className="mt-2 inline-block px-2 py-0.5 rounded-md bg-black/30 text-[9px] font-extrabold uppercase tracking-wider text-white/90">
-                        {chart.chartSource ? 'Live Chart Feed' : 'Catalog Search · Unranked'}
-                      </div>
+                  {chartCover && (
+                    <img
+                      src={chartCover}
+                      alt={chart.title}
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                      className="absolute inset-0 h-full w-full object-cover object-top opacity-55 transition-transform duration-300 group-hover:scale-105"
+                    />
+                  )}
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/35 to-black/15" />
+                  <div className="relative z-10 text-[9px] font-black uppercase tracking-widest text-white/90">
+                    {chart.tag}
+                  </div>
+                  <div className="relative z-10">
+                    <div className="text-base font-black text-white leading-tight drop-shadow">
+                      {chart.title}
                     </div>
                   </div>
-                  <div className="mt-2 text-[13px] font-bold truncate">{chart.title}</div>
-                  <div className={`text-[11px] line-clamp-2 leading-snug ${muted}`}>
-                    {chart.subtitle}
-                  </div>
-                </button>
-              ))}
-            </div>
-          </section>
+                </div>
+                <div className="mt-1.5 text-[13px] font-bold truncate">{chart.title}</div>
+                <div className={`text-[11px] line-clamp-2 leading-snug ${muted}`}>
+                  {chart.subtitle}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
     </div>
   );
 });

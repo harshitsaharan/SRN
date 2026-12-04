@@ -18,7 +18,7 @@ import {
   fetchArtistDiscographyBatch,
   searchOnlineCatalogPage,
 } from '../services/ytMusicCatalog';
-import { AppSettings, Track } from '../types/music';
+import { AppSettings, PlayOnlineMode, Track } from '../types/music';
 import { FollowedArtist, isArtistFollowed } from '../storage/followedArtists';
 import { formatTime } from '../utils/lrcParser';
 
@@ -27,7 +27,7 @@ interface YtMusicViewProps {
   favoriteIds: string[];
   followedArtists?: FollowedArtist[];
   settings: AppSettings;
-  onPlayOnlineTrack: (track: Track, contextTracks?: Track[]) => void;
+  onPlayOnlineTrack: (track: Track, contextTracks?: Track[], mode?: PlayOnlineMode) => void;
   onShuffleOnlineTracks: (tracks: Track[]) => void;
   onAddOnlineTrackToQueue: (track: Track) => void;
   onToggleLike: (trackId: string) => void;
@@ -332,7 +332,7 @@ export const YtMusicView: React.FC<YtMusicViewProps> = React.memo(({
                 }`}
               >
                 <button
-                  onClick={() => onPlayOnlineTrack(track, results)}
+                  onClick={() => onPlayOnlineTrack(track, results, selectedArtist ? 'artist' : 'search')}
                   className="relative w-14 h-14 rounded-xl overflow-hidden shrink-0 shadow"
                 >
                   <img src={track.coverUrl} alt={track.title} className="w-full h-full object-cover" />
@@ -341,7 +341,7 @@ export const YtMusicView: React.FC<YtMusicViewProps> = React.memo(({
                   </div>
                 </button>
                 <div
-                  onClick={() => onPlayOnlineTrack(track, results)}
+                  onClick={() => onPlayOnlineTrack(track, results, selectedArtist ? 'artist' : 'search')}
                   className="min-w-0 flex-1 cursor-pointer"
                 >
                   <div className="text-sm font-bold truncate">{track.title}</div>

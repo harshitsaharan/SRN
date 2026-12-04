@@ -9,6 +9,7 @@ const KEY_FLOW_STATS = 'srn_flow_stats_v1';
 const KEY_SEARCH_HISTORY = 'srn_search_history_v1';
 const KEY_SAVED_ONLINE_TRACKS = 'srn_saved_online_tracks_v1';
 const KEY_PLAYBACK_STATE = 'srn_playback_state_v1';
+const KEY_SMART_SHUFFLE_MIGRATED = 'srn_smart_shuffle_default_v2';
 
 const LEGACY_KEYS: Record<string, string> = {
   [KEY_SETTINGS]: 'auris_settings_v1',
@@ -82,7 +83,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   muted: false,
   repeatMode: 'all',
   shuffleEnabled: true,
-  smartShuffleEnabled: false,
+  smartShuffleEnabled: true,
   clickWheelSound: true,
   aiStrictMode: false,
   listenBrainzToken: '',
@@ -104,9 +105,21 @@ function safeJsonParse<T>(raw: string | null, fallback: T): T {
 
 export function loadSettings(): AppSettings {
   const parsed = safeJsonParse<Partial<AppSettings>>(readStorageItem(KEY_SETTINGS), {});
+  let migratedSmartShuffle = parsed.smartShuffleEnabled;
+  try {
+    if (localStorage.getItem(KEY_SMART_SHUFFLE_MIGRATED) !== '1') {
+      localStorage.setItem(KEY_SMART_SHUFFLE_MIGRATED, '1');
+      if (parsed.shuffleEnabled !== false) {
+        migratedSmartShuffle = true;
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
   return {
     ...DEFAULT_SETTINGS,
     ...parsed,
+    smartShuffleEnabled: migratedSmartShuffle ?? DEFAULT_SETTINGS.smartShuffleEnabled,
     manualInk: {
       ...DEFAULT_SETTINGS.manualInk,
       ...(parsed.manualInk ?? {}),

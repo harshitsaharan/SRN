@@ -3,8 +3,57 @@ import type { PlaybackEvent, Track } from '../types/music';
 type RandomSource = () => number;
 
 const normalize = (value?: string) => (value ?? '').trim().toLocaleLowerCase();
-const artistKey = (track: Track) => normalize(track.artistId || track.artist) || `track:${track.id}`;
+const primaryArtistName = (artist?: string) =>
+  (artist ?? '')
+    .split(/[,&|•]|\bfeat\.?\b|\bft\.?\b/i)[0]
+    .replace(/\b(official|vevo|topic|music)\b/gi, '')
+    .trim();
+const primaryArtistKey = (track: Track) =>
+  normalize(primaryArtistName(track.artist)) || normalize(track.artistId || track.artist) || `track:${track.id}`;
+const artistKey = (track: Track) => primaryArtistKey(track);
 const albumKey = (track: Track) => normalize(track.albumId || track.album);
+
+const KNOWN_LANGUAGE_HINTS = [
+  'punjabi',
+  'haryanvi',
+  'hindi',
+  'english',
+  'tamil',
+  'telugu',
+  'malayalam',
+  'kannada',
+  'bhojpuri',
+  'marathi',
+  'gujarati',
+  'bengali',
+  'rajasthani',
+  'urdu',
+  'korean',
+  'k-pop',
+  'spanish',
+  'latin',
+  'japanese',
+  'arabic',
+];
+
+function normalizedLanguage(track: Track): string {
+  const raw = normalize(track.language);
+  if (raw && raw !== 'unknown' && raw !== 'instrumental') {
+    return raw === 'kpop' ? 'korean' : raw;
+  }
+  const tokens = [
+    ...(track.genres ?? []),
+    track.genre ?? '',
+  ]
+    .map(normalize)
+    .filter(Boolean);
+  for (const token of tokens) {
+    for (const hint of KNOWN_LANGUAGE_HINTS) {
+      if (token.includes(hint)) return hint === 'k-pop' ? 'korean' : hint;
+    }
+  }
+  return '';
+}
 
 function shuffle<T>(values: T[], random: RandomSource): T[] {
   const result = [...values];
@@ -106,6 +155,16 @@ function contentSimilarity(seed: Track, candidate: Track): number {
   const genreScore = overlap(stringSet(seed, 'genres'), stringSet(candidate, 'genres'));
   const moodScore = overlap(stringSet(seed, 'moodTags'), stringSet(candidate, 'moodTags'));
   const sameArtist = artistKey(seed) && artistKey(seed) === artistKey(candidate) ? 1 : 0;
+  const seedLang = normalizedLanguage(seed);
+  const candLang = normalizedLanguage(candidate);
+  const languageAdjustment =
+    seedLang && candLang
+      ? seedLang === candLang
+        ? 0.3
+        : sameArtist
+          ? 0
+          : -0.25
+      : 0;
   const yearScore =
     seed.releaseYear && candidate.releaseYear
       ? Math.max(0, 1 - Math.abs(seed.releaseYear - candidate.releaseYear) / 30)
@@ -118,8 +177,15 @@ function contentSimilarity(seed: Track, candidate: Track): number {
     typeof seed.tempo === 'number' && typeof candidate.tempo === 'number'
       ? Math.max(0, 1 - Math.abs(seed.tempo - candidate.tempo) / 120)
       : 0;
-  return Math.min(1, genreScore * 0.35 + moodScore * 0.25 + sameArtist * 0.2 +
-    yearScore * 0.1 + energyScore * 0.05 + tempoScore * 0.05);
+  const baseScore =
+    genreScore * 0.35 +
+    moodScore * 0.25 +
+    sameArtist * 0.2 +
+    yearScore * 0.1 +
+    energyScore * 0.05 +
+    tempoScore * 0.05 +
+    languageAdjustment;
+  return Math.max(0, Math.min(1, baseScore));
 }
 
 export function recommendCandidates(
@@ -230,6 +296,9 @@ export function recommendCandidates(
   const exploratory = [...scored].sort((a, b) => b.exploration - a.exploration);
   const selected: Track[] = [];
   const selectedIds = new Set<string>();
+  const artistPickCounts = new Map<string, number>();
+  const uniqueArtistCount = new Set(filtered.map(artistKey)).size;
+  const maxPerArtist = uniqueArtistCount >= 4 ? Math.max(2, Math.ceil(resultLength / 4)) : resultLength;
 
   for (let index = 0; index < resultLength; index++) {
     const isExplorationSlot =
@@ -240,12 +309,21 @@ export function recommendCandidates(
     const lastArtist = lastTrack ? artistKey(lastTrack) : '';
     const pick = (ordered: typeof scored) =>
       ordered.find(
+        ({ track }) =>
+          !selectedIds.has(track.id) &&
+          (!lastArtist || artistKey(track) !== lastArtist) &&
+          (artistPickCounts.get(artistKey(track)) ?? 0) < maxPerArtist
+      ) ??
+      ordered.find(
         ({ track }) => !selectedIds.has(track.id) && (!lastArtist || artistKey(track) !== lastArtist)
-      ) ?? ordered.find(({ track }) => !selectedIds.has(track.id));
+      ) ??
+      ordered.find(({ track }) => !selectedIds.has(track.id));
     const picked = pick(primary) ?? pick(secondary);
     if (!picked) break;
     selected.push(picked.track);
     selectedIds.add(picked.track.id);
+    const pickedArtist = artistKey(picked.track);
+    artistPickCounts.set(pickedArtist, (artistPickCounts.get(pickedArtist) ?? 0) + 1);
   }
   return selected;
 }

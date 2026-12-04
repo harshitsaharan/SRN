@@ -13,6 +13,7 @@ import {
   Play,
   Plus,
   Search as SearchIcon,
+  Shuffle,
   User,
   UserCheck,
   UserPlus,
@@ -29,7 +30,7 @@ import {
 import { PlaylistDetailData, PlaylistDetailView } from './PlaylistDetailView';
 import { ArtistProfilePanel } from './ArtistProfilePanel';
 import { FollowedArtist, isArtistFollowed } from '../storage/followedArtists';
-import { AppSettings, FlowTrackStats, Playlist, SearchHistoryItem, Track } from '../types/music';
+import { AppSettings, FlowTrackStats, PlayOnlineMode, Playlist, SearchHistoryItem, Track } from '../types/music';
 import { countLocalArtistPlays } from '../utils/artistMetrics';
 import { formatTime } from '../utils/lrcParser';
 
@@ -43,7 +44,7 @@ interface SearchViewProps {
   searchHistory?: SearchHistoryItem[];
   onPlayTrack: (trackId: string, seekTo?: number) => void;
   onAddToQueue: (trackId: string) => void;
-  onPlayOnlineTrack: (track: Track, contextTracks?: Track[]) => void;
+  onPlayOnlineTrack: (track: Track, contextTracks?: Track[], mode?: PlayOnlineMode) => void;
   onShuffleOnlineTracks?: (tracks: Track[]) => void;
   onAddOnlineTrackToQueue: (track: Track) => void;
   onAddTrackToPlaylist?: (playlistId: string, trackId: string) => void;
@@ -420,7 +421,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         data={selectedAlbumView}
         currentTrackId={null}
         isLight={isLight}
-        onPlayTrack={(track, albumTracks) => onPlayOnlineTrack(track, albumTracks)}
+        onPlayTrack={(track, albumTracks) => onPlayOnlineTrack(track, albumTracks, 'collection')}
         onShuffle={(albumTracks) => {
           if (onShuffleOnlineTracks) {
             onShuffleOnlineTracks(albumTracks);
@@ -430,7 +431,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
               const next = Math.floor(Math.random() * (index + 1));
               [shuffled[index], shuffled[next]] = [shuffled[next], shuffled[index]];
             }
-            onPlayOnlineTrack(shuffled[0], shuffled);
+            onPlayOnlineTrack(shuffled[0], shuffled, 'collection');
           }
         }}
         onRetry={selectedAlbum ? () => void handleOpenAlbum(selectedAlbum) : undefined}
@@ -444,12 +445,12 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         data={selectedPlaylistView}
         currentTrackId={null}
         isLight={isLight}
-        onPlayTrack={(track, playlistTracks) => onPlayOnlineTrack(track, playlistTracks)}
+        onPlayTrack={(track, playlistTracks) => onPlayOnlineTrack(track, playlistTracks, 'collection')}
         onShuffle={(playlistTracks) => {
           if (onShuffleOnlineTracks) {
             onShuffleOnlineTracks(playlistTracks);
           } else if (playlistTracks.length > 0) {
-            onPlayOnlineTrack(playlistTracks[0], playlistTracks);
+            onPlayOnlineTrack(playlistTracks[0], playlistTracks, 'collection');
           }
         }}
       />
@@ -574,7 +575,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                 >
                   <button
                     onClick={() => {
-                      if (item.track) onPlayOnlineTrack(item.track);
+                      if (item.track) onPlayOnlineTrack(item.track, undefined, 'search');
                       else onPlayTrack(item.id);
                     }}
                     className="flex items-center gap-3 min-w-0 flex-1 text-left"
@@ -619,28 +620,41 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
               <div className={`text-xs ${muted}`}>{filteredOnlineResults.length} tracks</div>
             </div>
           </div>
-          {onToggleFollowArtist && (
-            <button
-              onClick={() => onToggleFollowArtist(selectedArtist)}
-              className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-extrabold transition active:scale-95 ${
-                isArtistFollowed(followedArtists, selectedArtist.name)
-                  ? 'bg-white text-black'
-                  : 'border border-white/30 bg-white/10 hover:bg-white/20 text-white'
-              }`}
-            >
-              {isArtistFollowed(followedArtists, selectedArtist.name) ? (
-                <>
-                  <UserCheck className="w-3.5 h-3.5" />
-                  <span>Following</span>
-                </>
-              ) : (
-                <>
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>Follow</span>
-                </>
-              )}
-            </button>
-          )}
+          <div className="flex items-center gap-2 shrink-0">
+            {filteredOnlineResults.length > 0 && onShuffleOnlineTracks && (
+              <button
+                onClick={() => onShuffleOnlineTracks(filteredOnlineResults)}
+                className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-extrabold transition active:scale-95 shadow"
+                style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
+                title={`Shuffle ${selectedArtist.name} & Similar`}
+              >
+                <Shuffle className="w-3.5 h-3.5" />
+                <span>Shuffle</span>
+              </button>
+            )}
+            {onToggleFollowArtist && (
+              <button
+                onClick={() => onToggleFollowArtist(selectedArtist)}
+                className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-extrabold transition active:scale-95 ${
+                  isArtistFollowed(followedArtists, selectedArtist.name)
+                    ? 'bg-white text-black'
+                    : 'border border-white/30 bg-white/10 hover:bg-white/20 text-white'
+                }`}
+              >
+                {isArtistFollowed(followedArtists, selectedArtist.name) ? (
+                  <>
+                    <UserCheck className="w-3.5 h-3.5" />
+                    <span>Following</span>
+                  </>
+                ) : (
+                  <>
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Follow</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -695,7 +709,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                             type="button"
                             onClick={() => {
                               if (featuredAlbum) void handleOpenAlbum(featuredAlbum);
-                              else if (featuredTrack) onPlayOnlineTrack(featuredTrack, filteredOnlineResults);
+                              else if (featuredTrack) onPlayOnlineTrack(featuredTrack, filteredOnlineResults, 'search');
                             }}
                             className="flex min-w-0 flex-1 items-center gap-3 text-left"
                             disabled={!featuredAlbum && !featuredTrack}
@@ -864,7 +878,13 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                       className="flex items-center justify-between gap-2.5 py-1.5 px-1.5 rounded-xl hover:bg-white/[0.05] transition"
                     >
                       <button
-                        onClick={() => onPlayOnlineTrack(track, filteredOnlineResults)}
+                        onClick={() =>
+                          onPlayOnlineTrack(
+                            track,
+                            filteredOnlineResults,
+                            selectedArtist ? 'artist' : 'search'
+                          )
+                        }
                         className="flex items-center gap-3 min-w-0 flex-1 text-left"
                       >
                         <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0">

@@ -158,3 +158,48 @@ test('artist track filtering excludes reactions, unrelated channels, and long vi
   );
   assert.deepEqual(results.map(({ id }) => id), ['official', 'official-vevo', 'feat']);
 });
+
+test('recommendations strongly favor matching language and diversify artists', () => {
+  const seed = track('punjabi-seed', 'Sidhu Moose Wala', {
+    genres: ['Punjabi'],
+    language: 'punjabi',
+  });
+  const candidates = [
+    track('hindi-pop', 'Arijit Singh', {
+      genres: ['Hindi'],
+      language: 'hindi',
+      playCount: 9999999,
+    }),
+    track('punjabi-1', 'Karan Aujla', { genres: ['Punjabi'], language: 'punjabi', playCount: 1000 }),
+    track('punjabi-2', 'Shubh', { genres: ['Punjabi'], language: 'punjabi', playCount: 950 }),
+    track('punjabi-3', 'AP Dhillon', { genres: ['Punjabi'], language: 'punjabi', playCount: 900 }),
+    track('punjabi-4', 'Diljit Dosanjh', { genres: ['Punjabi'], language: 'punjabi', playCount: 850 }),
+    track('punjabi-same-1', 'Sidhu Moose Wala, Byg Byrd', {
+      genres: ['Punjabi'],
+      language: 'punjabi',
+      playCount: 5000,
+    }),
+    track('punjabi-same-2', 'Sidhu Moose Wala', {
+      genres: ['Punjabi'],
+      language: 'punjabi',
+      playCount: 4900,
+    }),
+    track('punjabi-same-3', 'Sidhu Moose Wala, Bohemia', {
+      genres: ['Punjabi'],
+      language: 'punjabi',
+      playCount: 4800,
+    }),
+  ];
+
+  const recommendations = recommendCandidates(seed, candidates, [], [], 6, 2000);
+  assert.equal(recommendations.length, 6);
+  // None of the top 5 slots should pick Hindi over matching Punjabi tracks
+  const topFiveLanguages = recommendations.slice(0, 5).map((t) => t.language);
+  assert.ok(topFiveLanguages.every((lang) => lang === 'punjabi'));
+  // Primary artist streak (including featured collaborations) must not repeat back-to-back
+  for (let i = 1; i < recommendations.length; i++) {
+    const prevPrimary = recommendations[i - 1].artist.split(',')[0].trim();
+    const currPrimary = recommendations[i].artist.split(',')[0].trim();
+    assert.notEqual(currPrimary, prevPrimary);
+  }
+});

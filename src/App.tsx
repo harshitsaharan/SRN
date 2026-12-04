@@ -100,6 +100,7 @@ import {
   FlowTrackStats,
   InkPalette,
   NavTab,
+  PlayOnlineMode,
   Playlist,
   SearchHistoryItem,
   Track,
@@ -191,6 +192,13 @@ function smartShuffleIds(
   ];
 }
 
+function getTimeGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour >= 5 && hour < 12) return 'Good morning';
+  if (hour >= 12 && hour < 17) return 'Good afternoon';
+  return 'Good evening';
+}
+
 export function App() {
   const [tracks, setTracks] = useState<Track[]>([]);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
@@ -231,6 +239,8 @@ export function App() {
   );
   const [smartShuffleLoading, setSmartShuffleLoading] = useState(false);
   const smartSeedRef = useRef<string | null>(null);
+  const radioSeedTrackRef = useRef<Track | null>(null);
+  const extendingQueueRef = useRef<boolean>(false);
   const scrobbledTrackRef = useRef<string | null>(null);
   const completionProgressRef = useRef<{
     trackId: string;
@@ -965,22 +975,26 @@ export function App() {
           }
         } else if (
           !playlistModeRef.current &&
-          workingQueue.length <= 2 &&
           activeTrack &&
           !activeTrack.isBuiltIn &&
-          (cfg.shuffleEnabled || cfg.repeatMode === 'all')
+          ((cfg.shuffleEnabled && cfg.smartShuffleEnabled) ||
+            (workingQueue.length <= 2 && (cfg.shuffleEnabled || cfg.repeatMode === 'all')))
         ) {
+          const seed = activeTrack;
           const excludeIds = new Set<string>([...workingQueue, ...banned]);
           const excludeTitles = new Set<string>(
-            workingQueue.map((id) => map[id]?.title?.toLowerCase() || '').filter(Boolean)
+            workingQueue
+              .map((id) => map[id]?.title?.toLowerCase().replace(/\(.*?\)/g, '').trim() || '')
+              .filter(Boolean)
           );
+          setSmartShuffleLoading(true);
           void getRecommendedTracks({
             userId: stateRef.current.telemetryUserId,
-            currentTrackId: activeTrack.id,
-            currentTrack: activeTrack,
+            currentTrackId: seed.id,
+            currentTrack: seed,
             excludeTrackIds: [...excludeIds],
             excludeTrackTitles: [...excludeTitles],
-            limit: 8,
+            limit: 10,
             historyTracks: Object.values(stateRef.current.tracksById),
           })
             .then((recs) => {
@@ -989,17 +1003,24 @@ export function App() {
                 for (const r of recs) newMap[r.id] = r;
                 setOnlineTracksMap((prev) => ({ ...prev, ...newMap }));
                 stateRef.current.tracksById = { ...stateRef.current.tracksById, ...newMap };
-                const newIds = recs.map((r) => r.id);
-                const expanded = [...stateRef.current.queueIds, ...newIds];
-                setQueueIds(expanded);
-                stateRef.current.queueIds = expanded;
-                void playAtQueueIndex(expanded.length - newIds.length, false);
-              } else {
-                void playAtQueueIndex(0, useCrossfade);
+                const newIds = recs
+                  .map((r) => r.id)
+                  .filter((id) => !stateRef.current.queueIds.includes(id));
+                if (newIds.length > 0) {
+                  const expanded = [...stateRef.current.queueIds, ...newIds];
+                  setQueueIds(expanded);
+                  stateRef.current.queueIds = expanded;
+                  void playAtQueueIndex(expanded.length - newIds.length, false);
+                  return;
+                }
               }
+              void playAtQueueIndex(0, useCrossfade);
             })
             .catch(() => {
               void playAtQueueIndex(0, useCrossfade);
+            })
+            .finally(() => {
+              setSmartShuffleLoading(false);
             });
           return;
         } else if (cfg.shuffleEnabled && workingQueue.length > 1) {
@@ -1265,66 +1286,11 @@ export function App() {
     }
   }, [currentIndex, currentTrack, isPlaying, persistCurrentPlaybackState, playAtQueueIndex, queueIds.length]);
 
-  const handlePlayOnlineTrack = useCallback(
-    (track: Track, contextTracks?: Track[]) => {
-      setFlowActive(false);
-      const batch = contextTracks && contextTracks.length > 0 ? contextTracks : [track];
-      const newMapEntries: Record<string, Track> = { [track.id]: track };
-      for (const t of batch) newMapEntries[t.id] = t;
-
-      setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
-      stateRef.current.tracksById = { ...stateRef.current.tracksById, ...newMapEntries };
-
-      // Queue remaining context tracks right behind the clicked track (Fisher-Yates shuffled if Shuffle is enabled)
-      playlistModeRef.current = false;
-      playedInCycleRef.current.clear();
-      const restIds = batch.filter((t) => t.id !== track.id).map((t) => t.id);
-      const orderedRest = stateRef.current.settings.shuffleEnabled
-        ? smartShuffleIds(restIds, stateRef.current.tracksById, stateRef.current.recentIds, track.id)
-        : restIds;
-
-      const fallbackIds = queueIds.filter((id) => id !== track.id && !orderedRest.includes(id));
-      const nextQ = [track.id, ...orderedRest, ...fallbackIds];
-      setQueueIds(nextQ);
-      stateRef.current.queueIds = nextQ;
-      void playAtQueueIndex(0, false);
-    },
-    [playAtQueueIndex, queueIds]
-  );
-
-  const handleShuffleOnlineTracks = useCallback(
-    (list: Track[]) => {
-      if (list.length === 0) return;
-      setFlowActive(false);
-      playlistModeRef.current = false;
-      playedInCycleRef.current.clear();
-      const newMapEntries: Record<string, Track> = {};
-      for (const t of list) newMapEntries[t.id] = t;
-      setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
-      stateRef.current.tracksById = { ...stateRef.current.tracksById, ...newMapEntries };
-
-      const shuffledIds = smartShuffle(list, stateRef.current.recentIds).map((track) => track.id);
-      // Promote first track that already has a direct audioUrl so Vibe Stations start instantly
-      const firstReadyIdx = shuffledIds.findIndex((id) => Boolean(newMapEntries[id]?.audioUrl));
-      if (firstReadyIdx > 0) {
-        const readyId = shuffledIds[firstReadyIdx];
-        shuffledIds.splice(firstReadyIdx, 1);
-        shuffledIds.unshift(readyId);
-      }
-
-      updateSettings({ shuffleEnabled: true, repeatMode: 'all' });
-      setQueueIds(shuffledIds);
-      stateRef.current.queueIds = shuffledIds;
-      void playAtQueueIndex(0, false);
-      showToast(`Auto-Shuffling ${shuffledIds.length} songs`);
-    },
-    [playAtQueueIndex, showToast, updateSettings]
-  );
-
   const weaveSmartShuffleForTrack = useCallback(
     async (seedTrack: Track, force = false) => {
       if (!force && smartSeedRef.current === seedTrack.id) return;
       smartSeedRef.current = seedTrack.id;
+      radioSeedTrackRef.current = seedTrack;
       setSmartShuffleLoading(true);
       try {
         const {
@@ -1354,7 +1320,7 @@ export function App() {
           currentTrack: seedTrack,
           excludeTrackIds: [...excludeIds],
           excludeTrackTitles: [...excludeTitles],
-          limit: 6,
+          limit: 12,
           historyTracks: Object.values(stateRef.current.tracksById),
         });
         if (recs.length === 0) return;
@@ -1362,13 +1328,17 @@ export function App() {
         // Re-check current state after async fetch so we never clobber a manual queue change
         const latest = stateRef.current;
         if (!latest.settings.shuffleEnabled || !latest.settings.smartShuffleEnabled) return;
+        const latestIdx = Math.max(0, latest.currentIndex);
+        const activeId = latest.queueIds[latestIdx];
+        if (activeId && activeId !== seedTrack.id && radioSeedTrackRef.current?.id !== seedTrack.id) {
+          return;
+        }
 
         const newMapEntries: Record<string, Track> = {};
         for (const r of recs) newMapEntries[r.id] = r;
         setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
         stateRef.current.tracksById = { ...stateRef.current.tracksById, ...newMapEntries };
 
-        const latestIdx = Math.max(0, latest.currentIndex);
         const latestHead = latest.queueIds.slice(0, latestIdx + 1);
         const latestUserTail = latest.queueIds
           .slice(latestIdx + 1)
@@ -1382,7 +1352,8 @@ export function App() {
         while (u < latestUserTail.length || s < smartIds.length) {
           if (s < smartIds.length) wovenTail.push(smartIds[s++]);
           if (u < latestUserTail.length) wovenTail.push(latestUserTail[u++]);
-          if (u < latestUserTail.length && s < smartIds.length) wovenTail.push(latestUserTail[u++]);
+          if (s < smartIds.length) wovenTail.push(smartIds[s++]);
+          if (u < latestUserTail.length) wovenTail.push(latestUserTail[u++]);
         }
 
         const nextQ = [...latestHead, ...wovenTail];
@@ -1398,42 +1369,184 @@ export function App() {
     [showToast]
   );
 
-  // Auto-trigger Smart Shuffle recommendations ONLY outside explicit user playlists when Smart Shuffle is enabled
-  useEffect(() => {
-    if (!currentTrack || !settings.shuffleEnabled || !settings.smartShuffleEnabled) return;
-    if (playlistModeRef.current) return;
-    if (smartSeedRef.current === currentTrack.id) return;
-    const timer = setTimeout(() => {
-      void weaveSmartShuffleForTrack(currentTrack, false);
-    }, 350);
-    return () => clearTimeout(timer);
-  }, [currentTrack?.id, settings.shuffleEnabled, settings.smartShuffleEnabled, weaveSmartShuffleForTrack]);
+  const extendSmartQueueForTrack = useCallback(async (seedTrack: Track) => {
+    if (extendingQueueRef.current) return;
+    extendingQueueRef.current = true;
+    const expectedSeedId = radioSeedTrackRef.current?.id ?? seedTrack.id;
+    try {
+      const { queueIds: curQ, tracksById: map, bannedIds: banned } = stateRef.current;
+      const excludeIds = new Set<string>([...curQ, ...banned]);
+      const excludeTitles = new Set<string>(
+        curQ
+          .map((id) => map[id]?.title?.toLowerCase().replace(/\(.*?\)/g, '').trim() || '')
+          .filter(Boolean)
+      );
+      const recs = await getRecommendedTracks({
+        userId: stateRef.current.telemetryUserId,
+        currentTrackId: seedTrack.id,
+        currentTrack: seedTrack,
+        excludeTrackIds: [...excludeIds],
+        excludeTrackTitles: [...excludeTitles],
+        limit: 10,
+        historyTracks: Object.values(stateRef.current.tracksById),
+      });
+      if (recs.length === 0) return;
 
-  const handleToggleShuffle = useCallback(() => {
-    // Cycle through Off, Normal Shuffle and Smart Shuffle.
-    if (!settings.shuffleEnabled) {
+      const latest = stateRef.current;
+      if (!latest.settings.shuffleEnabled || !latest.settings.smartShuffleEnabled) return;
+      if (playlistModeRef.current) return;
+      const latestSeedId = radioSeedTrackRef.current?.id ?? latest.queueIds[latest.currentIndex];
+      if (latestSeedId && latestSeedId !== expectedSeedId) return;
+
+      const newMap: Record<string, Track> = {};
+      for (const r of recs) newMap[r.id] = r;
+      setOnlineTracksMap((prev) => ({ ...prev, ...newMap }));
+      stateRef.current.tracksById = { ...stateRef.current.tracksById, ...newMap };
+
+      const existingSet = new Set(latest.queueIds);
+      const newIds = recs.map((r) => r.id).filter((id) => !existingSet.has(id));
+      if (newIds.length === 0) return;
+      const expanded = [...latest.queueIds, ...newIds];
+      setQueueIds(expanded);
+      stateRef.current.queueIds = expanded;
+    } catch {
+      // Silent background extend failure; advanceNext will retry at queue end
+    } finally {
+      extendingQueueRef.current = false;
+    }
+  }, []);
+
+  const handlePlayOnlineTrack = useCallback(
+    (track: Track, contextTracks?: Track[], mode?: PlayOnlineMode) => {
+      setFlowActive(false);
+      playlistModeRef.current = false;
+      playedInCycleRef.current.clear();
+      smartSeedRef.current = null;
+      radioSeedTrackRef.current = track;
+
+      const resolvedMode: PlayOnlineMode =
+        mode ?? (contextTracks && contextTracks.length > 1 ? 'collection' : 'search');
+
+      const batch = contextTracks && contextTracks.length > 0 ? contextTracks : [track];
+      const newMapEntries: Record<string, Track> = { [track.id]: track };
+      for (const t of batch) newMapEntries[t.id] = t;
+
+      setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
+      stateRef.current.tracksById = { ...stateRef.current.tracksById, ...newMapEntries };
+
+      const { shuffleEnabled, smartShuffleEnabled } = stateRef.current.settings;
+
+      // When user plays a searched track with Smart Shuffle active, seed a fresh Spotify-style radio queue
+      if (resolvedMode === 'search' && shuffleEnabled && smartShuffleEnabled) {
+        const nextQ = [track.id];
+        setQueueIds(nextQ);
+        stateRef.current.queueIds = nextQ;
+        void playAtQueueIndex(0, false);
+        void weaveSmartShuffleForTrack(track, true);
+        return;
+      }
+
+      const rawRest = batch.filter((t) => t.id !== track.id).map((t) => t.id);
+      const cappedRest = resolvedMode === 'artist' ? rawRest.slice(0, 10) : rawRest;
+      const orderedRest = shuffleEnabled
+        ? smartShuffleIds(cappedRest, stateRef.current.tracksById, stateRef.current.recentIds, track.id)
+        : cappedRest;
+
+      const fallbackIds =
+        contextTracks && contextTracks.length > 0
+          ? []
+          : queueIds.filter((id) => id !== track.id && !orderedRest.includes(id));
+
+      const nextQ = [track.id, ...orderedRest, ...fallbackIds];
+      setQueueIds(nextQ);
+      stateRef.current.queueIds = nextQ;
+      void playAtQueueIndex(0, false);
+
+      if ((resolvedMode === 'artist' || resolvedMode === 'radio') && shuffleEnabled && smartShuffleEnabled) {
+        void weaveSmartShuffleForTrack(track, true);
+      }
+    },
+    [playAtQueueIndex, queueIds, weaveSmartShuffleForTrack]
+  );
+
+  const handleShuffleOnlineTracks = useCallback(
+    (list: Track[]) => {
+      if (list.length === 0) return;
+      setFlowActive(false);
+      playlistModeRef.current = false;
+      playedInCycleRef.current.clear();
+      smartSeedRef.current = null;
+      const newMapEntries: Record<string, Track> = {};
+      for (const t of list) newMapEntries[t.id] = t;
+      setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
+      stateRef.current.tracksById = { ...stateRef.current.tracksById, ...newMapEntries };
+
+      const shuffledIds = smartShuffle(list, stateRef.current.recentIds).map((track) => track.id);
+      // Promote first track that already has a direct audioUrl so Vibe Stations start instantly
+      const firstReadyIdx = shuffledIds.findIndex((id) => Boolean(newMapEntries[id]?.audioUrl));
+      if (firstReadyIdx > 0) {
+        const readyId = shuffledIds[firstReadyIdx];
+        shuffledIds.splice(firstReadyIdx, 1);
+        shuffledIds.unshift(readyId);
+      }
+
+      const seedTrack = newMapEntries[shuffledIds[0]] ?? list[0];
+      radioSeedTrackRef.current = seedTrack;
+
+      const keepSmart = stateRef.current.settings.shuffleEnabled
+        ? stateRef.current.settings.smartShuffleEnabled
+        : true;
       updateSettings({
         shuffleEnabled: true,
-        smartShuffleEnabled: false,
-        repeatMode: settings.repeatMode === 'off' ? 'all' : settings.repeatMode,
+        smartShuffleEnabled: keepSmart,
+        repeatMode: 'all',
       });
-      if (queueIds.length > 1) {
-        setQueueIds((prev) => {
-          if (currentIndex < 0 || currentIndex >= prev.length - 1) return prev;
-          const head = prev.slice(0, currentIndex + 1);
-          const tail = smartShuffleIds(
-            prev.slice(currentIndex + 1),
-            stateRef.current.tracksById,
-            stateRef.current.recentIds,
-            prev[currentIndex]
-          );
-          const updated = [...head, ...tail];
-          stateRef.current.queueIds = updated;
-          return updated;
-        });
+      setQueueIds(shuffledIds);
+      stateRef.current.queueIds = shuffledIds;
+      void playAtQueueIndex(0, false);
+      if (keepSmart && seedTrack && list.length <= 15) {
+        void weaveSmartShuffleForTrack(seedTrack, true);
+        showToast(`Smart Shuffle ✨ Radio from "${seedTrack.title}"`);
+      } else {
+        showToast(`Auto-Shuffling ${shuffledIds.length} songs`);
       }
-      showToast('Shuffle ON (Non-Repeating)');
-    } else if (!settings.smartShuffleEnabled) {
+    },
+    [playAtQueueIndex, showToast, updateSettings, weaveSmartShuffleForTrack]
+  );
+
+  // Auto-trigger Smart Shuffle recommendations for non-smart seed tracks and keep upcoming queue stocked
+  useEffect(() => {
+    if (!currentTrack || !settings.shuffleEnabled || !settings.smartShuffleEnabled) return;
+    if (playlistModeRef.current || currentTrack.isBuiltIn) return;
+
+    const remainingUpcoming = Math.max(0, queueIds.length - 1 - currentIndex);
+    if (!currentTrack.isSmartPick && smartSeedRef.current !== currentTrack.id) {
+      const timer = setTimeout(() => {
+        void weaveSmartShuffleForTrack(currentTrack, false);
+      }, 200);
+      return () => clearTimeout(timer);
+    }
+
+    if (remainingUpcoming <= 3) {
+      const timer = setTimeout(() => {
+        void extendSmartQueueForTrack(currentTrack);
+      }, 300);
+      return () => clearTimeout(timer);
+    }
+  }, [
+    currentIndex,
+    currentTrack,
+    extendSmartQueueForTrack,
+    queueIds.length,
+    settings.shuffleEnabled,
+    settings.smartShuffleEnabled,
+    weaveSmartShuffleForTrack,
+  ]);
+
+  const handleToggleShuffle = useCallback(() => {
+    // 1 tap from OFF turns on Smart Shuffle (Spotify-style online recommendations) immediately.
+    // Cycle: Off -> Smart Shuffle ON -> Standard Shuffle ON -> Off
+    if (!settings.shuffleEnabled) {
       updateSettings({
         shuffleEnabled: true,
         smartShuffleEnabled: true,
@@ -1441,14 +1554,35 @@ export function App() {
       });
       if (currentTrack) {
         void weaveSmartShuffleForTrack(currentTrack, true);
-        showToast(`Smart Shuffle ✨ mixing songs like "${currentTrack.title}"`);
+        showToast(`Smart Shuffle ✨ Radio based on "${currentTrack.title}"`);
       } else {
         showToast('Smart Shuffle ✨ ON');
       }
+    } else if (settings.smartShuffleEnabled) {
+      smartSeedRef.current = null;
+      updateSettings({
+        shuffleEnabled: true,
+        smartShuffleEnabled: false,
+        repeatMode: settings.repeatMode === 'off' ? 'all' : settings.repeatMode,
+      });
+      setQueueIds((prev) => {
+        const safeIdx = Math.max(0, currentIndex);
+        const head = prev.slice(0, safeIdx + 1);
+        const nonSmartTail = prev.slice(safeIdx + 1).filter((id) => !tracksById[id]?.isSmartPick);
+        const tail = smartShuffleIds(
+          nonSmartTail,
+          stateRef.current.tracksById,
+          stateRef.current.recentIds,
+          prev[safeIdx]
+        );
+        const updated = [...head, ...tail];
+        stateRef.current.queueIds = updated;
+        return updated;
+      });
+      showToast('Standard Shuffle ON');
     } else {
       smartSeedRef.current = null;
       updateSettings({ shuffleEnabled: false, smartShuffleEnabled: false });
-      // Remove unplayed Smart Picks when Smart Shuffle is turned off
       setQueueIds((prev) => {
         const safeIdx = Math.max(0, currentIndex);
         const head = prev.slice(0, safeIdx + 1);
@@ -1460,7 +1594,6 @@ export function App() {
   }, [
     currentIndex,
     currentTrack,
-    queueIds.length,
     settings.repeatMode,
     settings.shuffleEnabled,
     settings.smartShuffleEnabled,
@@ -3086,7 +3219,6 @@ export function App() {
 
   const navItems: { id: NavTab; label: string; shortLabel: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'home', label: 'Home', shortLabel: 'Home', icon: Home },
-    { id: 'ytmusic', label: 'Explore', shortLabel: 'Explore', icon: PlaySquare },
     { id: 'search', label: 'Search', shortLabel: 'Search', icon: Search },
     { id: 'library', label: 'Library', shortLabel: 'Library', icon: Library },
     { id: 'classipod', label: 'Pod', shortLabel: 'Pod', icon: Disc3 },
@@ -3169,7 +3301,7 @@ export function App() {
               className="flex items-center gap-2.5 text-left group srn-card-interactive"
               title="Open My Profile"
             >
-              <SrnLogo size={38} animated playing={isPlaying} className="shrink-0 drop-shadow-lg" />
+              <SrnLogo size={30} animated playing={isPlaying} className="shrink-0 drop-shadow-lg" />
               <div>
                 <div className="text-base font-black tracking-tight group-hover:text-[var(--ink-primary)] transition-colors">SRN</div>
                 <div className="text-[10px] uppercase tracking-widest opacity-55 flex items-center gap-1.5">
@@ -3283,9 +3415,9 @@ export function App() {
         </div>
       </aside>
 
-      {/* Mobile & Tablet Clean Screenshot-Matched Header */}
+      {/* Mobile & Tablet Clean Header with User Greeting */}
       <header
-        className={`lg:hidden sticky top-0 z-30 backdrop-blur-md srn-gpu px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2 ${
+        className={`lg:hidden sticky top-0 z-30 backdrop-blur-md srn-gpu px-4 pt-[max(0.65rem,env(safe-area-inset-top))] pb-2 ${
           isLight
             ? 'bg-white/95'
             : settings.theme === 'oled'
@@ -3293,59 +3425,34 @@ export function App() {
             : 'bg-zinc-950/90'
         }`}
       >
-        {activeTab === 'home' && !hasSubViewBack && navHistory.length === 0 ? (
-          <div className="space-y-1">
-            <div className="flex items-center justify-end">
-              <button
-                onClick={() => {
-                  setAccountMenuView('main');
-                  setAccountMenuOpen((v) => !v);
-                }}
-                className="w-9 h-9 rounded-full bg-white/[0.08] font-black text-xs flex items-center justify-center shrink-0 active:scale-95 transition relative"
-                title="Account & Settings"
-                aria-label="Account and Settings"
-              >
-                {userProfile.name !== 'Listener' ? (
-                  <span>{userProfile.name[0]?.toUpperCase()}</span>
-                ) : (
-                  <User className="w-4 h-4 text-white/85" />
-                )}
-              </button>
-            </div>
-            <h1 className="text-[30px] leading-none font-black tracking-tight">
-              {userProfile.name !== 'Listener' ? userProfile.name : 'Your music'}
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <SrnLogo size={22} animated playing={isPlaying} className="shrink-0" />
+            <h1 className="text-[18px] sm:text-[21px] leading-tight font-black tracking-tight truncate">
+              {activeTab === 'home'
+                ? userProfile.name && userProfile.name !== 'Listener'
+                  ? `${getTimeGreeting()}, ${userProfile.name}`
+                  : getTimeGreeting()
+                : navItems.find((n) => n.id === activeTab)?.label ?? 'Home'}
             </h1>
           </div>
-        ) : (
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <SrnLogo size={24} animated playing={isPlaying} className="shrink-0" />
-                <h1 className="text-[24px] sm:text-[26px] leading-none font-black tracking-tight truncate">
-                  {activeTab === 'home'
-                    ? (userProfile.name !== 'Listener' ? userProfile.name : 'Your music')
-                    : navItems.find((n) => n.id === activeTab)?.label ?? 'Home'}
-                </h1>
-              </div>
-            </div>
 
-            <button
-              onClick={() => {
-                setAccountMenuView('main');
-                setAccountMenuOpen((v) => !v);
-              }}
-              className="w-9 h-9 rounded-full bg-white/[0.08] font-black text-xs flex items-center justify-center shrink-0 active:scale-95 transition relative"
-              title="Account & Settings"
-              aria-label="Account and Settings"
-            >
-              {userProfile.name !== 'Listener' ? (
-                <span>{userProfile.name[0]?.toUpperCase()}</span>
-              ) : (
-                <User className="w-4 h-4 text-white/85" />
-              )}
-            </button>
-          </div>
-        )}
+          <button
+            onClick={() => {
+              setAccountMenuView('main');
+              setAccountMenuOpen((v) => !v);
+            }}
+            className="w-8 h-8 rounded-full bg-white/[0.09] border border-white/10 font-black text-xs flex items-center justify-center shrink-0 active:scale-95 transition relative"
+            title="Account & Settings"
+            aria-label="Account and Settings"
+          >
+            {userProfile.name !== 'Listener' ? (
+              <span>{userProfile.name[0]?.toUpperCase()}</span>
+            ) : (
+              <User className="w-3.5 h-3.5 text-white/85" />
+            )}
+          </button>
+        </div>
       </header>
 
       {/* Floating Liquid Glass Switch Account & Catalogue Popover (Matches Video Frames 00:21 - 00:28) */}
@@ -3662,9 +3769,9 @@ export function App() {
                 handlePlayTrack(id, seekTo);
               }}
               onAddToQueue={handleAddToQueue}
-              onPlayOnlineTrack={(track, ctx) => {
+              onPlayOnlineTrack={(track, ctx, mode) => {
                 recordSearchHistory(track);
-                handlePlayOnlineTrack(track, ctx);
+                handlePlayOnlineTrack(track, ctx, mode);
               }}
               onShuffleOnlineTracks={handleShuffleOnlineTracks}
               onAddOnlineTrackToQueue={handleAddOnlineTrackToQueue}
@@ -3752,43 +3859,31 @@ export function App() {
         onToggleShuffle={handleToggleShuffle}
       />
 
-      {/* Reference-style mobile navigation: dock plus separate Search */}
-      {activeTab !== 'search' && (
-        <div className="lg:hidden fixed bottom-0 left-3 right-3 z-30 flex items-end gap-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] srn-gpu">
-          <nav
-            className="grid h-[58px] min-w-0 flex-1 grid-cols-4 items-center gap-0.5 rounded-full border border-white/10 bg-gradient-to-b from-zinc-800/95 to-zinc-950/95 px-1.5 shadow-2xl backdrop-blur-xl"
-            aria-label="Mobile Navigation"
-          >
-            {navItems
-              .filter((item) => item.id !== 'search')
-              .map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => navigateTab(item.id)}
-                    aria-current={active ? 'page' : undefined}
-                    className={`h-[50px] min-w-0 rounded-full flex flex-col items-center justify-center gap-0.5 text-[9px] font-semibold transition active:scale-95 ${
-                      active ? 'text-white' : 'text-white/55 hover:text-white/90'
-                    }`}
-                  >
-                    <Icon className={`h-[17px] w-[17px] ${active ? 'stroke-[2.2]' : 'stroke-[1.7]'}`} />
-                    <span className="max-w-full truncate">{item.shortLabel}</span>
-                  </button>
-                );
-              })}
-          </nav>
-
-          <button
-            onClick={() => navigateTab('search')}
-            className="grid h-[58px] w-[58px] shrink-0 place-items-center rounded-full border border-white/10 bg-gradient-to-b from-zinc-800/95 to-zinc-950/95 text-white shadow-2xl backdrop-blur-xl active:scale-95"
-            aria-label="Search"
-          >
-            <Search className="h-[22px] w-[22px] stroke-[2.2]" />
-          </button>
-        </div>
-      )}
+      {/* Mobile bottom navigation: Home, Search, Library, Pod */}
+      <div className="lg:hidden fixed bottom-0 left-3 right-3 z-30 pb-[max(0.6rem,env(safe-area-inset-bottom))] srn-gpu">
+        <nav
+          className="grid h-[52px] w-full grid-cols-4 items-center gap-0.5 rounded-full border border-white/10 bg-gradient-to-b from-zinc-800/95 to-zinc-950/95 px-1.5 shadow-2xl backdrop-blur-xl"
+          aria-label="Mobile Navigation"
+        >
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => navigateTab(item.id)}
+                aria-current={active ? 'page' : undefined}
+                className={`h-[44px] min-w-0 rounded-full flex flex-col items-center justify-center gap-0.5 text-[9px] font-semibold transition active:scale-95 ${
+                  active ? 'text-white' : 'text-white/55 hover:text-white/90'
+                }`}
+              >
+                <Icon className={`h-[15px] w-[15px] ${active ? 'stroke-[2.2]' : 'stroke-[1.7]'}`} />
+                <span className="max-w-full truncate">{item.shortLabel}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
 
       {/* Full-Bleed Morphing Now Playing Overlay */}
       <NowPlayingOverlay
