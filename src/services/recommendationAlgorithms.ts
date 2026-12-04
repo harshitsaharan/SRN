@@ -89,7 +89,10 @@ export function smartShuffle(
 
 function stringSet(track: Track, field: 'genres' | 'moodTags'): Set<string> {
   const values = track[field] ?? (field === 'genres' && track.genre ? [track.genre] : []);
-  return new Set(values.map(normalize).filter(Boolean));
+  const genericGenres = new Set(['online stream', 'worldwide', 'global stream', 'album', 'unknown']);
+  return new Set(
+    values.map(normalize).filter((value) => Boolean(value) && !genericGenres.has(value))
+  );
 }
 
 function overlap(left: Set<string>, right: Set<string>): number {

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
   ChevronDown,
+  Disc3,
   Globe,
   ListPlus,
   Loader2,
@@ -16,9 +17,13 @@ import {
 } from 'lucide-react';
 import {
   ArtistMatch,
+  OfficialAlbum,
+  fetchOfficialAlbumTracks,
   fetchArtistDiscographyBatch,
+  searchOfficialAlbums,
   searchOnlineCatalogPage,
 } from '../services/ytMusicCatalog';
+import { PlaylistDetailData, PlaylistDetailView } from './PlaylistDetailView';
 import { ArtistProfilePanel } from './ArtistProfilePanel';
 import { FollowedArtist, isArtistFollowed } from '../storage/followedArtists';
 import { AppSettings, FlowTrackStats, Playlist, SearchHistoryItem, Track } from '../types/music';
@@ -36,6 +41,7 @@ interface SearchViewProps {
   onPlayTrack: (trackId: string, seekTo?: number) => void;
   onAddToQueue: (trackId: string) => void;
   onPlayOnlineTrack: (track: Track, contextTracks?: Track[]) => void;
+  onShuffleOnlineTracks?: (tracks: Track[]) => void;
   onAddOnlineTrackToQueue: (track: Track) => void;
   onAddTrackToPlaylist?: (playlistId: string, trackId: string) => void;
   onAddOnlineTrackToPlaylist?: (playlistId: string, track: Track) => void;
@@ -62,6 +68,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
   onPlayTrack,
   onAddToQueue,
   onPlayOnlineTrack,
+  onShuffleOnlineTracks,
   onAddOnlineTrackToQueue,
   onAddTrackToPlaylist,
   onAddOnlineTrackToPlaylist,
@@ -78,6 +85,8 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
   const [query, setQuery] = useState('');
   const [onlineResults, setOnlineResults] = useState<Track[]>([]);
   const [onlineArtists, setOnlineArtists] = useState<ArtistMatch[]>([]);
+  const [officialAlbums, setOfficialAlbums] = useState<OfficialAlbum[]>([]);
+  const [albumSearchError, setAlbumSearchError] = useState('');
   const [onlineTotal, setOnlineTotal] = useState(0);
   const [onlineNextPage, setOnlineNextPage] = useState(1);
   const [onlineHasMore, setOnlineHasMore] = useState(false);
@@ -87,6 +96,8 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
   const [onlineErrorAction, setOnlineErrorAction] = useState<'search' | 'artist' | 'more' | null>(null);
   const [searchRetryToken, setSearchRetryToken] = useState(0);
   const [selectedArtist, setSelectedArtist] = useState<ArtistMatch | null>(null);
+  const [selectedAlbum, setSelectedAlbum] = useState<OfficialAlbum | null>(null);
+  const [selectedAlbumView, setSelectedAlbumView] = useState<PlaylistDetailData | null>(null);
   const [playlistTargetTrack, setPlaylistTargetTrack] = useState<Track | null>(null);
   const [newPlaylistName, setNewPlaylistName] = useState('');
 
@@ -102,6 +113,12 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         setPlaylistTargetTrack(null);
         return true;
       });
+    } else if (selectedAlbum) {
+      registerBackHandler(() => {
+        setSelectedAlbum(null);
+        setSelectedAlbumView(null);
+        return true;
+      });
     } else if (selectedArtist) {
       registerBackHandler(() => {
         setSelectedArtist(null);
@@ -111,7 +128,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
       registerBackHandler(null);
     }
     return () => registerBackHandler(null);
-  }, [selectedArtist, playlistTargetTrack, registerBackHandler]);
+  }, [selectedAlbum, selectedArtist, playlistTargetTrack, registerBackHandler]);
 
   const isLight = settings.theme === 'light';
   const muted = isLight ? 'text-zinc-500' : 'text-zinc-400';
@@ -120,9 +137,10 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
   useEffect(() => {
     if (!trimmed || scope === 'library') {
       searchAbortRef.current?.abort();
-      if (!selectedArtist) {
+      if (!selectedArtist && !selectedAlbum) {
         setOnlineResults([]);
         setOnlineArtists([]);
+        setOfficialAlbums([]);
         setOnlineHasMore(false);
       }
       setIsSearchingOnline(false);
@@ -130,7 +148,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
       setOnlineErrorAction(null);
       return;
     }
-    if (selectedArtist) return;
+    if (selectedArtist || selectedAlbum) return;
 
     const reqId = ++reqIdRef.current;
     const controller = new AbortController();
@@ -140,26 +158,34 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
       setIsSearchingOnline(true);
       setOnlineError('');
       setOnlineErrorAction(null);
-      try {
-        const res = await searchOnlineCatalogPage(query.trim(), 1, controller.signal);
-        if (controller.signal.aborted || reqIdRef.current !== reqId) return;
+      setAlbumSearchError('');
+      const [tracksResult, albumsResult] = await Promise.allSettled([
+        searchOnlineCatalogPage(query.trim(), 1, controller.signal),
+        searchOfficialAlbums(query.trim(), controller.signal),
+      ]);
+      if (controller.signal.aborted || reqIdRef.current !== reqId) return;
+      if (tracksResult.status === 'fulfilled') {
+        const res = tracksResult.value;
         setOnlineResults(res.tracks);
         setOnlineArtists(res.artists);
         setOnlineTotal(res.totalAvailable);
         setOnlineNextPage(res.nextPage);
         setOnlineHasMore(res.hasMore);
-      } catch {
-        if (!controller.signal.aborted && reqIdRef.current === reqId) {
-          setOnlineResults([]);
-          setOnlineArtists([]);
-          setOnlineHasMore(false);
-          setOnlineError('Online search failed. Check your connection and try again.');
-          setOnlineErrorAction('search');
-        }
-      } finally {
-        if (!controller.signal.aborted && reqIdRef.current === reqId) {
-          setIsSearchingOnline(false);
-        }
+      } else {
+        setOnlineResults([]);
+        setOnlineArtists([]);
+        setOnlineHasMore(false);
+        setOnlineError('Online search failed. Check your connection and try again.');
+        setOnlineErrorAction('search');
+      }
+      if (albumsResult.status === 'fulfilled') {
+        setOfficialAlbums(albumsResult.value);
+      } else {
+        setOfficialAlbums([]);
+        setAlbumSearchError('Official album search is temporarily unavailable.');
+      }
+      if (!controller.signal.aborted && reqIdRef.current === reqId) {
+        setIsSearchingOnline(false);
       }
     }, 260);
 
@@ -167,7 +193,48 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [trimmed, query, selectedArtist, scope, searchRetryToken]);
+  }, [trimmed, query, selectedArtist, selectedAlbum, scope, searchRetryToken]);
+
+  const handleOpenAlbum = async (album: OfficialAlbum) => {
+    searchAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+    ++reqIdRef.current;
+    setSelectedArtist(null);
+    setSelectedAlbum(album);
+    setSelectedAlbumView({
+      id: album.id,
+      title: album.title,
+      subtitle: `${album.artist}${album.releaseDate ? ` · ${album.releaseDate.slice(0, 4)}` : ''}`,
+      coverUrl: album.artworkUrl,
+      accent: '#ec4899',
+      kind: 'album',
+      officialTrackCount: album.trackCount,
+      tracks: [],
+      loading: true,
+    });
+    try {
+      const tracks = await fetchOfficialAlbumTracks(album, controller.signal);
+      if (controller.signal.aborted) return;
+      setSelectedAlbumView({
+        id: album.id,
+        title: album.title,
+        subtitle: `${album.artist}${album.releaseDate ? ` · ${album.releaseDate.slice(0, 4)}` : ''}`,
+        coverUrl: album.artworkUrl || tracks[0]?.coverUrl || '',
+        accent: '#ec4899',
+        kind: 'album',
+        officialTrackCount: album.trackCount,
+        tracks,
+        error: tracks.length === 0 ? 'The official album tracklist or playable sources are unavailable right now.' : undefined,
+      });
+    } catch {
+      if (!controller.signal.aborted) {
+        setSelectedAlbumView((current) =>
+          current ? { ...current, loading: false, error: 'Could not load this official album. Check your connection and retry.' } : current
+        );
+      }
+    }
+  };
 
   const handleOpenArtist = async (ar: ArtistMatch) => {
     searchAbortRef.current?.abort();
@@ -300,6 +367,30 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
     }
     return onlineResults;
   }, [onlineResults, scope]);
+
+  if (selectedAlbumView) {
+    return (
+      <PlaylistDetailView
+        data={selectedAlbumView}
+        currentTrackId={null}
+        isLight={isLight}
+        onPlayTrack={(track, albumTracks) => onPlayOnlineTrack(track, albumTracks)}
+        onShuffle={(albumTracks) => {
+          if (onShuffleOnlineTracks) {
+            onShuffleOnlineTracks(albumTracks);
+          } else if (albumTracks.length > 0) {
+            const shuffled = [...albumTracks];
+            for (let index = shuffled.length - 1; index > 0; index--) {
+              const next = Math.floor(Math.random() * (index + 1));
+              [shuffled[index], shuffled[next]] = [shuffled[next], shuffled[index]];
+            }
+            onPlayOnlineTrack(shuffled[0], shuffled);
+          }
+        }}
+        onRetry={selectedAlbum ? () => void handleOpenAlbum(selectedAlbum) : undefined}
+      />
+    );
+  }
 
   return (
     <div className="space-y-5 srn-fade-in pb-16 lg:pb-6">
@@ -539,6 +630,49 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                 </div>
               )}
 
+              {!selectedArtist && officialAlbums.length > 0 && (
+                <section className="space-y-2.5">
+                  <h2 className="flex items-center gap-2 text-sm font-black uppercase tracking-wider opacity-80">
+                    <Disc3 className="h-4 w-4" />
+                    Official albums
+                  </h2>
+                  <div className="flex gap-3 overflow-x-auto pb-1 snap-x">
+                    {officialAlbums.map((album) => (
+                      <button
+                        key={album.id}
+                        type="button"
+                        onClick={() => void handleOpenAlbum(album)}
+                        className="w-36 shrink-0 snap-start text-left"
+                        aria-label={`Open ${album.title} by ${album.artist}`}
+                      >
+                        <div className="aspect-square overflow-hidden rounded-xl border border-white/10 bg-white/5">
+                          {album.artworkUrl ? (
+                            <img
+                              src={album.artworkUrl}
+                              alt=""
+                              loading="lazy"
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <div className="grid h-full w-full place-items-center">
+                              <Disc3 className="h-8 w-8 opacity-40" />
+                            </div>
+                          )}
+                        </div>
+                        <span className="mt-2 block truncate text-xs font-bold">{album.title}</span>
+                        <span className={`block truncate text-[11px] ${muted}`}>{album.artist}</span>
+                        <span className={`block text-[10px] ${muted}`}>
+                          {album.releaseDate.slice(0, 4)} · {album.trackCount} tracks
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+              {albumSearchError && (
+                <p role="status" className="text-xs text-amber-300">{albumSearchError}</p>
+              )}
+
               {onlineError && (
                 <div
                   role="alert"
@@ -554,7 +688,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                 </div>
               )}
 
-              {filteredOnlineResults.length === 0 && !onlineError ? (
+              {filteredOnlineResults.length === 0 && officialAlbums.length === 0 && !onlineError ? (
                 <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-center text-xs opacity-70">
                   {selectedArtist
                     ? `No tracks found for ${selectedArtist.name}. Try another artist or search.`

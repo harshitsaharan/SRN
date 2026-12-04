@@ -12,6 +12,8 @@ export interface PlaylistDetailData {
   tracks: Track[];
   loading?: boolean;
   error?: string;
+  kind?: 'playlist' | 'album' | 'radio' | 'mix';
+  officialTrackCount?: number;
 }
 
 interface PlaylistDetailViewProps {
@@ -32,6 +34,7 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
   onRetry,
 }) => {
   const muted = isLight ? 'text-zinc-500' : 'text-white/55';
+  const playableTracks = data.tracks.filter((track) => Boolean(track.audioUrl || track.ytVideoId));
 
   return (
     <div className="space-y-5 srn-fade-in">
@@ -46,16 +49,20 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
         </div>
         <div className="min-w-0 pb-1">
           <p className="mb-1 text-[10px] font-black uppercase tracking-[0.18em] text-[var(--ink-primary)]">
-            Playlist
+            {data.kind === 'album' ? 'Album' : data.kind === 'radio' ? 'Radio' : 'Playlist'}
           </p>
           <h1 className="text-xl font-black leading-tight sm:text-3xl">{data.title}</h1>
           <p className={`mt-2 line-clamp-2 text-xs sm:text-sm ${muted}`}>{data.subtitle}</p>
-          <p className={`mt-1 text-[11px] ${muted}`}>{data.tracks.length} songs</p>
-          {data.tracks.length > 0 && (
+          <p className={`mt-1 text-[11px] ${muted}`}>
+            {data.kind === 'album' && data.officialTrackCount !== undefined
+              ? `${data.officialTrackCount} original tracks · ${data.tracks.length} listed`
+              : `${data.tracks.length} songs`}
+          </p>
+          {playableTracks.length > 0 && (
             <div className="mt-3 flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => onPlayTrack(data.tracks[0], data.tracks)}
+                onClick={() => onPlayTrack(playableTracks[0], playableTracks)}
                 className="inline-flex h-10 items-center gap-2 rounded-full px-5 text-xs font-black"
                 style={{ background: data.accent, color: '#fff' }}
               >
@@ -64,7 +71,7 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => onShuffle(data.tracks)}
+                onClick={() => onShuffle(playableTracks)}
                 className="grid h-10 w-10 place-items-center rounded-full border border-white/15 bg-white/[0.06]"
                 aria-label={`Shuffle ${data.title}`}
               >
@@ -95,8 +102,9 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
             <button
               key={`${track.id}-${index}`}
               type="button"
-              onClick={() => onPlayTrack(track, data.tracks)}
-              className={`flex w-full items-center gap-3 rounded-xl p-2 text-left transition ${
+              disabled={!track.audioUrl && !track.ytVideoId}
+              onClick={() => onPlayTrack(track, playableTracks)}
+              className={`flex w-full items-center gap-3 rounded-xl p-2 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
                 track.id === currentTrackId ? 'bg-[var(--ink-primary)]/10' : 'hover:bg-white/[0.07]'
               }`}
             >
@@ -104,7 +112,9 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
               <img src={track.coverUrl} alt="" loading="lazy" className="h-12 w-12 shrink-0 rounded-lg object-cover" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-bold">{track.title}</span>
-                <span className={`block truncate text-xs ${muted}`}>{track.artist}</span>
+                <span className={`block truncate text-xs ${muted}`}>
+                  {track.artist}{!track.audioUrl && !track.ytVideoId ? ' · No playable source' : ''}
+                </span>
               </span>
               <span className={`hidden text-[11px] sm:block ${muted}`}>{formatTime(track.duration)}</span>
               <Play className="h-4 w-4 shrink-0" />
