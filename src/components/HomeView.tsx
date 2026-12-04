@@ -456,6 +456,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         ...favoriteArtists,
         ...tasteRadioArtists,
         ...SPOTLIGHT_ARTISTS,
+        ...VIBE_STATIONS.flatMap((station) => station.artists),
       ])
     );
     void fetchArtistAvatarsBatch(names, controller.signal).then((map) => {
@@ -1584,7 +1585,19 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           )}
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-          {VIBE_STATIONS.map((st) => (
+          {VIBE_STATIONS.map((st) => {
+            const artistCovers = st.artists
+              .map((artist) => {
+                const profile = artistAvatars[artist.toLowerCase()]?.imageUrl;
+                if (profile && !profile.startsWith('data:image/svg+xml')) return profile;
+                return Object.values(tracksById).find((track) =>
+                  extractPrimaryArtistName(track.artist).toLowerCase() === artist.toLowerCase() &&
+                  Boolean(track.coverUrl)
+                )?.coverUrl || '';
+              })
+              .filter((cover, index, list) => Boolean(cover) && list.indexOf(cover) === index)
+              .slice(0, 3);
+            return (
             <button
               key={st.label}
               onClick={() => void handleOpenMix(
@@ -1600,6 +1613,22 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
               )}
               className={`relative overflow-hidden rounded-2xl p-3.5 text-left text-white shadow-lg transition hover:scale-[1.02] active:scale-95 bg-gradient-to-br ${st.gradient}`}
             >
+              {artistCovers.length > 0 ? (
+                <div className="absolute inset-0 flex opacity-45">
+                  {artistCovers.map((cover, coverIndex) => (
+                    <img
+                      key={cover}
+                      src={cover}
+                      alt=""
+                      loading="lazy"
+                      className="h-full min-w-0 flex-1 object-cover"
+                      style={{ marginLeft: coverIndex > 0 ? '-12%' : 0 }}
+                    />
+                  ))}
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-black/5" />
+                </div>
+              ) : null}
+              <div className="relative z-10">
               <div className="text-xs font-extrabold leading-tight drop-shadow">{st.label}</div>
               <div className="text-[10px] opacity-85 mt-1 flex items-center gap-1">
                 {stationLoadingLabel === st.label ? (
@@ -1608,8 +1637,10 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                   <><Play className="w-2.5 h-2.5 fill-white" /> Play Mix</>
                 )}
               </div>
+              </div>
             </button>
-          ))}
+            );
+          })}
         </div>
         {stationError && (
           <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-rose-400/20 bg-rose-400/[0.06] p-3 text-xs">
