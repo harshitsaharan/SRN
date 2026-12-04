@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { PlaybackEvent, Track } from '../types/music.ts';
 import { recommendCandidates, smartShuffle } from './recommendationAlgorithms.ts';
+import { filterOfficialArtistTracks } from './artistTrackFilter.ts';
 
 function track(
   id: string,
@@ -139,4 +140,21 @@ test('cold start ranks by similarity and global play count', () => {
     2000
   );
   assert.equal(recommendations[0].id, 'similar-low-count');
+});
+
+test('artist track filtering excludes reactions, unrelated channels, and long videos', () => {
+  const results = filterOfficialArtistTracks(
+    [
+      track('official', 'XXXTENTACION - Topic'),
+      track('official-vevo', 'XXXTENTACIONVEVO'),
+      track('feat', 'XXXTENTACION, Joey Bada$$'),
+      track('wrong-channel', 'nomadseoul'),
+      track('reaction', 'XXXTENTACION', { title: 'Reacting to 17 by XXXTENTACION' }),
+      track('review', 'XXXTENTACION', { title: 'XXXTENTACION album review' }),
+      track('live', 'XXXTENTACION', { title: 'XXXTENTACION live concert' }),
+      track('long', 'XXXTENTACION', { duration: 84 * 60 }),
+    ],
+    'XXXTENTACION'
+  );
+  assert.deepEqual(results.map(({ id }) => id), ['official', 'official-vevo', 'feat']);
 });

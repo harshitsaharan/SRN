@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
+  BadgeCheck,
   ChevronDown,
   Disc3,
   Globe,
   ListPlus,
+  ListMusic,
   Loader2,
+  Music,
   MoreVertical,
   Play,
   Plus,
@@ -55,7 +58,8 @@ interface SearchViewProps {
   onBackToHome?: () => void;
 }
 
-type SearchScope = 'online' | 'ytmusic' | 'library';
+type SearchScope = 'online' | 'library';
+type SearchCategory = 'all' | 'tracks' | 'profiles' | 'playlists' | 'albums';
 
 export const SearchView: React.FC<SearchViewProps> = React.memo(({
   tracks,
@@ -82,6 +86,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
   onBackToHome,
 }) => {
   const [scope, setScope] = useState<SearchScope>('online');
+  const [category, setCategory] = useState<SearchCategory>('all');
   const [query, setQuery] = useState('');
   const [onlineResults, setOnlineResults] = useState<Track[]>([]);
   const [onlineArtists, setOnlineArtists] = useState<ArtistMatch[]>([]);
@@ -98,13 +103,13 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
   const [selectedArtist, setSelectedArtist] = useState<ArtistMatch | null>(null);
   const [selectedAlbum, setSelectedAlbum] = useState<OfficialAlbum | null>(null);
   const [selectedAlbumView, setSelectedAlbumView] = useState<PlaylistDetailData | null>(null);
+  const [selectedPlaylistView, setSelectedPlaylistView] = useState<PlaylistDetailData | null>(null);
   const [playlistTargetTrack, setPlaylistTargetTrack] = useState<Track | null>(null);
   const [newPlaylistName, setNewPlaylistName] = useState('');
 
   const reqIdRef = useRef(0);
   const searchAbortRef = useRef<AbortController | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const desktopInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!registerBackHandler) return;
@@ -119,6 +124,11 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         setSelectedAlbumView(null);
         return true;
       });
+    } else if (selectedPlaylistView) {
+      registerBackHandler(() => {
+        setSelectedPlaylistView(null);
+        return true;
+      });
     } else if (selectedArtist) {
       registerBackHandler(() => {
         setSelectedArtist(null);
@@ -128,7 +138,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
       registerBackHandler(null);
     }
     return () => registerBackHandler(null);
-  }, [selectedAlbum, selectedArtist, playlistTargetTrack, registerBackHandler]);
+  }, [selectedAlbum, selectedArtist, selectedPlaylistView, playlistTargetTrack, registerBackHandler]);
 
   const isLight = settings.theme === 'light';
   const muted = isLight ? 'text-zinc-500' : 'text-zinc-400';
@@ -241,6 +251,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
     const controller = new AbortController();
     searchAbortRef.current = controller;
     const reqId = ++reqIdRef.current;
+    setCategory('all');
     setSelectedArtist(ar);
     setIsSearchingOnline(true);
     setOnlineError('');
@@ -361,12 +372,47 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
     setPlaylistTargetTrack(null);
   };
 
-  const filteredOnlineResults = useMemo(() => {
-    if (scope === 'ytmusic') {
-      return onlineResults.filter((t) => t.id.startsWith('saavn-') || t.bitrateKbps >= 320);
-    }
-    return onlineResults;
-  }, [onlineResults, scope]);
+  const filteredOnlineResults = onlineResults;
+
+  const matchingPlaylists = useMemo(
+    () => playlists.filter((playlist) =>
+      `${playlist.name} ${playlist.description ?? ''}`.toLowerCase().includes(trimmed)
+    ),
+    [playlists, trimmed]
+  );
+  const showCategory = (target: SearchCategory) => category === 'all' || category === target;
+  const topArtist = onlineArtists[0];
+  const featuredAlbum = topArtist
+    ? officialAlbums.find((album) =>
+        album.artist.toLowerCase().includes(topArtist.name.toLowerCase())
+      )
+    : undefined;
+  const featuredTrack = filteredOnlineResults[0];
+  const activeCategoryHasResults = category === 'all'
+    ? filteredOnlineResults.length + localResults.tracks.length + onlineArtists.length +
+      officialAlbums.length + matchingPlaylists.length > 0
+    : category === 'tracks'
+      ? filteredOnlineResults.length + localResults.tracks.length > 0
+      : category === 'profiles'
+        ? onlineArtists.length > 0
+        : category === 'albums'
+          ? officialAlbums.length > 0
+          : matchingPlaylists.length > 0;
+
+  const openPlaylist = (playlist: Playlist) => {
+    const playlistTracks = playlist.trackIds
+      .map((trackId) => tracksById[trackId])
+      .filter((track): track is Track => Boolean(track));
+    setSelectedPlaylistView({
+      id: playlist.id,
+      title: playlist.name,
+      subtitle: playlist.description || `${playlistTracks.length} songs`,
+      coverUrl: playlistTracks[0]?.coverUrl || '',
+      accent: '#ec4899',
+      kind: 'playlist',
+      tracks: playlistTracks,
+    });
+  };
 
   if (selectedAlbumView) {
     return (
@@ -392,47 +438,38 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
     );
   }
 
-  return (
-    <div className="space-y-5 srn-fade-in pb-16 lg:pb-6">
-      {/* Segmented Scope Switcher (Worldwide | 320k Hi-Res | Library) */}
-      <div className="flex items-center p-1 rounded-full bg-white/[0.08] border border-white/10">
-        {(
-          [
-            { id: 'online', label: 'All Worldwide' },
-            { id: 'ytmusic', label: '320k Hi-Res' },
-            { id: 'library', label: 'Library' },
-          ] as { id: SearchScope; label: string }[]
-        ).map((tab) => {
-          const active = scope === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setScope(tab.id)}
-              className={`flex-1 py-2 rounded-full text-xs font-bold transition ${
-                active
-                  ? 'bg-white text-black shadow'
-                  : 'text-white/70 hover:text-white'
-              }`}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
+  if (selectedPlaylistView) {
+    return (
+      <PlaylistDetailView
+        data={selectedPlaylistView}
+        currentTrackId={null}
+        isLight={isLight}
+        onPlayTrack={(track, playlistTracks) => onPlayOnlineTrack(track, playlistTracks)}
+        onShuffle={(playlistTracks) => {
+          if (onShuffleOnlineTracks) {
+            onShuffleOnlineTracks(playlistTracks);
+          } else if (playlistTracks.length > 0) {
+            onPlayOnlineTrack(playlistTracks[0], playlistTracks);
+          }
+        }}
+      />
+    );
+  }
 
-      {/* Desktop inline Search Bar (Mobile gets Floating Bottom Liquid Glass Search Pill below!) */}
-      <div className="hidden lg:block relative">
+  return (
+    <div className="space-y-5 srn-fade-in pb-32 lg:pb-6">
+      <div className="relative">
         <SearchIcon className={`w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 ${muted}`} />
         <input
-          ref={desktopInputRef}
+          ref={inputRef}
           type="text"
           value={query}
           onChange={(e) => {
             setSelectedArtist(null);
             setQuery(e.target.value);
           }}
-          placeholder="Search any song in the world (Hindi, English, Punjabi, K-Pop, Latin)..."
-          className="w-full pl-11 pr-10 py-3 rounded-full bg-white/[0.08] border border-white/15 text-sm text-white placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-[var(--ink-primary)]"
+          placeholder="Search tracks, artists, albums, and playlists"
+          className="w-full pl-11 pr-20 py-3 rounded-full bg-white/[0.08] border border-white/15 text-sm text-white placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-[var(--ink-primary)]"
         />
         {query && (
           <button
@@ -440,11 +477,48 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
               setSelectedArtist(null);
               setQuery('');
             }}
-            className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 rounded-full hover:bg-white/10"
+            className="absolute right-11 top-1/2 -translate-y-1/2 p-1.5 rounded-full hover:bg-white/10"
+            aria-label="Clear search"
           >
             <X className="w-4 h-4" />
           </button>
         )}
+        <button
+          type="button"
+          onClick={() => setScope((current) => current === 'online' ? 'library' : 'online')}
+          className={`absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-2 transition ${
+            scope === 'library' ? 'bg-white text-black' : 'text-white/70 hover:bg-white/10 hover:text-white'
+          }`}
+          aria-label={scope === 'library' ? 'Search online catalog' : 'Search library only'}
+          title={scope === 'library' ? 'Search online catalog' : 'Search library only'}
+        >
+          <Globe className="w-4 h-4" />
+        </button>
+      </div>
+
+      <div className="flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Search categories">
+        {([
+          { id: 'all', label: 'All' },
+          { id: 'tracks', label: 'Tracks' },
+          { id: 'profiles', label: 'Profiles' },
+          { id: 'playlists', label: 'Playlists' },
+          { id: 'albums', label: 'Albums' },
+        ] as { id: SearchCategory; label: string }[]).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={category === tab.id}
+            onClick={() => setCategory(tab.id)}
+            className={`shrink-0 rounded-full px-4 py-2 text-xs font-bold transition ${
+              category === tab.id
+                ? 'bg-white text-black'
+                : 'border border-white/10 bg-white/[0.05] text-white/75 hover:bg-white/10 hover:text-white'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
       </div>
 
       {/* Empty Search / Recent Searches */}
@@ -588,54 +662,143 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
             </div>
           ) : (
             <>
-              {!selectedArtist && onlineArtists.length > 0 && (
-                <div className="flex gap-2.5 overflow-x-auto pb-1">
-                  {onlineArtists.map((ar) => {
-                    const followed = isArtistFollowed(followedArtists, ar.name);
-                    return (
-                      <div
-                        key={ar.id}
-                        className="shrink-0 flex items-center gap-2.5 px-3 py-2 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/10 transition"
-                      >
+              {!selectedArtist && showCategory('profiles') && onlineArtists.length > 0 && (
+                <section className="space-y-3">
+                  {category === 'all' && topArtist && (
+                    <div className="rounded-2xl border border-white/10 bg-white/[0.05] p-4">
+                      <h2 className="mb-3 text-xs font-black uppercase tracking-wider text-white/65">Top result</h2>
+                      <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
                         <button
-                          onClick={() => void handleOpenArtist(ar)}
-                          className="flex items-center gap-2.5 text-left"
+                          type="button"
+                          onClick={() => void handleOpenArtist(topArtist)}
+                          className="flex min-w-0 flex-1 items-center gap-3 text-left"
                         >
-                          <img src={ar.imageUrl} alt={ar.name} className="w-10 h-10 rounded-full object-cover ring-1 ring-white/20" />
-                          <div className="text-left">
-                            <div className="text-xs font-bold">{ar.name}</div>
-                            <div className="text-[10px] opacity-60 flex items-center gap-1">
-                              <User className="w-2.5 h-2.5" /> Artist
-                            </div>
-                          </div>
+                          <img
+                            src={topArtist.imageUrl}
+                            alt={topArtist.name}
+                            className="h-16 w-16 shrink-0 rounded-full object-cover ring-2 ring-white/15"
+                          />
+                          <span className="min-w-0">
+                            <span className="flex items-center gap-1.5 truncate text-base font-black">
+                              {topArtist.name}
+                              {topArtist.verified && <BadgeCheck className="h-4 w-4 shrink-0 text-sky-400" />}
+                            </span>
+                            <span className={`mt-1 block text-xs ${muted}`}>
+                              Profile{topArtist.followers !== undefined
+                                ? ` · ${topArtist.followers.toLocaleString()} followers`
+                                : ''}
+                            </span>
+                          </span>
                         </button>
-                        {onToggleFollowArtist && (
+                        <div className="flex min-w-0 flex-1 items-center gap-3 border-t border-white/10 pt-3 sm:border-l sm:border-t-0 sm:pl-4 sm:pt-0">
                           <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onToggleFollowArtist(ar);
+                            type="button"
+                            onClick={() => {
+                              if (featuredAlbum) void handleOpenAlbum(featuredAlbum);
+                              else if (featuredTrack) onPlayOnlineTrack(featuredTrack, filteredOnlineResults);
                             }}
-                            className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold transition ${
-                              followed
-                                ? 'bg-white text-black'
-                                : 'bg-white/10 hover:bg-white/20 border border-white/20'
-                            }`}
+                            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                            disabled={!featuredAlbum && !featuredTrack}
                           >
-                            {followed ? 'Following' : '+ Follow'}
+                            <img
+                              src={featuredAlbum?.artworkUrl || featuredTrack?.coverUrl || topArtist.imageUrl}
+                              alt=""
+                              className="h-12 w-12 shrink-0 rounded-lg object-cover"
+                            />
+                            <span className="min-w-0">
+                              <span className="block text-[10px] font-bold uppercase tracking-wider text-white/50">Featured release</span>
+                              <span className="block truncate text-xs font-bold">
+                                {featuredAlbum?.title || featuredTrack?.title || 'Artist discography'}
+                              </span>
+                              <span className={`block truncate text-[11px] ${muted}`}>
+                                {featuredAlbum?.artist || featuredTrack?.artist || topArtist.name}
+                              </span>
+                            </span>
+                          </button>
+                          {onToggleFollowArtist && (
+                            <button
+                              type="button"
+                              onClick={() => onToggleFollowArtist(topArtist)}
+                              className={`shrink-0 rounded-full px-3 py-2 text-xs font-extrabold ${
+                                isArtistFollowed(followedArtists, topArtist.name)
+                                  ? 'bg-white/15 text-white'
+                                  : 'bg-white text-black'
+                              }`}
+                            >
+                              {isArtistFollowed(followedArtists, topArtist.name) ? 'Following' : 'Follow'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  {(category !== 'all' || onlineArtists.length > 1) && (
+                    <>
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-sm font-black">Profiles</h2>
+                        {category === 'all' && onlineArtists.length > 1 && (
+                          <button type="button" onClick={() => setCategory('profiles')} className="rounded-full border border-white/15 px-3 py-1 text-[10px] font-bold">
+                            See all
                           </button>
                         )}
                       </div>
-                    );
-                  })}
-                </div>
+                      <div className="flex gap-2.5 overflow-x-auto pb-1">
+                        {(category === 'all' ? onlineArtists.slice(1) : onlineArtists).map((ar) => {
+                          const followed = isArtistFollowed(followedArtists, ar.name);
+                          return (
+                            <div
+                              key={ar.id}
+                              className="shrink-0 flex items-center gap-2.5 px-3 py-2 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/10 transition"
+                            >
+                              <button
+                                onClick={() => void handleOpenArtist(ar)}
+                                className="flex items-center gap-2.5 text-left"
+                              >
+                                <img src={ar.imageUrl} alt={ar.name} className="w-10 h-10 rounded-full object-cover ring-1 ring-white/20" />
+                                <div className="text-left">
+                                  <div className="text-xs font-bold">{ar.name}</div>
+                                  <div className="text-[10px] opacity-60 flex items-center gap-1">
+                                    <User className="w-2.5 h-2.5" /> Artist
+                                  </div>
+                                </div>
+                              </button>
+                              {onToggleFollowArtist && (
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onToggleFollowArtist(ar);
+                                  }}
+                                  className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold transition ${
+                                    followed
+                                      ? 'bg-white text-black'
+                                      : 'bg-white/10 hover:bg-white/20 border border-white/20'
+                                  }`}
+                                >
+                                  {followed ? 'Following' : '+ Follow'}
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                </section>
               )}
 
-              {!selectedArtist && officialAlbums.length > 0 && (
+              {!selectedArtist && showCategory('albums') && officialAlbums.length > 0 && (
                 <section className="space-y-2.5">
-                  <h2 className="flex items-center gap-2 text-sm font-black uppercase tracking-wider opacity-80">
-                    <Disc3 className="h-4 w-4" />
-                    Official albums
-                  </h2>
+                  <div className="flex items-center justify-between">
+                    <h2 className="flex items-center gap-2 text-sm font-black">
+                      <Disc3 className="h-4 w-4" />
+                      Albums
+                    </h2>
+                    {category === 'all' && (
+                      <button type="button" onClick={() => setCategory('albums')} className="rounded-full border border-white/15 px-3 py-1 text-[10px] font-bold">
+                        See all
+                      </button>
+                    )}
+                  </div>
                   <div className="flex gap-3 overflow-x-auto pb-1 snap-x">
                     {officialAlbums.map((album) => (
                       <button
@@ -669,7 +832,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                   </div>
                 </section>
               )}
-              {albumSearchError && (
+              {albumSearchError && showCategory('albums') && (
                 <p role="status" className="text-xs text-amber-300">{albumSearchError}</p>
               )}
 
@@ -688,16 +851,13 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                 </div>
               )}
 
-              {filteredOnlineResults.length === 0 && officialAlbums.length === 0 && !onlineError ? (
-                <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-center text-xs opacity-70">
-                  {selectedArtist
-                    ? `No tracks found for ${selectedArtist.name}. Try another artist or search.`
-                    : scope === 'ytmusic'
-                      ? `No 320k Hi-Res matches found for "${query}". Try All Worldwide.`
-                      : `No matching tracks found for "${query}". Try another song title or artist.`}
-                </div>
-              ) : filteredOnlineResults.length > 0 ? (
-                <div className="space-y-1.5">
+              {showCategory('tracks') && filteredOnlineResults.length > 0 && (
+                <section className="space-y-2.5">
+                  <h2 className="flex items-center gap-2 text-sm font-black">
+                    <Music className="h-4 w-4" />
+                    Tracks
+                  </h2>
+                  <div className="space-y-1.5">
                   {filteredOnlineResults.map((track) => (
                     <div
                       key={track.id}
@@ -777,15 +937,58 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                       Load More ({onlineTotal}+ available)
                     </button>
                   )}
-                </div>
-              ) : null}
+                  </div>
+                </section>
+              )}
             </>
           )}
         </section>
       )}
 
+      {trimmed && showCategory('playlists') && matchingPlaylists.length > 0 && (
+        <section className="space-y-2.5">
+          <div className="flex items-center gap-2 text-sm font-black">
+            <ListMusic className="h-4 w-4" />
+            Playlists
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {matchingPlaylists.map((playlist) => {
+              const cover = tracksById[playlist.trackIds[0]]?.coverUrl;
+              return (
+                <button
+                  key={playlist.id}
+                  type="button"
+                  onClick={() => openPlaylist(playlist)}
+                  className="flex min-w-0 items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.04] p-2.5 text-left transition hover:bg-white/[0.08]"
+                >
+                  {cover ? (
+                    <img src={cover} alt="" className="h-12 w-12 shrink-0 rounded-xl object-cover" />
+                  ) : (
+                    <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-white/10">
+                      <ListMusic className="h-5 w-5 opacity-60" />
+                    </span>
+                  )}
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-bold">{playlist.name}</span>
+                    <span className={`block truncate text-xs ${muted}`}>
+                      {playlist.description || `${playlist.trackIds.length} songs`}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {trimmed && !isSearchingOnline && !onlineError && !activeCategoryHasResults && (
+        <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-center text-xs opacity-70">
+          No {category === 'all' ? 'matching' : category} results for “{query}”.
+        </div>
+      )}
+
       {/* Local Library Search Results */}
-      {(scope === 'library' || trimmed) && localResults.tracks.length > 0 && (
+      {showCategory('tracks') && (scope === 'library' || trimmed) && localResults.tracks.length > 0 && (
         <section className="space-y-2.5">
           {scope === 'library' && (
             <h2 className="text-sm font-bold uppercase tracking-wider opacity-65">
@@ -849,7 +1052,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
           </div>
         </section>
       )}
-      {scope === 'library' && localResults.tracks.length === 0 && (
+      {showCategory('tracks') && scope === 'library' && localResults.tracks.length === 0 && (
         <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-center text-xs opacity-70">
           {trimmed
             ? `No offline tracks match "${query}".`
@@ -929,47 +1132,6 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         </div>
       )}
 
-      {/* Mobile Floating Bottom Liquid Glass Search Pill */}
-      <div className="lg:hidden fixed bottom-[12px] left-3 right-3 z-[33] flex items-center gap-2.5 pb-[env(safe-area-inset-bottom)]">
-        <button
-          onClick={() => inputRef.current?.focus()}
-          className="w-12 h-12 rounded-full liquid-glass-pill flex items-center justify-center shrink-0 active:scale-95 transition"
-          aria-label="Focus search"
-        >
-          <SearchIcon className="w-5 h-5 text-[var(--ink-primary)]" />
-        </button>
-
-        <div className="flex-1 flex items-center gap-2 h-12 px-3 rounded-full liquid-glass-pill">
-          <input
-            ref={inputRef}
-            type="text"
-            value={query}
-            onChange={(e) => {
-              setSelectedArtist(null);
-              setQuery(e.target.value);
-            }}
-            placeholder="Search any song in the world..."
-            className="flex-1 min-w-0 bg-transparent text-sm text-white placeholder:text-zinc-400 outline-none"
-          />
-          {query ? (
-            <button
-              onClick={() => setQuery('')}
-              className="p-1.5 rounded-full hover:bg-white/10 shrink-0"
-              aria-label="Clear search"
-            >
-              <X className="w-4 h-4 text-white/75" />
-            </button>
-          ) : (
-            <button
-              onClick={() => setScope(scope === 'online' ? 'library' : 'online')}
-              className="p-1.5 rounded-full hover:bg-white/10 shrink-0"
-              title="Switch Search Source"
-            >
-              <Globe className="w-4 h-4 text-white/75" />
-            </button>
-          )}
-        </div>
-      </div>
     </div>
   );
 });

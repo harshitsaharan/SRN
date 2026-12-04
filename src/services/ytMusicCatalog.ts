@@ -2,12 +2,15 @@ import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { Track } from '../types/music';
 import { generateProceduralCover } from '../utils/artworkEngine';
 import { decryptSaavnMediaUrl } from '../utils/saavnCrypto';
+import { filterOfficialArtistTracks, isOfficialArtistTrack } from './artistTrackFilter';
 
 export interface ArtistMatch {
   id: string;
   name: string;
   imageUrl: string;
   token?: string;
+  followers?: number;
+  verified?: boolean;
 }
 
 export interface ArtistProfileDetails {
@@ -417,16 +420,15 @@ export async function searchMatchingArtists(
         deduped.set(key, match);
       }
     }
-    const exact = Array.from(deduped.values())
+    const ranked = Array.from(deduped.values())
       .filter((match) => normalizeTitleKey(match.name) === expected)
       .sort((left, right) => {
         if (left.imageUrl.startsWith('data:image/svg+xml') && !right.imageUrl.startsWith('data:image/svg+xml')) return 1;
         if (!left.imageUrl.startsWith('data:image/svg+xml') && right.imageUrl.startsWith('data:image/svg+xml')) return -1;
         return right.name.length - left.name.length;
       });
-    if (exact.length > 0) return [exact[0]];
-
-    return Array.from(deduped.values())
+    const others = Array.from(deduped.values())
+      .filter((match) => normalizeTitleKey(match.name) !== expected)
       .sort((left, right) => {
         const leftName = normalizeTitleKey(left.name);
         const rightName = normalizeTitleKey(right.name);
@@ -437,8 +439,8 @@ export async function searchMatchingArtists(
           return left.imageUrl.startsWith('data:image/svg+xml') ? 1 : -1;
         }
         return leftName.length - rightName.length;
-      })
-      .slice(0, 1);
+      });
+    return [...ranked.slice(0, 1), ...others].slice(0, limit);
   };
 
   const direct = await fetchJioSaavnDirect(
@@ -465,6 +467,8 @@ export async function searchMatchingArtists(
           id,
           name,
           token,
+          followers: metadataNumber(a.fan_count ?? a.followers),
+          verified: a.isVerified === true || a.verified === true,
           imageUrl: img || generateProceduralCover(name, 'Artist', { label: 'ARTIST' }),
         };
       });
@@ -493,6 +497,8 @@ export async function searchMatchingArtists(
         name: decodeHtmlEntities(String(a.name)),
         imageUrl,
         token,
+        followers: metadataNumber(a.fan_count ?? a.followers),
+        verified: a.isVerified === true || a.verified === true,
       };
     });
   return rankArtistResults(mapped).slice(0, limit);
@@ -622,7 +628,7 @@ export async function fetchArtistDiscographyBatch(
       : [];
     for (let idx = 0; idx < topSongs.length; idx++) {
       const t = mapDirectSaavnSongToTrack(topSongs[idx], idx, `art-${artistId}-p${startPage}`);
-      if (t && !seen.has(t.id)) {
+      if (t && isOfficialArtistTrack(t, artistName) && !seen.has(t.id)) {
         seen.add(t.id);
         tracks.push(t);
       }
@@ -647,7 +653,10 @@ export async function fetchArtistDiscographyBatch(
     searchPage === 1 ? searchGlobalMusicProviders(artistName, 15, signal) : Promise.resolve([]),
   ]);
 
-  for (const t of [...s1.tracks, ...s2.tracks, ...audius, ...ytGlobal]) {
+  for (const t of filterOfficialArtistTracks(
+    [...s1.tracks, ...s2.tracks, ...audius, ...ytGlobal],
+    artistName
+  )) {
     if (!seen.has(t.id)) {
       seen.add(t.id);
       tracks.push(t);
@@ -1206,14 +1215,20 @@ export async function searchOnlineCatalogPage(
     combined.push(t);
   }
 
-  combined.sort((a, b) => scoreTrackRelevance(b, queryLower) - scoreTrackRelevance(a, queryLower));
+  const exactArtist = artists.find(
+    (artist) => normalizeTitleKey(artist.name) === normalizeTitleKey(cleanQuery)
+  );
+  const queryTracks = exactArtist
+    ? filterOfficialArtistTracks(combined, exactArtist.name)
+    : combined;
+  queryTracks.sort((a, b) => scoreTrackRelevance(b, queryLower) - scoreTrackRelevance(a, queryLower));
 
-  const totalAvailable = Math.max(p1.total, p2.total, combined.length);
+  const totalAvailable = Math.max(p1.total, p2.total, queryTracks.length);
   const nextPage = startPage === 1 ? 3 : startPage + 1;
   const hasMore = p1.tracks.length > 0 && (nextPage - 1) * 35 < totalAvailable;
 
   return {
-    tracks: combined,
+    tracks: queryTracks,
     totalAvailable,
     artists,
     nextPage,
