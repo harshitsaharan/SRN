@@ -49,9 +49,10 @@ import {
 import { YtMusicView } from './components/YtMusicView';
 import { fetchRealLyricsForTrack } from './services/lyricsService';
 import { submitListenBrainz } from './services/listenBrainz';
+import { getRecommendedTracks, recordPlaybackEvent } from './services/playbackIntelligence';
+import { smartShuffle } from './services/recommendationAlgorithms';
 import {
   fetchArtistProfileQuick,
-  fetchSmartShuffleRecommendations,
   fetchStationMixFast,
   prefetchTrackStream,
   resolveAlternateTrackSource,
@@ -172,6 +173,25 @@ function fisherYatesShuffle<T>(items: readonly T[]): T[] {
   return arr;
 }
 
+function smartShuffleIds(
+  ids: readonly string[],
+  tracksById: Record<string, Track>,
+  recentHistory: string[],
+  previousTrackId?: string
+): string[] {
+  const knownIds = ids.filter((id) => Boolean(tracksById[id]));
+  const unknownIds = ids.filter((id) => !tracksById[id]);
+  return [
+    ...smartShuffle(
+      knownIds.map((id) => tracksById[id]),
+      recentHistory,
+      Math.random,
+      previousTrackId ? tracksById[previousTrackId] : undefined
+    ).map((track) => track.id),
+    ...fisherYatesShuffle(unknownIds),
+  ];
+}
+
 export function App() {
   const [tracks, setTracks] = useState<Track[]>([]);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
@@ -213,6 +233,12 @@ export function App() {
   const [smartShuffleLoading, setSmartShuffleLoading] = useState(false);
   const smartSeedRef = useRef<string | null>(null);
   const scrobbledTrackRef = useRef<string | null>(null);
+  const completionProgressRef = useRef<{
+    trackId: string;
+    userId: string;
+    seconds: number;
+    completed: boolean;
+  }>({ trackId: '', userId: '', seconds: 0, completed: false });
   const playedInCycleRef = useRef<Set<string>>(new Set());
   const playlistModeRef = useRef<boolean>(false);
 
@@ -295,6 +321,7 @@ export function App() {
 
   const currentTrack: Track | null =
     currentIndex >= 0 && queueIds[currentIndex] ? tracksById[queueIds[currentIndex]] ?? null : null;
+  const telemetryUserId = userProfile.id || userProfile.handle || userProfile.name || 'anonymous';
 
   // Refs to keep DSP callbacks fresh without rebinding audio listeners
   const stateRef = useRef({
@@ -309,6 +336,8 @@ export function App() {
     favoriteIds,
     bannedIds,
     flowStats,
+    recentIds,
+    telemetryUserId,
     isPlaying,
   });
   stateRef.current = {
@@ -323,6 +352,8 @@ export function App() {
     favoriteIds,
     bannedIds,
     flowStats,
+    recentIds,
+    telemetryUserId,
     isPlaying,
   };
 
@@ -704,6 +735,13 @@ export function App() {
       setIsBuffering(!track.audioUrl || !track.audioUrl.startsWith('blob:'));
       persistCurrentPlaybackState(seekAfterLoad ?? 0);
       recordPlaySession(track.id, 0, true);
+      completionProgressRef.current = {
+        trackId: track.id,
+        userId: stateRef.current.telemetryUserId,
+        seconds: 0,
+        completed: false,
+      };
+      recordPlaybackEvent(stateRef.current.telemetryUserId, track.id, 'play_start');
 
       if (cfg.listenBrainzToken.trim()) {
         void submitListenBrainz(cfg.listenBrainzToken, track, 'playing_now');
@@ -876,9 +914,10 @@ export function App() {
         return;
       }
 
-      // Record early skip if user skipped before 40% of track
+      // Keep the existing skip statistic and record the recommendation event independently.
       const activeTrack = idx >= 0 ? map[q[idx]] : undefined;
-      if (isManualSkip && activeTrack && dspPipeline.getCurrentTime() < activeTrack.duration * 0.4) {
+      const listenedSeconds = dspPipeline.getCurrentTime();
+      if (isManualSkip && activeTrack && listenedSeconds < activeTrack.duration * 0.4) {
         setFlowStats((prev) => {
           const st = prev[activeTrack.id] ?? {
             plays: 0,
@@ -890,6 +929,19 @@ export function App() {
           saveFlowStats(next);
           return next;
         });
+      }
+      const sessionProgress = completionProgressRef.current;
+      if (
+        isManualSkip &&
+        activeTrack &&
+        sessionProgress.trackId === activeTrack.id &&
+        sessionProgress.seconds < 20
+      ) {
+        recordPlaybackEvent(
+          sessionProgress.userId,
+          activeTrack.id,
+          'skip_early'
+        );
       }
 
       if (cfg.repeatMode === 'one' && !isManualSkip) {
@@ -923,7 +975,15 @@ export function App() {
           const excludeTitles = new Set<string>(
             workingQueue.map((id) => map[id]?.title?.toLowerCase() || '').filter(Boolean)
           );
-          void fetchSmartShuffleRecommendations(activeTrack, excludeIds, excludeTitles, 8)
+          void getRecommendedTracks({
+            userId: stateRef.current.telemetryUserId,
+            currentTrackId: activeTrack.id,
+            currentTrack: activeTrack,
+            excludeTrackIds: [...excludeIds],
+            excludeTrackTitles: [...excludeTitles],
+            limit: 8,
+            historyTracks: Object.values(stateRef.current.tracksById),
+          })
             .then((recs) => {
               if (recs.length > 0) {
                 const newMap: Record<string, Track> = {};
@@ -950,7 +1010,12 @@ export function App() {
           );
           if (unplayed.length > 0) {
             const playedSoFar = workingQueue.filter((id) => !unplayed.includes(id));
-            const shuffledRemaining = fisherYatesShuffle(unplayed);
+            const shuffledRemaining = smartShuffleIds(
+              unplayed,
+              map,
+              stateRef.current.recentIds,
+              activeTrack?.id
+            );
             const nextQueue = [...playedSoFar, ...shuffledRemaining];
             workingQueue = nextQueue;
             setQueueIds(nextQueue);
@@ -958,7 +1023,12 @@ export function App() {
             nextIdx = playedSoFar.length;
           } else {
             playedInCycleRef.current.clear();
-            const reshuffled = fisherYatesShuffle(workingQueue);
+            const reshuffled = smartShuffleIds(
+              workingQueue,
+              map,
+              stateRef.current.recentIds,
+              activeTrack?.id
+            );
             if (activeTrack && reshuffled[0] === activeTrack.id && reshuffled.length > 1) {
               [reshuffled[0], reshuffled[reshuffled.length - 1]] = [
                 reshuffled[reshuffled.length - 1],
@@ -1076,6 +1146,14 @@ export function App() {
           const delta = time - lastTimeTickRef.current;
           if (delta > 0 && delta < 1.5) {
             pendingSecondsRef.current[trackId] = (pendingSecondsRef.current[trackId] ?? 0) + delta;
+            const progress = completionProgressRef.current;
+            if (progress.trackId === trackId && !progress.completed) {
+              progress.seconds += delta;
+              if (dur > 0 && progress.seconds >= dur * 0.75) {
+                progress.completed = true;
+                recordPlaybackEvent(progress.userId, trackId, 'play_completed');
+              }
+            }
           }
           lastTimeTickRef.current = time;
 
@@ -1203,7 +1281,7 @@ export function App() {
       playedInCycleRef.current.clear();
       const restIds = batch.filter((t) => t.id !== track.id).map((t) => t.id);
       const orderedRest = stateRef.current.settings.shuffleEnabled
-        ? fisherYatesShuffle(restIds)
+        ? smartShuffleIds(restIds, stateRef.current.tracksById, stateRef.current.recentIds, track.id)
         : restIds;
 
       const fallbackIds = queueIds.filter((id) => id !== track.id && !orderedRest.includes(id));
@@ -1226,7 +1304,7 @@ export function App() {
       setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
       stateRef.current.tracksById = { ...stateRef.current.tracksById, ...newMapEntries };
 
-      const shuffledIds = fisherYatesShuffle(list.map((t) => t.id));
+      const shuffledIds = smartShuffle(list, stateRef.current.recentIds).map((track) => track.id);
       // Promote first track that already has a direct audioUrl so Vibe Stations start instantly
       const firstReadyIdx = shuffledIds.findIndex((id) => Boolean(newMapEntries[id]?.audioUrl));
       if (firstReadyIdx > 0) {
@@ -1271,7 +1349,15 @@ export function App() {
             .filter(Boolean)
         );
 
-        const recs = await fetchSmartShuffleRecommendations(seedTrack, excludeIds, excludeTitles, 6);
+        const recs = await getRecommendedTracks({
+          userId: stateRef.current.telemetryUserId,
+          currentTrackId: seedTrack.id,
+          currentTrack: seedTrack,
+          excludeTrackIds: [...excludeIds],
+          excludeTrackTitles: [...excludeTitles],
+          limit: 6,
+          historyTracks: Object.values(stateRef.current.tracksById),
+        });
         if (recs.length === 0) return;
 
         // Re-check current state after async fetch so we never clobber a manual queue change
@@ -1303,11 +1389,14 @@ export function App() {
         const nextQ = [...latestHead, ...wovenTail];
         setQueueIds(nextQ);
         stateRef.current.queueIds = nextQ;
+      } catch (error) {
+        console.warn('Could not load Smart Shuffle recommendations', error);
+        showToast('Smart Shuffle recommendations could not be loaded');
       } finally {
         setSmartShuffleLoading(false);
       }
     },
-    []
+    [showToast]
   );
 
   // Auto-trigger Smart Shuffle recommendations ONLY outside explicit user playlists when Smart Shuffle is enabled
@@ -1333,7 +1422,12 @@ export function App() {
         setQueueIds((prev) => {
           if (currentIndex < 0 || currentIndex >= prev.length - 1) return prev;
           const head = prev.slice(0, currentIndex + 1);
-          const tail = fisherYatesShuffle(prev.slice(currentIndex + 1));
+          const tail = smartShuffleIds(
+            prev.slice(currentIndex + 1),
+            stateRef.current.tracksById,
+            stateRef.current.recentIds,
+            prev[currentIndex]
+          );
           const updated = [...head, ...tail];
           stateRef.current.queueIds = updated;
           return updated;
@@ -1418,7 +1512,14 @@ export function App() {
           queueIds.includes(trackId) && queueIds.length > 1
             ? queueIds.filter((id) => id !== trackId)
             : tracks.filter((t) => t.id !== trackId).map((t) => t.id);
-        const pool = shuffleOn ? fisherYatesShuffle(rawPool) : rawPool;
+        const pool = shuffleOn
+          ? smartShuffleIds(
+              rawPool,
+              stateRef.current.tracksById,
+              stateRef.current.recentIds,
+              trackId
+            )
+          : rawPool;
         const nextQ = [trackId, ...pool];
         setQueueIds(nextQ);
         stateRef.current.queueIds = nextQ;
@@ -1461,10 +1562,15 @@ export function App() {
       if (useShuffle && validIds.length >= 2) {
         let ordered: string[];
         if (shuffleAll) {
-          ordered = fisherYatesShuffle(validIds);
+          ordered = smartShuffleIds(validIds, map, stateRef.current.recentIds);
         } else {
           const picked = validIds[resolvedStartIdx];
-          const rest = fisherYatesShuffle(validIds.filter((id) => id !== picked));
+          const rest = smartShuffleIds(
+            validIds.filter((id) => id !== picked),
+            map,
+            stateRef.current.recentIds,
+            picked
+          );
           ordered = [picked, ...rest];
         }
         setQueueIds(ordered);
@@ -1511,6 +1617,9 @@ export function App() {
   const handleToggleLike = useCallback(
     (trackId: string) => {
       persistOnlineTrackMeta(trackId);
+      if (!stateRef.current.favoriteIds.includes(trackId)) {
+        recordPlaybackEvent(stateRef.current.telemetryUserId, trackId, 'like');
+      }
       setFavoriteIds((prev) => {
         const exists = prev.includes(trackId);
         const next = exists ? prev.filter((id) => id !== trackId) : [...prev, trackId];
@@ -1594,7 +1703,12 @@ export function App() {
     setQueueIds((prev) => {
       if (currentIndex < 0 || currentIndex >= prev.length - 1) return prev;
       const head = prev.slice(0, currentIndex + 1);
-      const tail = fisherYatesShuffle(prev.slice(currentIndex + 1));
+      const tail = smartShuffleIds(
+        prev.slice(currentIndex + 1),
+        stateRef.current.tracksById,
+        stateRef.current.recentIds,
+        prev[currentIndex]
+      );
       const updated = [...head, ...tail];
       stateRef.current.queueIds = updated;
       return updated;

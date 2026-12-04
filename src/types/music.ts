@@ -29,6 +29,24 @@ export interface Track {
   sourceLabel?: string;
   isSmartPick?: boolean;
   smartSeedTitle?: string;
+  artistId?: string;
+  albumId?: string;
+  genres?: string[];
+  moodTags?: string[];
+  energy?: number;
+  tempo?: number;
+  releaseYear?: number;
+  playCount?: number;
+}
+
+export type PlaybackEventType = 'play_start' | 'play_completed' | 'skip_early' | 'like';
+
+export interface PlaybackEvent {
+  id: string;
+  user_id: string;
+  track_id: string;
+  event_type: PlaybackEventType;
+  created_at: number;
 }
 
 export interface Playlist {

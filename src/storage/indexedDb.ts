@@ -1,11 +1,12 @@
-import { CustomFolder, Playlist, Track } from '../types/music';
+import { CustomFolder, PlaybackEvent, Playlist, Track } from '../types/music';
 import { parseLrc } from '../utils/lrcParser';
 
 const DB_NAME = 'srn_web_audio_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_TRACKS = 'tracks';
 const STORE_PLAYLISTS = 'playlists';
 const STORE_FOLDERS = 'folders';
+const STORE_PLAYBACK_EVENTS = 'playback_events';
 
 export interface StoredTrackRecord {
   id: string;
@@ -25,12 +26,20 @@ export interface StoredTrackRecord {
   folderName?: string;
   cachedOffline: boolean;
   addedAt: number;
+  artistId?: string;
+  albumId?: string;
+  genres?: string[];
+  moodTags?: string[];
+  energy?: number;
+  tempo?: number;
+  releaseYear?: number;
+  playCount?: number;
 }
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
+    req.onupgradeneeded = (event) => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_TRACKS)) {
         db.createObjectStore(STORE_TRACKS, { keyPath: 'id' });
@@ -40,6 +49,33 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_FOLDERS)) {
         db.createObjectStore(STORE_FOLDERS, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORE_PLAYBACK_EVENTS)) {
+        const events = db.createObjectStore(STORE_PLAYBACK_EVENTS, { keyPath: 'id' });
+        events.createIndex('by_user_created', ['user_id', 'created_at']);
+        events.createIndex('by_user_track', ['user_id', 'track_id']);
+      }
+
+      if (event.oldVersion < 2 && db.objectStoreNames.contains(STORE_TRACKS)) {
+        const store = req.transaction?.objectStore(STORE_TRACKS);
+        const cursorRequest = store?.openCursor();
+        if (cursorRequest) {
+          cursorRequest.onsuccess = () => {
+            const cursor = cursorRequest.result;
+            if (!cursor) return;
+            const record = cursor.value as Partial<StoredTrackRecord>;
+            const genre = typeof record.genre === 'string' ? record.genre : '';
+            cursor.update({
+              ...record,
+              artistId: record.artistId || normalizeMetadataId(record.artist),
+              albumId: record.albumId || normalizeMetadataId(record.album),
+              genres: Array.isArray(record.genres) ? record.genres : genre ? [genre] : [],
+              moodTags: Array.isArray(record.moodTags) ? record.moodTags : [],
+              playCount: Number.isFinite(record.playCount) ? record.playCount : 0,
+            });
+            cursor.continue();
+          };
+        }
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -67,6 +103,14 @@ export async function saveImportedTrack(track: Track, audioBlob: Blob): Promise<
     folderName: track.folderName,
     cachedOffline: track.cachedOffline,
     addedAt: track.addedAt,
+    artistId: track.artistId || normalizeMetadataId(track.artist),
+    albumId: track.albumId || normalizeMetadataId(track.album),
+    genres: track.genres ?? (track.genre ? [track.genre] : []),
+    moodTags: track.moodTags ?? [],
+    energy: track.energy,
+    tempo: track.tempo,
+    releaseYear: track.releaseYear,
+    playCount: track.playCount ?? 0,
   };
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE_TRACKS, 'readwrite');
@@ -135,7 +179,80 @@ export async function loadImportedTracks(): Promise<Track[]> {
     folderName: rec.folderName,
     cachedOffline: rec.cachedOffline,
     addedAt: rec.addedAt,
+    artistId: rec.artistId || normalizeMetadataId(rec.artist),
+    albumId: rec.albumId || normalizeMetadataId(rec.album),
+    genres: rec.genres ?? (rec.genre ? [rec.genre] : []),
+    moodTags: rec.moodTags ?? [],
+    energy: rec.energy,
+    tempo: rec.tempo,
+    releaseYear: rec.releaseYear,
+    playCount: rec.playCount ?? 0,
   }));
+}
+
+export async function loadImportedTrackMetadata(trackId: string): Promise<Track | undefined> {
+  const db = await openDb();
+  const record = await new Promise<StoredTrackRecord | undefined>((resolve, reject) => {
+    const tx = db.transaction(STORE_TRACKS, 'readonly');
+    const request = tx.objectStore(STORE_TRACKS).get(trackId);
+    request.onsuccess = () => resolve(request.result as StoredTrackRecord | undefined);
+    request.onerror = () => reject(request.error);
+  });
+  if (!record) return undefined;
+  return {
+    id: record.id,
+    title: record.title,
+    artist: record.artist,
+    album: record.album,
+    genre: record.genre,
+    duration: record.duration,
+    bitrateKbps: record.bitrateKbps,
+    sampleRate: record.sampleRate,
+    channels: record.channels,
+    fileSizeBytes: record.fileSizeBytes,
+    format: record.format,
+    coverUrl: record.coverUrl,
+    audioUrl: '',
+    rawLrc: record.rawLrc,
+    lyrics: parseLrc(record.rawLrc),
+    isBuiltIn: false,
+    folderName: record.folderName,
+    cachedOffline: record.cachedOffline,
+    addedAt: record.addedAt,
+    artistId: record.artistId || normalizeMetadataId(record.artist),
+    albumId: record.albumId || normalizeMetadataId(record.album),
+    genres: record.genres ?? (record.genre ? [record.genre] : []),
+    moodTags: record.moodTags ?? [],
+    energy: record.energy,
+    tempo: record.tempo,
+    releaseYear: record.releaseYear,
+    playCount: record.playCount ?? 0,
+  };
+}
+
+function normalizeMetadataId(value?: string): string {
+  return (value ?? '').trim().toLocaleLowerCase().replace(/\s+/g, ' ');
+}
+
+export async function savePlaybackEvent(event: PlaybackEvent): Promise<void> {
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_PLAYBACK_EVENTS, 'readwrite');
+    tx.objectStore(STORE_PLAYBACK_EVENTS).put(event);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function loadPlaybackEvents(userId: string, since: number): Promise<PlaybackEvent[]> {
+  const db = await openDb();
+  return new Promise<PlaybackEvent[]>((resolve, reject) => {
+    const tx = db.transaction(STORE_PLAYBACK_EVENTS, 'readonly');
+    const request = tx.objectStore(STORE_PLAYBACK_EVENTS).index('by_user_created')
+      .getAll(IDBKeyRange.bound([userId, since], [userId, Number.MAX_SAFE_INTEGER]));
+    request.onsuccess = () => resolve((request.result as PlaybackEvent[]) || []);
+    request.onerror = () => reject(request.error);
+  });
 }
 
 const KEY_PLAYLISTS_LS = 'srn_playlists_v1';

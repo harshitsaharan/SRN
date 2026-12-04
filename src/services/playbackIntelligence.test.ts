@@ -1,0 +1,142 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { PlaybackEvent, Track } from '../types/music.ts';
+import { recommendCandidates, smartShuffle } from './recommendationAlgorithms.ts';
+
+function track(
+  id: string,
+  artist: string,
+  overrides: Partial<Track> = {}
+): Track {
+  return {
+    id,
+    title: id,
+    artist,
+    album: `${artist} album`,
+    genre: 'pop',
+    duration: 180,
+    bitrateKbps: 320,
+    sampleRate: 44100,
+    channels: 2,
+    fileSizeBytes: 0,
+    format: 'MP3',
+    coverUrl: '',
+    audioUrl: '',
+    lyrics: [],
+    isBuiltIn: false,
+    cachedOffline: false,
+    addedAt: 0,
+    ...overrides,
+  };
+}
+
+function event(
+  trackId: string,
+  eventType: PlaybackEvent['event_type'],
+  createdAt = 1000
+): PlaybackEvent {
+  return {
+    id: `${trackId}-${eventType}-${createdAt}`,
+    user_id: 'listener',
+    track_id: trackId,
+    event_type: eventType,
+    created_at: createdAt,
+  };
+}
+
+test('smart shuffle separates artists and adjacent albums when possible', () => {
+  const shuffled = smartShuffle(
+    [
+      track('a1', 'A', { album: 'album-a' }),
+      track('a2', 'A', { album: 'album-a' }),
+      track('b1', 'B', { album: 'album-b' }),
+      track('b2', 'B', { album: 'album-c' }),
+      track('c1', 'C', { album: 'album-d' }),
+    ],
+    [],
+    () => 0.5
+  );
+  assert.equal(shuffled.length, 5);
+  assert.equal(new Set(shuffled.map(({ id }) => id)).size, 5);
+  for (let index = 1; index < shuffled.length; index++) {
+    assert.notEqual(shuffled[index].artist, shuffled[index - 1].artist);
+    assert.notEqual(shuffled[index].album, shuffled[index - 1].album);
+  }
+
+  const afterCurrent = smartShuffle(
+    [track('next-a', 'A'), track('next-b', 'B')],
+    [],
+    () => 0.5,
+    track('current', 'A')
+  );
+  assert.notEqual(afterCurrent[0].artist, 'A');
+});
+
+test('smart shuffle handles empty, tiny, and single-artist queues', () => {
+  assert.deepEqual(smartShuffle([]), []);
+  assert.deepEqual(smartShuffle([track('one', 'A')]).map(({ id }) => id), ['one']);
+  const tiny = smartShuffle([track('one', 'A'), track('two', 'A')], [], () => 0.5);
+  assert.deepEqual(new Set(tiny.map(({ id }) => id)), new Set(['one', 'two']));
+  assert.equal(smartShuffle(
+    [track('one', 'A'), track('two', 'A'), track('three', 'A')],
+    [],
+    () => 0.5
+  ).length, 3);
+});
+
+test('recommendations omit recent early skips and duplicate queue IDs', () => {
+  const seed = track('seed', 'A');
+  const recommendations = recommendCandidates(
+    seed,
+    [track('okay', 'B'), track('skip', 'C'), track('okay', 'D')],
+    [event('skip', 'skip_early')],
+    ['already-queued'],
+    10,
+    2000
+  );
+  assert.deepEqual(recommendations.map(({ id }) => id), ['okay']);
+});
+
+test('likes influence recommendations and artist streaks are avoided', () => {
+  const seed = track('seed', 'A', { genres: ['pop'], moodTags: ['bright'], releaseYear: 2020 });
+  const candidates = [
+    track('similar', 'B', { genres: ['pop'], moodTags: ['bright'], releaseYear: 2020 }),
+    track('liked', 'C', { genres: ['pop'], moodTags: ['bright'], releaseYear: 2020 }),
+    track('liked-two', 'C', { genres: ['rock'], moodTags: ['dark'], releaseYear: 1990 }),
+    track('other', 'D', { genres: ['jazz'], moodTags: ['calm'], releaseYear: 1970 }),
+  ];
+  const recommendations = recommendCandidates(
+    seed,
+    candidates,
+    [
+      event('liked', 'like'),
+      event('liked-two', 'play_completed'),
+      event('other', 'like'),
+      event('liked', 'play_start'),
+      event('similar', 'play_start'),
+    ],
+    [],
+    3,
+    2000
+  );
+  assert.equal(recommendations[0].id, 'liked');
+  for (let index = 1; index < recommendations.length; index++) {
+    assert.notEqual(recommendations[index].artist, recommendations[index - 1].artist);
+  }
+});
+
+test('cold start ranks by similarity and global play count', () => {
+  const seed = track('seed', 'A', { genres: ['pop'] });
+  const recommendations = recommendCandidates(
+    seed,
+    [
+      track('similar-low-count', 'B', { genres: ['pop'], playCount: 0 }),
+      track('unrelated-high-count', 'C', { genres: ['jazz'], playCount: 10000 }),
+    ],
+    [],
+    [],
+    2,
+    2000
+  );
+  assert.equal(recommendations[0].id, 'similar-low-count');
+});
