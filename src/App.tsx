@@ -2413,6 +2413,50 @@ export function App() {
     };
   }, [handleGoBack]);
 
+  useEffect(() => {
+    try {
+      if (!window.history.state?.srnApp) {
+        window.history.pushState({ srnApp: true }, '', window.location.href);
+      }
+    } catch {
+      // Ignore history API restrictions in embedded shells.
+    }
+
+    let startX = 0;
+    let startY = 0;
+    const onTouchStart = (event: TouchEvent) => {
+      const touch = event.changedTouches[0];
+      startX = touch?.clientX ?? 0;
+      startY = touch?.clientY ?? 0;
+    };
+    const onTouchEnd = (event: TouchEvent) => {
+      const touch = event.changedTouches[0];
+      if (!touch) return;
+      const deltaX = touch.clientX - startX;
+      const deltaY = Math.abs(touch.clientY - startY);
+      if (startX <= 36 && deltaX >= 72 && deltaY < 80) {
+        handleGoBack();
+      }
+    };
+    const onPopState = () => {
+      handleGoBack();
+      try {
+        window.history.pushState({ srnApp: true }, '', window.location.href);
+      } catch {
+        // Keep Android/system back handling available even if history is restricted.
+      }
+    };
+
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('popstate', onPopState);
+    };
+  }, [handleGoBack]);
+
   // Automatically fetch real time-synced lyrics (LRCLIB / JioSaavn) when playing a track without lyrics
   const loadLyricsForTrack = useCallback(async (track: Track, force = false) => {
     if (track.isBuiltIn) return;
@@ -3020,16 +3064,6 @@ export function App() {
                 </div>
               </div>
             </button>
-            {canGoBack && (
-              <button
-                onClick={handleGoBack}
-                className="p-2 rounded-xl bg-zinc-500/15 hover:bg-zinc-500/25 transition"
-                title="Go Back"
-                aria-label="Go Back"
-              >
-                <ArrowLeft className="w-4 h-4" />
-              </button>
-            )}
           </div>
 
           {/* Primary Nav */}
@@ -3175,15 +3209,6 @@ export function App() {
         ) : (
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              {(hasSubViewBack || navHistory.length > 0) && (
-                <button
-                  onClick={handleGoBack}
-                  className="p-2 -ml-1 rounded-full bg-white/[0.08] hover:bg-white/15 active:scale-90 transition shrink-0"
-                  aria-label="Back"
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                </button>
-              )}
               <div className="flex items-center gap-2.5 min-w-0">
                 <SrnLogo size={28} animated playing={isPlaying} className="shrink-0" />
                 <h1 className="text-[26px] sm:text-[28px] leading-none font-black tracking-tight truncate">

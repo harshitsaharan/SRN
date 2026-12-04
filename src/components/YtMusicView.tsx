@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   ChevronDown,
   Heart,
   Loader2,
@@ -265,13 +264,6 @@ export const YtMusicView: React.FC<YtMusicViewProps> = React.memo(({
                 {isSelectedArtistFollowed ? 'Following' : 'Follow'}
               </button>
             )}
-            <button
-              onClick={() => setSelectedArtist(null)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-500/15 hover:bg-zinc-500/25 text-xs font-semibold transition"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              Back to Search Results
-            </button>
           </div>
         </div>
       ) : (

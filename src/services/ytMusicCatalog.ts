@@ -348,6 +348,40 @@ export async function searchMatchingArtists(
   signal?: AbortSignal
 ): Promise<ArtistMatch[]> {
   if (signal?.aborted) return [];
+  const rankArtistResults = (matches: ArtistMatch[]): ArtistMatch[] => {
+    const expected = normalizeTitleKey(cleanQuery);
+    const deduped = new Map<string, ArtistMatch>();
+    for (const match of matches) {
+      const key = normalizeTitleKey(match.name);
+      if (!key) continue;
+      const existing = deduped.get(key);
+      if (!existing) {
+        deduped.set(key, match);
+      }
+    }
+    const exact = Array.from(deduped.values())
+      .filter((match) => normalizeTitleKey(match.name) === expected)
+      .sort((left, right) => {
+        if (left.imageUrl.startsWith('data:image/svg+xml') && !right.imageUrl.startsWith('data:image/svg+xml')) return 1;
+        if (!left.imageUrl.startsWith('data:image/svg+xml') && right.imageUrl.startsWith('data:image/svg+xml')) return -1;
+        return right.name.length - left.name.length;
+      });
+    if (exact.length > 0) return [exact[0]];
+
+    return Array.from(deduped.values())
+      .sort((left, right) => {
+        const leftName = normalizeTitleKey(left.name);
+        const rightName = normalizeTitleKey(right.name);
+        const leftStarts = leftName.startsWith(expected) ? 1 : 0;
+        const rightStarts = rightName.startsWith(expected) ? 1 : 0;
+        if (leftStarts !== rightStarts) return rightStarts - leftStarts;
+        if (left.imageUrl.startsWith('data:image/svg+xml') !== right.imageUrl.startsWith('data:image/svg+xml')) {
+          return left.imageUrl.startsWith('data:image/svg+xml') ? 1 : -1;
+        }
+        return leftName.length - rightName.length;
+      })
+      .slice(0, 1);
+  };
 
   const direct = await fetchJioSaavnDirect(
     {
@@ -376,7 +410,7 @@ export async function searchMatchingArtists(
           imageUrl: img || generateProceduralCover(name, 'Artist', { label: 'ARTIST' }),
         };
       });
-    if (mapped.length > 0) return mapped;
+    if (mapped.length > 0) return rankArtistResults(mapped).slice(0, limit);
   }
 
   const json = await httpGetJson<{ data?: { results?: Record<string, unknown>[] } }>(
@@ -386,7 +420,7 @@ export async function searchMatchingArtists(
   );
   const list = json?.data?.results || [];
   if (!Array.isArray(list)) return [];
-  return list
+  const mapped = list
     .filter((a) => a?.id && a?.name)
     .map((a) => {
       const imgs = Array.isArray(a.image) ? (a.image as { url?: string }[]) : [];
@@ -403,6 +437,7 @@ export async function searchMatchingArtists(
         token,
       };
     });
+  return rankArtistResults(mapped).slice(0, limit);
 }
 
 function getBiographyText(rawBio: unknown): string {

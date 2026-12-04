@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
-  ArrowLeft,
   ChevronDown,
   Globe,
   ListPlus,
@@ -286,18 +285,6 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
     return { tracks: matchedTracks, lyricMatches };
   }, [tracks, trimmed]);
 
-  const handleBottomBack = () => {
-    if (selectedArtist) {
-      setSelectedArtist(null);
-      return;
-    }
-    if (query) {
-      setQuery('');
-      return;
-    }
-    onBackToHome?.();
-  };
-
   const handleAssignToPlaylist = (playlistId: string, track: Track) => {
     if (track.audioUrl.startsWith('http') || track.ytVideoId) {
       onAddOnlineTrackToPlaylist?.(playlistId, track);
@@ -457,13 +444,6 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
       {selectedArtist && (
         <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-white/[0.06] border border-white/10">
           <div className="flex items-center gap-3 min-w-0">
-            <button
-              onClick={() => setSelectedArtist(null)}
-              className="p-2 rounded-full bg-white/10 hover:bg-white/20 shrink-0"
-              aria-label="Back to search results"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
             <img
               src={selectedArtist.imageUrl}
               alt={selectedArtist.name}
@@ -826,13 +806,6 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         </button>
 
         <div className="flex-1 flex items-center gap-2 h-12 px-3 rounded-full liquid-glass-pill">
-          <button
-            onClick={handleBottomBack}
-            className="p-1.5 rounded-full hover:bg-white/10 active:scale-90 transition shrink-0"
-            aria-label="Back"
-          >
-            <ArrowLeft className="w-4 h-4 text-white" />
-          </button>
           <input
             ref={inputRef}
             type="text"
