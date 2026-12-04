@@ -398,19 +398,29 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
       .filter((name, index, list) => list.findIndex((item) => item.toLowerCase() === name.toLowerCase()) === index);
     const offset = topPicksSeed % Math.max(1, baseArtists.length);
     return baseArtists.slice(offset).concat(baseArtists.slice(0, offset)).slice(0, 8).map((artist, index) => {
-      const artistTrack = trendingTracks.find((track) =>
-        track.artist.toLowerCase().includes(artist.toLowerCase())
-      ) ?? trendingTracks[(index + offset) % Math.max(1, trendingTracks.length)];
+      const artistTrack = Object.values(tracksById).find(
+        (track) =>
+          extractPrimaryArtistName(track.artist).toLowerCase() === artist.toLowerCase() &&
+          Boolean(track.coverUrl) &&
+          !track.coverUrl.startsWith('data:image/svg+xml')
+      );
+      const avatar = artistAvatars[artist.toLowerCase()]?.imageUrl;
+      const featuredArtists = [
+        artist,
+        ...tasteRadioArtists.filter((name) => name.toLowerCase() !== artist.toLowerCase()).slice(0, 2),
+      ];
       return {
         id: `top-mix-${artist.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
         title: `${artist} Mix`,
-        subtitle: `${artist} and artists in the same listening vibe`,
+        subtitle: featuredArtists.length > 1
+          ? `${featuredArtists.slice(0, -1).join(', ')} and ${featuredArtists[featuredArtists.length - 1]}`
+          : artist,
         artist,
-        coverUrl: artistTrack?.coverUrl || '',
+        coverUrl: avatar && !avatar.startsWith('data:image/svg+xml') ? avatar : artistTrack?.coverUrl || '',
         accent: ['#ff375f', '#7b8cff', '#f59e0b', '#14b8a6', '#ec4899'][index % 5],
       };
     });
-  }, [tasteRadioArtists, topPicksSeed, trendingTracks]);
+  }, [artistAvatars, tasteRadioArtists, topPicksSeed, tracksById]);
 
   const loadTrendingChart = useCallback(async () => {
     trendingFetchAbortRef.current?.abort();
@@ -444,6 +454,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
       new Set([
         ...followedArtists.map((f) => f.name),
         ...favoriteArtists,
+        ...tasteRadioArtists,
         ...SPOTLIGHT_ARTISTS,
       ])
     );
@@ -454,7 +465,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
     return () => {
       controller.abort();
     };
-  }, [followedArtists.length, favoriteArtists.join('|')]);
+  }, [followedArtists.length, favoriteArtists.join('|'), tasteRadioArtists.join('|')]);
 
   const handleLoadStation = async (query: string, label?: string, artists: string[] = []) => {
     homeFetchAbortRef.current?.abort();

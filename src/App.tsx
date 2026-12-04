@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  AudioLines,
   Check,
+  Cloud,
   Cpu,
-  Disc,
   Disc3,
   Home,
+  Layers,
   Library,
   Moon,
   Palette,
@@ -19,7 +21,6 @@ import {
   User,
   UserCheck,
   UserPlus,
-  Youtube,
 } from 'lucide-react';
 import { dspPipeline } from './audio/dspPipeline';
 import { AudioPipelineDrawer } from './components/AudioPipelineDrawer';
@@ -110,6 +111,13 @@ import { extractInkPaletteFromCover, generateProceduralCover } from './utils/art
 import { parseLocalAudioFile } from './utils/audioMetadata';
 import { parseLrc } from './utils/lrcParser';
 import { downloadSongToDevice } from './utils/songDownloader';
+
+const UpgradeNavIcon: React.FC<{ className?: string }> = ({ className }) => (
+  <span className={`relative inline-flex items-center justify-center ${className ?? ''}`}>
+    <Cloud className="h-full w-full" />
+    <AudioLines className="absolute h-[45%] w-[45%]" />
+  </span>
+);
 
 const DEFAULT_INK: InkPalette = {
   primary: '#ff375f',
@@ -3087,10 +3095,10 @@ export function App() {
 
   const navItems: { id: NavTab; label: string; shortLabel: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'home', label: 'Home', shortLabel: 'Home', icon: Home },
-    { id: 'ytmusic', label: 'Explore', shortLabel: 'Explore', icon: Youtube },
+    { id: 'ytmusic', label: 'Feed', shortLabel: 'Feed', icon: Layers },
     { id: 'search', label: 'Search', shortLabel: 'Search', icon: Search },
     { id: 'library', label: 'Library', shortLabel: 'Library', icon: Library },
-    { id: 'classipod', label: 'Classipod', shortLabel: 'Pod', icon: Disc },
+    { id: 'classipod', label: 'Upgrade', shortLabel: 'Upgrade', icon: UpgradeNavIcon },
   ];
 
   const hasNextTrack =
@@ -3759,44 +3767,31 @@ export function App() {
         onToggleShuffle={handleToggleShuffle}
       />
 
-      {/* Floating Liquid Glass Capsule Bottom Dock (Matches Reference Video Proportions) */}
-      {activeTab !== 'search' && (
-        <div className="lg:hidden fixed bottom-[12px] left-3 right-3 z-30 flex items-center gap-2.5 pb-[env(safe-area-inset-bottom)] srn-gpu">
-          <nav
-            className="flex-1 h-[60px] rounded-full liquid-glass-pill backdrop-blur-xl px-1.5 grid grid-cols-4 items-center gap-1"
-            aria-label="Mobile Navigation"
-          >
-            {navItems
-              .filter((item) => item.id !== 'search')
-              .map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => navigateTab(item.id)}
-                    className={`h-12 rounded-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition active:scale-95 ${
-                      active
-                        ? 'bg-white/[0.11] text-[var(--ink-primary)]'
-                        : 'text-white/85 hover:text-white'
-                    }`}
-                  >
-                    <Icon className="w-[18px] h-[18px]" />
-                    <span className="truncate max-w-full">{item.shortLabel}</span>
-                  </button>
-                );
-              })}
-          </nav>
-
-          <button
-            onClick={() => navigateTab('search')}
-            className="w-[60px] h-[60px] rounded-full liquid-glass-pill backdrop-blur-xl flex items-center justify-center text-white active:scale-95 transition shrink-0"
-            aria-label="Search"
-          >
-            <Search className="w-5 h-5" />
-          </button>
-        </div>
-      )}
+      {/* Five-tab mobile navigation */}
+      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-30 px-3 pb-[max(0.65rem,env(safe-area-inset-bottom))] pt-2 srn-gpu">
+        <nav
+          className="mx-auto grid h-[62px] max-w-xl grid-cols-5 items-center gap-0.5 rounded-full border border-white/10 bg-gradient-to-b from-zinc-800/95 to-zinc-950/95 px-1.5 shadow-2xl backdrop-blur-xl"
+          aria-label="Mobile Navigation"
+        >
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => navigateTab(item.id)}
+                aria-current={active ? 'page' : undefined}
+                className={`h-12 min-w-0 rounded-full flex flex-col items-center justify-center gap-0.5 text-[9px] font-semibold transition active:scale-95 ${
+                  active ? 'text-white' : 'text-white/55 hover:text-white/90'
+                }`}
+              >
+                <Icon className={`h-[19px] w-[19px] ${active ? 'stroke-[2.4]' : 'stroke-[1.7]'}`} />
+                <span className="max-w-full truncate">{item.shortLabel}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
 
       {/* Full-Bleed Morphing Now Playing Overlay */}
       <NowPlayingOverlay
