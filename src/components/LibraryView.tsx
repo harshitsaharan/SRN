@@ -1,6 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   Check,
   Disc3,
   Edit3,
@@ -50,6 +49,7 @@ interface LibraryViewProps {
   onCreateFolder: (name: string) => void;
   onDeleteFolder: (id: string) => void;
   onAddTrackToFolder: (folderId: string, trackId: string) => void;
+  registerBackHandler?: (fn: (() => boolean) | null) => void;
 }
 
 type LibSubTab = 'playlists' | 'songs' | 'artists' | 'albums' | 'folders';
@@ -79,6 +79,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   onCreateFolder,
   onDeleteFolder,
   onAddTrackToFolder,
+  registerBackHandler,
 }) => {
   const [subTab, setSubTab] = useState<LibSubTab>('playlists');
   const [libQuery, setLibQuery] = useState('');
@@ -183,6 +184,34 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
 
   const activeOpenedPlaylist = playlists.find((p) => p.id === openPlaylistId) ?? null;
   const activeFolder = folders.find((f) => f.id === selectedFolderId) ?? folders[0] ?? null;
+
+  useEffect(() => {
+    if (!registerBackHandler) return;
+    if (pickerTrackId) {
+      registerBackHandler(() => {
+        setPickerTrackId(null);
+        return true;
+      });
+    } else if (openLikedMusic) {
+      registerBackHandler(() => {
+        setOpenLikedMusic(false);
+        return true;
+      });
+    } else if (openPlaylistId) {
+      registerBackHandler(() => {
+        setOpenPlaylistId(null);
+        return true;
+      });
+    } else if (openGroup) {
+      registerBackHandler(() => {
+        setOpenGroup(null);
+        return true;
+      });
+    } else {
+      registerBackHandler(null);
+    }
+    return () => registerBackHandler(null);
+  }, [openGroup, openLikedMusic, openPlaylistId, pickerTrackId, registerBackHandler]);
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -305,14 +334,6 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     const likedIds = favoriteTracks.map((t) => t.id);
     return (
       <div className="space-y-4 srn-fade-in">
-        <button
-          onClick={() => setOpenLikedMusic(false)}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-semibold bg-white/[0.08] border border-white/12 hover:bg-white/15 transition"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Back to Library
-        </button>
-
         <div className="rounded-3xl p-5 flex flex-wrap items-center justify-between gap-4 bg-gradient-to-br from-indigo-600/35 via-purple-600/25 to-black border border-white/15">
           <div className="flex items-center gap-4">
             <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-indigo-400 via-purple-500 to-fuchsia-500 flex items-center justify-center shadow-lg">
@@ -358,14 +379,6 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
 
     return (
       <div className="space-y-4 srn-fade-in">
-        <button
-          onClick={() => setOpenPlaylistId(null)}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-semibold bg-white/[0.08] border border-white/12 hover:bg-white/15 transition"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Back to Playlists
-        </button>
-
         <div className={`rounded-3xl border p-5 flex flex-wrap items-center justify-between gap-4 ${cardBg}`}>
           <div className="min-w-0 flex-1">
             {renamingId === activeOpenedPlaylist.id ? (
@@ -447,14 +460,6 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     const ids = openGroup.tracks.map((t) => t.id);
     return (
       <div className="space-y-4 srn-fade-in">
-        <button
-          onClick={() => setOpenGroup(null)}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-semibold bg-white/[0.08] border border-white/12 hover:bg-white/15 transition"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Back to Library
-        </button>
-
         <div className={`rounded-3xl border p-5 flex items-center justify-between gap-4 ${cardBg}`}>
           <div>
             <h2 className="text-xl font-black truncate">{openGroup.title}</h2>

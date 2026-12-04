@@ -1086,7 +1086,14 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
             >
               <div className="relative h-40 w-40 sm:h-44 sm:w-44 overflow-hidden rounded-xl bg-zinc-900 shadow-xl">
                 {mix.coverUrl ? (
-                  <img src={mix.coverUrl} alt="" className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105" />
+                  <img
+                    src={mix.coverUrl}
+                    alt=""
+                    onError={(event) => {
+                      event.currentTarget.style.display = 'none';
+                    }}
+                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                  />
                 ) : (
                   <div className="h-full w-full bg-gradient-to-br from-zinc-700 via-zinc-900 to-black" />
                 )}
@@ -1633,9 +1640,17 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                   )}
                   className="snap-start w-40 shrink-0 text-left sm:w-44"
                 >
-                  <div className="relative h-40 w-40 overflow-hidden rounded-xl sm:h-44 sm:w-44">
+                  <div className="relative h-40 w-40 overflow-hidden rounded-xl bg-gradient-to-br from-zinc-700 to-zinc-950 sm:h-44 sm:w-44">
                     {cover ? (
-                      <img src={cover} alt="" loading="lazy" className="h-full w-full object-cover" />
+                      <img
+                        src={cover}
+                        alt=""
+                        loading="lazy"
+                        onError={(event) => {
+                          event.currentTarget.style.display = 'none';
+                        }}
+                        className="h-full w-full object-cover"
+                      />
                     ) : (
                       <div className="h-full w-full bg-gradient-to-br from-zinc-700 to-zinc-950" />
                     )}
@@ -1699,6 +1714,9 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                           <img
                             src={artistAvatars[radio.artists[0].toLowerCase()].imageUrl}
                             alt={radio.artists[0]}
+                            onError={(event) => {
+                              event.currentTarget.style.display = 'none';
+                            }}
                             className="h-7 w-7 rounded-full object-cover shadow"
                           />
                         )}
@@ -1717,6 +1735,9 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                             src={artwork}
                             alt={name}
                             loading="lazy"
+                            onError={(event) => {
+                              event.currentTarget.style.display = 'none';
+                            }}
                             className="h-11 w-full rounded-lg border border-white/10 object-cover"
                           />
                         ) : (

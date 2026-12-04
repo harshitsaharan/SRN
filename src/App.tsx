@@ -3673,6 +3673,7 @@ export function App() {
                 recordSearchHistory(track);
                 handlePlayOnlineTrack(track, ctx);
               }}
+              onShuffleOnlineTracks={handleShuffleOnlineTracks}
               onAddOnlineTrackToQueue={handleAddOnlineTrackToQueue}
               onAddTrackToPlaylist={handleAddTrackToPlaylist}
               onAddOnlineTrackToPlaylist={handleAddOnlineTrackToPlaylist}
@@ -3713,6 +3714,7 @@ export function App() {
               onCreateFolder={handleCreateFolder}
               onDeleteFolder={handleDeleteFolder}
               onAddTrackToFolder={handleAddTrackToFolder}
+              registerBackHandler={registerSubViewBack}
             />
           )}
 
