@@ -1,17 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  AudioLines,
   Check,
-  Cloud,
   Cpu,
   Disc3,
   Home,
-  Layers,
   Library,
   Moon,
   Palette,
   Plus,
+  PlaySquare,
   Radio,
   Search,
   Settings,
@@ -111,13 +109,6 @@ import { extractInkPaletteFromCover, generateProceduralCover } from './utils/art
 import { parseLocalAudioFile } from './utils/audioMetadata';
 import { parseLrc } from './utils/lrcParser';
 import { downloadSongToDevice } from './utils/songDownloader';
-
-const UpgradeNavIcon: React.FC<{ className?: string }> = ({ className }) => (
-  <span className={`relative inline-flex items-center justify-center ${className ?? ''}`}>
-    <Cloud className="h-full w-full" />
-    <AudioLines className="absolute h-[45%] w-[45%]" />
-  </span>
-);
 
 const DEFAULT_INK: InkPalette = {
   primary: '#ff375f',
@@ -3095,10 +3086,10 @@ export function App() {
 
   const navItems: { id: NavTab; label: string; shortLabel: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'home', label: 'Home', shortLabel: 'Home', icon: Home },
-    { id: 'ytmusic', label: 'Feed', shortLabel: 'Feed', icon: Layers },
+    { id: 'ytmusic', label: 'Explore', shortLabel: 'Explore', icon: PlaySquare },
     { id: 'search', label: 'Search', shortLabel: 'Search', icon: Search },
     { id: 'library', label: 'Library', shortLabel: 'Library', icon: Library },
-    { id: 'classipod', label: 'Upgrade', shortLabel: 'Upgrade', icon: UpgradeNavIcon },
+    { id: 'classipod', label: 'Pod', shortLabel: 'Pod', icon: Disc3 },
   ];
 
   const hasNextTrack =
@@ -3767,31 +3758,43 @@ export function App() {
         onToggleShuffle={handleToggleShuffle}
       />
 
-      {/* Five-tab mobile navigation */}
-      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-30 px-3 pb-[max(0.65rem,env(safe-area-inset-bottom))] pt-2 srn-gpu">
-        <nav
-          className="mx-auto grid h-[62px] max-w-xl grid-cols-5 items-center gap-0.5 rounded-full border border-white/10 bg-gradient-to-b from-zinc-800/95 to-zinc-950/95 px-1.5 shadow-2xl backdrop-blur-xl"
-          aria-label="Mobile Navigation"
-        >
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => navigateTab(item.id)}
-                aria-current={active ? 'page' : undefined}
-                className={`h-12 min-w-0 rounded-full flex flex-col items-center justify-center gap-0.5 text-[9px] font-semibold transition active:scale-95 ${
-                  active ? 'text-white' : 'text-white/55 hover:text-white/90'
-                }`}
-              >
-                <Icon className={`h-[19px] w-[19px] ${active ? 'stroke-[2.4]' : 'stroke-[1.7]'}`} />
-                <span className="max-w-full truncate">{item.shortLabel}</span>
-              </button>
-            );
-          })}
-        </nav>
-      </div>
+      {/* Reference-style mobile navigation: dock plus separate Search */}
+      {activeTab !== 'search' && (
+        <div className="lg:hidden fixed bottom-0 left-3 right-3 z-30 flex items-end gap-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] srn-gpu">
+          <nav
+            className="grid h-[62px] min-w-0 flex-1 grid-cols-4 items-center gap-0.5 rounded-full border border-white/10 bg-gradient-to-b from-zinc-800/95 to-zinc-950/95 px-1.5 shadow-2xl backdrop-blur-xl"
+            aria-label="Mobile Navigation"
+          >
+            {navItems
+              .filter((item) => item.id !== 'search')
+              .map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => navigateTab(item.id)}
+                    aria-current={active ? 'page' : undefined}
+                    className={`h-12 min-w-0 rounded-full flex flex-col items-center justify-center gap-0.5 text-[9px] font-semibold transition active:scale-95 ${
+                      active ? 'text-white' : 'text-white/55 hover:text-white/90'
+                    }`}
+                  >
+                    <Icon className={`h-[19px] w-[19px] ${active ? 'stroke-[2.4]' : 'stroke-[1.7]'}`} />
+                    <span className="max-w-full truncate">{item.shortLabel}</span>
+                  </button>
+                );
+              })}
+          </nav>
+
+          <button
+            onClick={() => navigateTab('search')}
+            className="grid h-[62px] w-[62px] shrink-0 place-items-center rounded-full border border-white/10 bg-gradient-to-b from-zinc-800/95 to-zinc-950/95 text-white shadow-2xl backdrop-blur-xl active:scale-95"
+            aria-label="Search"
+          >
+            <Search className="h-6 w-6 stroke-[2.2]" />
+          </button>
+        </div>
+      )}
 
       {/* Full-Bleed Morphing Now Playing Overlay */}
       <NowPlayingOverlay
