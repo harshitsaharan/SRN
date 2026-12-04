@@ -1188,18 +1188,52 @@ function normalizeTitleKey(title: string): string {
 
 function scoreTrackRelevance(track: Track, queryLower: string): number {
   const t = track.title.toLowerCase();
+  const cleanTitle = normalizeTitleKey(track.title);
   const a = track.artist.toLowerCase();
+  const cleanArtist = normalizeTitleKey(track.artist);
+  const combined = `${cleanTitle} ${cleanArtist}`;
   let score = 0;
-  if (t === queryLower) score += 100;
-  else if (t.startsWith(queryLower)) score += 60;
-  else if (t.includes(queryLower)) score += 38;
-  if (a.includes(queryLower)) score += 30;
-  const tokens = queryLower.split(/\s+/).filter((w) => w.length >= 2);
-  for (const tok of tokens) {
-    if (t.includes(tok)) score += 14;
-    if (a.includes(tok)) score += 10;
+
+  if (t === queryLower || cleanTitle === queryLower) score += 110;
+  else if (t.startsWith(queryLower) || cleanTitle.startsWith(queryLower)) score += 65;
+  else if (t.includes(queryLower)) score += 35;
+
+  // Reward when the official song title is the leading part of a "song + artist" search query
+  if (cleanTitle.length >= 2 && queryLower.startsWith(cleanTitle) && cleanArtist && queryLower.includes(cleanArtist.split(' ')[0])) {
+    score += 70;
   }
-  // Prefer direct pre-resolved high-bitrate audio slightly on ties
+
+  if (a === queryLower || cleanArtist === queryLower) score += 45;
+  else if (a.includes(queryLower)) score += 30;
+
+  const tokens = queryLower.split(/\s+/).filter((w) => w.length >= 2);
+  let matchedTokens = 0;
+  for (const tok of tokens) {
+    const inTitle = cleanTitle.includes(tok) || t.includes(tok);
+    const inArtist = cleanArtist.includes(tok) || a.includes(tok);
+    if (inTitle) score += 14;
+    if (inArtist) score += 16;
+    if (inTitle || inArtist || combined.includes(tok)) matchedTokens++;
+  }
+  if (tokens.length > 0 && matchedTokens === tokens.length) {
+    score += 40;
+  }
+
+  // Strongly demote karaoke/covers/unofficial remixes unless the user explicitly searched for them
+  const rawMeta = `${t} ${a}`;
+  if (/\b(karaoke|instrumental version|tribute|sound-?alike|ringtone|cover version|8d audio)\b/i.test(rawMeta) &&
+      !/\b(karaoke|instrumental|tribute|cover|8d)\b/i.test(queryLower)) {
+    score -= 140;
+  }
+  if (/\b(remix|lofi|lo-fi|slowed|reverb|mashup|dj )\b/i.test(rawMeta) &&
+      !/\b(remix|lofi|lo-fi|slowed|reverb|mashup|dj)\b/i.test(queryLower)) {
+    score -= 45;
+  }
+
+  // Popularity & stream quality tie-breakers
+  if ((track.playCount ?? 0) > 0) {
+    score += Math.min(20, Math.log10(Math.max(1, track.playCount ?? 1)) * 2.5);
+  }
   if (track.audioUrl && track.bitrateKbps >= 256) score += 8;
   return score;
 }
@@ -1863,16 +1897,38 @@ export async function fetchSmartShuffleRecommendations(
   const moodHints = detectRadioMoods(seedTrack);
 
   const hasValidArtist = Boolean(primaryArtist && primaryArtist.toLowerCase() !== 'local library');
+  const cleanTitleQuery = stripTrackVariantKey(seedTrack.title);
 
-  const [artistCtx, exactSeedSearch] = await Promise.all([
+  const [artistCtxInitial, exactSeedSearch] = await Promise.all([
     hasValidArtist ? fetchArtistRadioContext(primaryArtist, signal) : Promise.resolve(null),
     !initialLanguage && seedTrack.title
-      ? fetchSaavnSongsPage(`${seedTrack.title} ${primaryArtist}`.trim(), 1, 4, signal)
+      ? fetchSaavnSongsPage(
+          `${cleanTitleQuery || seedTrack.title} ${
+            /\b(karaoke|dj|remix|zzang)\b/i.test(primaryArtist) ? '' : primaryArtist
+          }`.trim(),
+          1,
+          5,
+          signal
+        )
       : Promise.resolve({ tracks: [] as Track[], total: 0 }),
   ]);
   if (signal?.aborted) return [];
 
-  const matchedSeedTrack = exactSeedSearch.tracks[0];
+  const matchedSeedTrack =
+    exactSeedSearch.tracks.find((t) => !isLowQualityVariant(t, seedTitleLower)) ??
+    exactSeedSearch.tracks[0];
+  const matchedArtist = matchedSeedTrack ? splitArtistCredits(matchedSeedTrack.artist)[0] : '';
+  const artistCtx =
+    artistCtxInitial && (artistCtxInitial.playlists.length > 0 || artistCtxInitial.topSongs.length > 0)
+      ? artistCtxInitial
+      : matchedArtist && normalizeTitleKey(matchedArtist) !== normalizeTitleKey(primaryArtist)
+        ? await fetchArtistRadioContext(matchedArtist, signal)
+        : artistCtxInitial;
+  if (signal?.aborted) return [];
+
+  const resolvedArtist =
+    artistCtx === artistCtxInitial || !matchedArtist ? primaryArtist : matchedArtist;
+
   const effectiveLanguage =
     initialLanguage ||
     matchedSeedTrack?.language ||
@@ -1969,8 +2025,8 @@ export async function fetchSmartShuffleRecommendations(
   if (pool.length < 10 && !signal?.aborted) {
     const fallbackQuery =
       effectiveMoods.includes('k-pop')
-        ? `${primaryArtist} k-pop hits`
-        : `${primaryArtist || seedTrack.title} ${effectiveLanguage || effectiveMoods[0] || ''}`.trim();
+        ? `${resolvedArtist} k-pop hits`
+        : `${resolvedArtist || cleanTitleQuery || seedTrack.title} ${effectiveLanguage || effectiveMoods[0] || ''}`.trim();
     const [audius, globalRes] = await Promise.all([
       searchAudiusCatalog(fallbackQuery, Math.max(10, limit), signal),
       searchGlobalMusicProviders(fallbackQuery, Math.max(10, limit), signal),
