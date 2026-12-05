@@ -158,6 +158,28 @@ export async function deleteStoredTrack(trackId: string): Promise<void> {
   });
 }
 
+export async function clearOfflineCachedTracks(): Promise<string[]> {
+  const db = await openDb();
+  return new Promise<string[]>((resolve, reject) => {
+    const tx = db.transaction(STORE_TRACKS, 'readwrite');
+    const store = tx.objectStore(STORE_TRACKS);
+    const removedIds: string[] = [];
+    const req = store.openCursor();
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor) return;
+      const rec = cursor.value as StoredTrackRecord;
+      if (rec.cachedOffline && !rec.id.startsWith('local-')) {
+        removedIds.push(rec.id);
+        cursor.delete();
+      }
+      cursor.continue();
+    };
+    tx.oncomplete = () => resolve(removedIds);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 export async function loadImportedTracks(): Promise<Track[]> {
   const db = await openDb();
   const records = await new Promise<StoredTrackRecord[]>((resolve, reject) => {

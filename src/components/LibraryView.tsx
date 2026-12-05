@@ -3,6 +3,7 @@ import {
   Check,
   CheckCircle2,
   Disc3,
+  DownloadCloud,
   Edit3,
   Folder,
   FolderPlus,
@@ -51,6 +52,8 @@ interface LibraryViewProps {
   onCreateFolder: (name: string) => void;
   onDeleteFolder: (id: string) => void;
   onAddTrackToFolder: (folderId: string, trackId: string) => void;
+  onSaveListOffline?: (tracks: Track[], label: string) => void;
+  batchOfflineBusy?: boolean;
   registerBackHandler?: (fn: (() => boolean) | null) => void;
 }
 
@@ -81,6 +84,8 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   onCreateFolder,
   onDeleteFolder,
   onAddTrackToFolder,
+  onSaveListOffline,
+  batchOfflineBusy = false,
   registerBackHandler,
 }) => {
   const [subTab, setSubTab] = useState<LibSubTab>('playlists');
@@ -384,7 +389,24 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
               <p className={`text-xs ${muted}`}>Auto playlist • {favoriteTracks.length} songs</p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {onSaveListOffline && favoriteTracks.length > 0 && (() => {
+              const allCached = favoriteTracks.every((t) => (tracksById[t.id] ?? t).cachedOffline);
+              return (
+                <button
+                  disabled={batchOfflineBusy || allCached}
+                  onClick={() => onSaveListOffline(favoriteTracks, 'Liked Music')}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold border transition disabled:opacity-60 ${
+                    allCached
+                      ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-300'
+                      : 'bg-white/10 border-white/15 hover:bg-white/20 text-white'
+                  }`}
+                >
+                  {allCached ? <CheckCircle2 className="w-3.5 h-3.5" /> : <DownloadCloud className="w-3.5 h-3.5" />}
+                  {allCached ? 'All Offline' : batchOfflineBusy ? 'Saving...' : 'Save Offline'}
+                </button>
+              );
+            })()}
             <button
               disabled={likedIds.length === 0}
               onClick={() => onPlayTrackList(likedIds, 0, true)}
@@ -480,7 +502,25 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
               </div>
             </div>
 
-            <div className="flex items-center justify-center sm:justify-end gap-1.5 shrink-0">
+            <div className="flex flex-wrap items-center justify-center sm:justify-end gap-1.5 shrink-0">
+              {onSaveListOffline && resolvedTracks.length > 0 && (() => {
+                const allCached = resolvedTracks.every((t) => (tracksById[t.id] ?? t).cachedOffline);
+                return (
+                  <button
+                    disabled={batchOfflineBusy || allCached}
+                    onClick={() => onSaveListOffline(resolvedTracks, activeOpenedPlaylist.name)}
+                    className={`inline-flex h-8 items-center gap-1.5 px-3 rounded-full border text-[11px] font-bold transition disabled:opacity-60 ${
+                      allCached
+                        ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-300'
+                        : 'bg-black/55 border-white/15 text-white hover:bg-white/20'
+                    }`}
+                    title="Save entire playlist for offline playback"
+                  >
+                    {allCached ? <CheckCircle2 className="w-3.5 h-3.5" /> : <DownloadCloud className="w-3.5 h-3.5" />}
+                    {allCached ? 'Offline Ready' : batchOfflineBusy ? 'Saving...' : 'Save Offline'}
+                  </button>
+                );
+              })()}
               <button
                 onClick={() => {
                   setRenamingId(activeOpenedPlaylist.id);

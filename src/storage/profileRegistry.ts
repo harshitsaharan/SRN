@@ -1,9 +1,19 @@
 import { AudioQualityTier, DataNetworkMode, GlassStyle } from '../types/music';
 
+export interface ProfileFollower {
+  id: string;
+  name: string;
+  handle: string;
+  avatarUrl?: string;
+  addedAt: number;
+}
+
 export interface UserProfile {
   id?: string;
   name: string;
   handle?: string;
+  bio?: string;
+  avatarUrl?: string;
   pin?: string;
   accentColor: string;
   passCode?: string;
@@ -12,6 +22,8 @@ export interface UserProfile {
   dataNetworkMode?: DataNetworkMode;
   inkMode?: 'auto' | 'manual';
   favoriteArtists?: string[];
+  shareActivityOnProfile?: boolean;
+  followers?: ProfileFollower[];
   lastLoginAt?: number;
 }
 
@@ -45,6 +57,8 @@ export function saveProfileToRegistry(profile: UserProfile): UserProfile[] {
     handle:
       profile.handle ||
       `@${normalizedName.replace(/\s+/g, '').replace(/[^a-z0-9_]/g, '') || 'listener'}`,
+    shareActivityOnProfile: profile.shareActivityOnProfile ?? true,
+    followers: Array.isArray(profile.followers) ? profile.followers : [],
     lastLoginAt: Date.now(),
   };
   const updated = [

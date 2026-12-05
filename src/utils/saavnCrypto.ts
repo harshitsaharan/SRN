@@ -198,9 +198,12 @@ function decodeBase64(b64: string): Uint8Array {
 }
 
 /**
- * Decrypts JioSaavn's DES-ECB encrypted media URL and upgrades to 320kbps MP4 when available.
+ * Decrypts JioSaavn's DES-ECB encrypted media URL and selects requested bitrate (320 / 160 / 96 kbps).
  */
-export function decryptSaavnMediaUrl(encryptedUrl: string, has320kbps = true): string {
+export function decryptSaavnMediaUrl(
+  encryptedUrl: string,
+  targetBitrate: boolean | '320' | '160' | '96' = true
+): string {
   if (!encryptedUrl) return '';
   try {
     const cipherBytes = decodeBase64(encryptedUrl.trim());
@@ -236,10 +239,13 @@ export function decryptSaavnMediaUrl(encryptedUrl: string, has320kbps = true): s
       .replace(/^http:\/\//i, 'https://');
 
     if (!rawUrl.startsWith('https://')) return '';
-    if (has320kbps) {
-      return rawUrl.replace(/_(96|160)\.mp4$/i, '_320.mp4');
+    if (targetBitrate === '96') {
+      return rawUrl.replace(/_(160|320)\.mp4$/i, '_96.mp4');
     }
-    return rawUrl.replace(/_96\.mp4$/i, '_160.mp4');
+    if (targetBitrate === '160' || targetBitrate === false) {
+      return rawUrl.replace(/_(96|320)\.mp4$/i, '_160.mp4');
+    }
+    return rawUrl.replace(/_(96|160)\.mp4$/i, '_320.mp4');
   } catch {
     return '';
   }

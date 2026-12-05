@@ -1,5 +1,5 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
-import { Track } from '../types/music';
+import { AudioQualityTier, DataNetworkMode, Track } from '../types/music';
 import { generateProceduralCover } from '../utils/artworkEngine';
 import { decryptSaavnMediaUrl } from '../utils/saavnCrypto';
 import { filterOfficialArtistTracks, isOfficialArtistTrack } from './artistTrackFilter';
@@ -52,6 +52,33 @@ const ARTIST_PROFILE_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const STREAM_CACHE_TTL_MS = 20 * 60 * 1000;
 const resolvedStreamCache = new Map<string, { url: string; expiresAt: number }>();
 const inFlightStreamResolutions = new Map<string, Promise<string | null>>();
+
+let preferredAudioQuality: AudioQualityTier = 'studio';
+let preferredNetworkMode: DataNetworkMode = 'wifi';
+
+export function setPreferredAudioQuality(
+  quality: AudioQualityTier,
+  networkMode: DataNetworkMode = 'wifi'
+): void {
+  if (preferredAudioQuality !== quality || preferredNetworkMode !== networkMode) {
+    preferredAudioQuality = quality;
+    preferredNetworkMode = networkMode;
+    resolvedStreamCache.clear();
+  }
+}
+
+function getTargetSaavnBitrate(has320: boolean): '320' | '160' | '96' {
+  if (preferredAudioQuality === 'saver') return '96';
+  if (preferredNetworkMode === 'cellular') return has320 ? '160' : '96';
+  return has320 ? '320' : '160';
+}
+
+function upgradeLegacySaavnUrl(url: string, target: '320' | '160' | '96'): string {
+  const https = url.replace(/^http:\/\//i, 'https://');
+  if (target === '96') return https.replace(/_(160|320)\.mp4$/i, '_96.mp4');
+  if (target === '160') return https.replace(/_(96|320)\.mp4$/i, '_160.mp4');
+  return https.replace(/_(96|160)\.mp4$/i, '_320.mp4');
+}
 
 const MOBILE_UA =
   'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
@@ -307,7 +334,8 @@ function mapDirectSaavnSongToTrack(
     song.encrypted_media_url || more?.encrypted_media_url || ''
   ).trim();
   const has320 = String(song['320kbps'] ?? more?.['320kbps'] ?? 'true') !== 'false';
-  const decrypted = decryptSaavnMediaUrl(encryptedUrl, has320);
+  const targetBitrate = getTargetSaavnBitrate(has320);
+  const decrypted = decryptSaavnMediaUrl(encryptedUrl, targetBitrate);
   const preview = String(song.media_preview_url || more?.media_preview_url || '')
     .replace(/^http:\/\//i, 'https://')
     .trim();
@@ -350,6 +378,8 @@ function mapDirectSaavnSongToTrack(
   if (!rawImg || !artist.trim() || artist === 'Artist' || title === 'Unknown Title') return null;
   const coverUrl = rawImg;
 
+  const actualKbps = decrypted ? Number(targetBitrate) : 96;
+
   return {
     id: `saavn-${String(song.id || `${idx}-${tagHint}`)}`,
     title,
@@ -357,11 +387,11 @@ function mapDirectSaavnSongToTrack(
     album,
     genre: genres[0] || 'Online Stream',
     duration: dur,
-    bitrateKbps: decrypted ? (has320 ? 320 : 160) : 96,
+    bitrateKbps: actualKbps,
     sampleRate: 44100,
     channels: 2,
-    fileSizeBytes: Math.round(((decrypted ? (has320 ? 320 : 160) : 96) * 1000 * dur) / 8),
-    format: decrypted ? (has320 ? 'AAC / MP4 320k' : 'AAC / MP4 160k') : 'AAC Preview',
+    fileSizeBytes: Math.round((actualKbps * 1000 * dur) / 8),
+    format: decrypted ? `AAC / MP4 ${actualKbps}k` : 'AAC Preview',
     coverUrl,
     audioUrl,
     rawLrc: '',
@@ -370,7 +400,7 @@ function mapDirectSaavnSongToTrack(
     cachedOffline: false,
     addedAt: Date.now(),
     sourceTier: 'ytmusic',
-    sourceLabel: decrypted ? 'Full-Length 320kbps' : 'Online Stream',
+    sourceLabel: decrypted ? `Full-Length ${actualKbps}kbps` : 'Online Stream',
     artistId: normalizeTitleKey(artist),
     albumId: normalizeTitleKey(album),
     genres,
@@ -389,8 +419,10 @@ function mapLegacySaavnSongToTrack(
   const dl = Array.isArray(song.downloadUrl)
     ? (song.downloadUrl as { url?: string; link?: string }[])
     : [];
-  const audioUrl = dl[dl.length - 1]?.url || dl[dl.length - 1]?.link || '';
-  if (!audioUrl) return null;
+  const rawAudioUrl = dl[dl.length - 1]?.url || dl[dl.length - 1]?.link || '';
+  if (!rawAudioUrl) return null;
+  const targetBitrate = getTargetSaavnBitrate(true);
+  const audioUrl = upgradeLegacySaavnUrl(rawAudioUrl, targetBitrate);
 
   const title = decodeHtmlEntities(String(song.name || song.title || 'Unknown Title'));
   const artistsObj = song.artists as { primary?: { name: string }[] } | undefined;
@@ -421,6 +453,8 @@ function mapLegacySaavnSongToTrack(
   const coverUrl = upgradeArtworkUrl(imgs[imgs.length - 1]?.url || imgs[imgs.length - 1]?.link || '');
   if (!coverUrl || !artist.trim() || artist === 'Artist' || title === 'Unknown Title') return null;
 
+  const actualKbps = Number(targetBitrate);
+
   return {
     id: `saavn-${String(song.id || `${idx}-${tagHint}`)}`,
     title,
@@ -428,20 +462,20 @@ function mapLegacySaavnSongToTrack(
     album,
     genre: genres[0] || 'Online Stream',
     duration: dur,
-    bitrateKbps: 320,
+    bitrateKbps: actualKbps,
     sampleRate: 44100,
     channels: 2,
-    fileSizeBytes: Math.round((320 * 1000 * dur) / 8),
-    format: 'AAC / MP4 320k',
+    fileSizeBytes: Math.round((actualKbps * 1000 * dur) / 8),
+    format: `AAC / MP4 ${actualKbps}k`,
     coverUrl,
-    audioUrl: audioUrl.replace(/^http:\/\//i, 'https://'),
+    audioUrl,
     rawLrc: '',
     lyrics: [],
     isBuiltIn: false,
     cachedOffline: false,
     addedAt: Date.now(),
     sourceTier: 'ytmusic',
-    sourceLabel: 'Full-Length 320kbps',
+    sourceLabel: `Full-Length ${actualKbps}kbps`,
     artistId: normalizeTitleKey(artist),
     albumId: normalizeTitleKey(album),
     genres,
@@ -1200,7 +1234,61 @@ export async function resolveTrackStreamUrl(
       return null;
     })();
 
-    const bestUrl = await raceFirstTruthy([directCatalogPromise, ...pipedTasks, ...invidiousTasks]);
+    const nativeYtPromise = (async (): Promise<string | null> => {
+      if (!Capacitor.isNativePlatform() || signal?.aborted) return null;
+      try {
+        const res = await CapacitorHttp.post({
+          url: 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 13; en_US) gzip',
+          },
+          data: {
+            videoId,
+            context: {
+              client: {
+                clientName: 'ANDROID_VR',
+                clientVersion: '1.60.19',
+                androidSdkVersion: 33,
+                hl: 'en',
+                gl: 'US',
+              },
+            },
+          },
+          connectTimeout: 2500,
+          readTimeout: 2500,
+        });
+        if (signal?.aborted || res.status < 200 || res.status >= 300) return null;
+        const payload =
+          typeof res.data === 'string'
+            ? (JSON.parse(res.data) as { streamingData?: { adaptiveFormats?: { url?: string; mimeType?: string; bitrate?: number }[] } })
+            : (res.data as { streamingData?: { adaptiveFormats?: { url?: string; mimeType?: string; bitrate?: number }[] } });
+        const formats = Array.isArray(payload?.streamingData?.adaptiveFormats)
+          ? payload.streamingData.adaptiveFormats
+          : [];
+        const audio = formats
+          .filter((f) => Boolean(f.url) && (f.mimeType || '').startsWith('audio/'))
+          .sort((a, b) => {
+            if (preferredAudioQuality === 'saver') {
+              return (a.bitrate || 0) - (b.bitrate || 0);
+            }
+            const aMp4 = (a.mimeType || '').includes('mp4') ? 1 : 0;
+            const bMp4 = (b.mimeType || '').includes('mp4') ? 1 : 0;
+            if (aMp4 !== bMp4) return bMp4 - aMp4;
+            return (b.bitrate || 0) - (a.bitrate || 0);
+          });
+        return audio[0]?.url ?? null;
+      } catch {
+        return null;
+      }
+    })();
+
+    const bestUrl = await raceFirstTruthy([
+      directCatalogPromise,
+      nativeYtPromise,
+      ...pipedTasks,
+      ...invidiousTasks,
+    ]);
     if (bestUrl) {
       resolvedStreamCache.set(videoId, {
         url: bestUrl,
