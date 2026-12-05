@@ -1175,7 +1175,8 @@ export function App() {
             .then(async (recs) => {
               let resolvedRecs = recs;
               if (resolvedRecs.length === 0 && !seed.isBuiltIn) {
-                const station = await fetchStationMixFast(`${seed.artist} Hits`).catch(() => []);
+                const primaryArtist = extractPrimaryArtistName(seed.artist) || seed.artist;
+                const station = await fetchStationMixFast(`${primaryArtist} Hits`).catch(() => []);
                 resolvedRecs = station.filter((candidate) => {
                   const key = candidate.title.toLowerCase().replace(/\(.*?\)/g, '').trim();
                   return !excludeIds.has(candidate.id) && (!key || !excludeTitles.has(key));
@@ -1646,12 +1647,17 @@ export function App() {
 
       const { shuffleEnabled, smartShuffleEnabled } = stateRef.current.settings;
 
-      if ((resolvedMode === 'search' || (resolvedMode === 'radio' && !contextTracks)) && shuffleEnabled && smartShuffleEnabled) {
+      // Playing a track from Search always starts a fresh artist + related tracks radio queue
+      if (resolvedMode === 'search' || (resolvedMode === 'radio' && !contextTracks)) {
         const nextQ = [track.id];
         setQueueIds(nextQ);
         stateRef.current.queueIds = nextQ;
         void playAtQueueIndex(0, false);
-        void weaveSmartShuffleForTrack(track, true);
+        if (shuffleEnabled && smartShuffleEnabled) {
+          void weaveSmartShuffleForTrack(track, true);
+        } else {
+          void extendSmartQueueForTrack(track);
+        }
         return;
       }
 
@@ -1675,7 +1681,7 @@ export function App() {
         void weaveSmartShuffleForTrack(track, true);
       }
     },
-    [mergeOnlineIntoStateRef, playAtQueueIndex, queueIds, weaveSmartShuffleForTrack]
+    [extendSmartQueueForTrack, mergeOnlineIntoStateRef, playAtQueueIndex, queueIds, weaveSmartShuffleForTrack]
   );
 
   const handleStartSongRadio = useCallback(
