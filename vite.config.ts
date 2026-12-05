@@ -109,17 +109,24 @@ function attachSrnMiddlewares(middlewares: Connect.Server) {
             const lengthText = v.lengthText?.simpleText;
             if (!lengthText) continue;
             const duration = parseDurationText(lengthText);
-            const wantsLongOrMix =
-              /(?:mix|jukebox|playlist|compilation|top\s*\d+|best\s+of|full\s+album|hour|slowed|reverb|karaoke|live|concert)/i.test(
+            const wantsLongMix =
+              /\b(?:jukebox|playlist|compilation|full\s+album|megamix|non[\s-]?stop|\d+\s*(?:hr|hours?))\b/i.test(
                 q
               );
-            if (duration < 45 || (!wantsLongOrMix && duration > 540)) continue;
+            const wantsChillOrEdit =
+              /\b(?:lofi|lo-?fi|chill|slowed|reverb|nightcore|8d|remix|karaoke|concert)\b/i.test(
+                q
+              );
+            if (duration < 45 || (!wantsLongMix && duration > 540)) continue;
             if (
-              !wantsLongOrMix &&
-              /\b(?:top\s*\d+|best\s+of|(?:all|full)\s+songs?|full\s+album|jukebox|compilation|non[\s-]?stop|megamix|playlist|\d+\s*(?:hr|hours?|mins?|minutes?)|slowed|reverb|nightcore|8d\s*audio|karaoke|cover\s+version|reactions?|reacting\s+to|podcast|interview|concert|live)\b/i.test(
+              !wantsLongMix &&
+              /\b(?:top\s*\d+|best\s+of|(?:all|full)\s+songs?|full\s+album|jukebox|compilation|non[\s-]?stop|megamix|playlist|\d+\s*(?:hr|hours?|mins?|minutes?)|karaoke|cover\s+version|reactions?|reacting\s+to|podcast|interview|concert|8-?bit|emulation|tribute)\b|\blive\s+(?:at|from|in|on|concert|performance|session|tour|unplugged)\b|\(live\)|\[live\]/i.test(
                 title
               )
             ) {
+              continue;
+            }
+            if (!wantsChillOrEdit && /\b(?:slowed|reverb|nightcore|8d\s*audio)\b/i.test(title)) {
               continue;
             }
             const thumbs = v.thumbnail?.thumbnails || [];
