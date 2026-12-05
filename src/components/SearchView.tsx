@@ -28,6 +28,7 @@ import {
   searchOnlineCatalogPage,
 } from '../services/ytMusicCatalog';
 import { PlaylistDetailData, PlaylistDetailView } from './PlaylistDetailView';
+import { ArtistAvatar, isUsableAvatarUrl } from './ArtistAvatar';
 import { ArtistProfilePanel } from './ArtistProfilePanel';
 import { FollowedArtist, isArtistFollowed } from '../storage/followedArtists';
 import { AppSettings, FlowTrackStats, PlayOnlineMode, Playlist, SearchHistoryItem, Track } from '../types/music';
@@ -610,10 +611,11 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
       {selectedArtist && (
         <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-white/[0.06] border border-white/10">
           <div className="flex items-center gap-3 min-w-0">
-            <img
+            <ArtistAvatar
               src={selectedArtist.imageUrl}
-              alt={selectedArtist.name}
-              className="w-12 h-12 rounded-full object-cover shrink-0 ring-2 ring-white/20"
+              name={selectedArtist.name}
+              className="w-12 h-12 rounded-full shrink-0 ring-2 ring-white/20"
+              textClassName="text-sm"
             />
             <div className="min-w-0">
               <div className="text-sm font-black truncate">{selectedArtist.name}</div>
@@ -662,7 +664,10 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         <ArtistProfilePanel
           artist={selectedArtist}
           localPlays={countLocalArtistPlays(selectedArtist.name, flowStats, tracksById)}
+          tracksHint={filteredOnlineResults}
           isLight={isLight}
+          onSelectArtist={(sim) => void handleOpenArtist(sim)}
+          onSelectAlbum={(album) => void handleOpenAlbum(album)}
         />
       )}
 
@@ -687,10 +692,11 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                           onClick={() => void handleOpenArtist(topArtist)}
                           className="flex min-w-0 flex-1 items-center gap-3 text-left"
                         >
-                          <img
+                          <ArtistAvatar
                             src={topArtist.imageUrl}
-                            alt={topArtist.name}
-                            className="h-16 w-16 shrink-0 rounded-full object-cover ring-2 ring-white/15"
+                            name={topArtist.name}
+                            className="h-16 w-16 shrink-0 rounded-full ring-2 ring-white/15"
+                            textClassName="text-lg"
                           />
                           <span className="min-w-0">
                             <span className="flex items-center gap-1.5 truncate text-base font-black">
@@ -714,10 +720,16 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                             className="flex min-w-0 flex-1 items-center gap-3 text-left"
                             disabled={!featuredAlbum && !featuredTrack}
                           >
-                            <img
-                              src={featuredAlbum?.artworkUrl || featuredTrack?.coverUrl || topArtist.imageUrl}
-                              alt=""
-                              className="h-12 w-12 shrink-0 rounded-lg object-cover"
+                            <ArtistAvatar
+                              src={
+                                (isUsableAvatarUrl(featuredAlbum?.artworkUrl) ? featuredAlbum?.artworkUrl : '') ||
+                                (isUsableAvatarUrl(featuredTrack?.coverUrl) ? featuredTrack?.coverUrl : '') ||
+                                topArtist.imageUrl
+                              }
+                              name={featuredAlbum?.title || featuredTrack?.title || topArtist.name}
+                              className="h-12 w-12 shrink-0 rounded-lg"
+                              textClassName="text-xs"
+                              objectPosition="center"
                             />
                             <span className="min-w-0">
                               <span className="block text-[10px] font-bold uppercase tracking-wider text-white/50">Featured release</span>
@@ -768,7 +780,12 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                                 onClick={() => void handleOpenArtist(ar)}
                                 className="flex items-center gap-2.5 text-left"
                               >
-                                <img src={ar.imageUrl} alt={ar.name} className="w-10 h-10 rounded-full object-cover ring-1 ring-white/20" />
+                                <ArtistAvatar
+                                  src={ar.imageUrl}
+                                  name={ar.name}
+                                  className="w-10 h-10 rounded-full ring-1 ring-white/20 shrink-0"
+                                  textClassName="text-xs"
+                                />
                                 <div className="text-left">
                                   <div className="text-xs font-bold">{ar.name}</div>
                                   <div className="text-[10px] opacity-60 flex items-center gap-1">

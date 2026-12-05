@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { FileText, Languages, Loader2, Minus, Plus, RefreshCw, RotateCcw } from 'lucide-react';
+import { FileText, ImageDown, Languages, Loader2, Minus, Plus, RefreshCw, RotateCcw } from 'lucide-react';
 import { Track } from '../types/music';
 import { formatTime } from '../utils/lrcParser';
 
@@ -14,6 +14,7 @@ interface SyncedLyricsPanelProps {
   onChangeOffset: (nextOffset: number) => void;
   onToggleBilingual: () => void;
   onAttachLrcFile: (trackId: string, rawLrc: string) => void;
+  onOpenLyricCard?: () => void;
   lightSurface?: boolean;
 }
 
@@ -28,6 +29,7 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = ({
   onChangeOffset,
   onToggleBilingual,
   onAttachLrcFile,
+  onOpenLyricCard,
   lightSurface = false,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -128,6 +130,16 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = ({
             <Languages className="w-3.5 h-3.5" />
             Bilingual
           </button>
+          {onOpenLyricCard && (
+            <button
+              onClick={onOpenLyricCard}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium border border-white/20 hover:bg-white/10 transition"
+              title="Create visual lyric share card"
+            >
+              <ImageDown className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
+              Share Card
+            </button>
+          )}
           <button
             onClick={() => fileInputRef.current?.click()}
             className="flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium border border-white/20 hover:bg-white/10 transition"

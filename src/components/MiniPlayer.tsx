@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import { FastForward, Heart, Loader2, Pause, Play } from 'lucide-react';
 import { AppSettings, Track } from '../types/music';
 
@@ -29,19 +29,73 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
   isLiked,
   settings,
   onTogglePlay,
+  onPrev,
   onNext,
   onToggleLike,
   onExpand,
 }) => {
+  const [dragOffsetX, setDragOffsetX] = useState(0);
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressClickUntilRef = useRef(0);
+
   if (!track) return null;
 
   const isLight = settings.theme === 'light';
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    const t = e.changedTouches[0];
+    if (!t || t.clientX <= 36) {
+      swipeStartRef.current = null;
+      return;
+    }
+    swipeStartRef.current = { x: t.clientX, y: t.clientY };
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current;
+    const t = e.changedTouches[0];
+    if (!start || !t) return;
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+      setDragOffsetX(Math.max(-28, Math.min(28, dx * 0.45)));
+    }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    setDragOffsetX(0);
+    const t = e.changedTouches[0];
+    if (!start || !t) return;
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      suppressClickUntilRef.current = Date.now() + 280;
+      if (dx < 0) onNext();
+      else onPrev();
+    }
+  };
+
+  const handleTouchCancel = () => {
+    swipeStartRef.current = null;
+    setDragOffsetX(0);
+  };
+
   return (
     <div className="fixed bottom-[calc(76px+env(safe-area-inset-bottom))] lg:bottom-4 left-3 right-3 sm:left-6 sm:right-6 lg:left-72 z-30 pointer-events-none srn-gpu srn-slide-up">
       <div
-        className={`pointer-events-auto relative mx-auto max-w-4xl rounded-full backdrop-blur-md overflow-hidden srn-card-interactive ${
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchCancel}
+        style={
+          dragOffsetX !== 0
+            ? { transform: `translateX(${dragOffsetX}px)`, transition: 'none' }
+            : undefined
+        }
+        className={`pointer-events-auto relative mx-auto max-w-4xl rounded-full backdrop-blur-md overflow-hidden srn-card-interactive touch-pan-y ${
           isLight
             ? 'bg-white/95 border border-black/10 text-zinc-900 shadow-xl'
             : 'liquid-glass-pill text-white'
@@ -63,7 +117,10 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
           </button>
 
           <button
-            onClick={onExpand}
+            onClick={() => {
+              if (Date.now() < suppressClickUntilRef.current) return;
+              onExpand();
+            }}
             className="flex min-w-0 flex-1 items-center gap-2 text-left group cursor-pointer active:scale-[0.98] transition-transform"
             aria-label="Open Now Playing"
           >

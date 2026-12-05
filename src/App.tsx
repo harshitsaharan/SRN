@@ -858,6 +858,41 @@ export function App() {
           hiddenYtRef.current?.loadVideo(track.ytVideoId, seekAfterLoad ?? 0);
           return;
         }
+        // Auto-recover expired or blocked direct streams by resolving an alternate provider match
+        const recovered = await resolveAlternateTrackSource(track, controller.signal).catch(() => null);
+        if (isStale()) return;
+        if (recovered?.audioUrl) {
+          try {
+            const recoveredTrack = {
+              ...track,
+              audioUrl: recovered.audioUrl,
+              ytVideoId: recovered.ytVideoId ?? track.ytVideoId,
+            };
+            setOnlineTracksMap((prev) => ({ ...prev, [track.id]: recoveredTrack }));
+            stateRef.current.tracksById[track.id] = recoveredTrack;
+            await dspPipeline.loadAndPlay(recovered.audioUrl, true, controller.signal);
+            if (isStale()) return;
+            setIsBuffering(false);
+            if (seekAfterLoad !== undefined && seekAfterLoad > 0) {
+              dspPipeline.seek(seekAfterLoad);
+              setCurrentTime(seekAfterLoad);
+            }
+            return;
+          } catch {
+            if (isStale()) return;
+          }
+        } else if (recovered?.ytVideoId) {
+          setIsBuffering(false);
+          dspPipeline.stopAll();
+          usingHiddenYtRef.current = true;
+          const recoveredTrack = { ...track, ytVideoId: recovered.ytVideoId };
+          setOnlineTracksMap((prev) => ({ ...prev, [track.id]: recoveredTrack }));
+          stateRef.current.tracksById[track.id] = recoveredTrack;
+          hiddenYtRef.current?.setVolume(cfg.volume, cfg.muted);
+          hiddenYtRef.current?.setPlaybackRate(cfg.playbackRate);
+          hiddenYtRef.current?.loadVideo(recovered.ytVideoId, seekAfterLoad ?? 0);
+          return;
+        }
         setIsBuffering(false);
         if (retryCount < 3 && idx + 1 < q.length) {
           showToast(`Skipping "${track.title}" — playing next track`);
@@ -871,33 +906,65 @@ export function App() {
     [persistCurrentPlaybackState, recordPlaySession, showToast]
   );
 
-  // Pre-fetch & cache upcoming track stream URL while current song plays for near-instant Next skips
+  const warmedAudioUrlsRef = useRef<Set<string>>(new Set());
+
+  // Pre-fetch & warm the next 2 upcoming tracks while current song plays for gapless Next skips
   useEffect(() => {
-    if (currentIndex < 0 || queueIds.length === 0) return;
-    const nextIdx =
-      currentIndex + 1 < queueIds.length
-        ? currentIndex + 1
-        : settings.repeatMode === 'all' && queueIds.length > 1
-        ? 0
-        : -1;
-    if (nextIdx < 0) return;
-    const nextTrack = tracksById[queueIds[nextIdx]];
-    if (!nextTrack || nextTrack.audioUrl || !nextTrack.ytVideoId) return;
+    if (currentIndex < 0 || queueIds.length <= 1) return;
+    const candidateIndices: number[] = [];
+    for (const offset of [1, 2]) {
+      const idx =
+        currentIndex + offset < queueIds.length
+          ? currentIndex + offset
+          : settings.repeatMode === 'all' && queueIds.length > offset
+          ? (currentIndex + offset) % queueIds.length
+          : -1;
+      if (idx >= 0 && idx !== currentIndex && !candidateIndices.includes(idx)) {
+        candidateIndices.push(idx);
+      }
+    }
+    if (candidateIndices.length === 0) return;
 
     const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      void prefetchTrackStream(nextTrack, controller.signal).then((url) => {
-        if (controller.signal.aborted || !url) return;
-        setOnlineTracksMap((prev) => {
-          const existing = prev[nextTrack.id] ?? nextTrack;
-          if (existing.audioUrl === url) return prev;
-          return { ...prev, [nextTrack.id]: { ...existing, audioUrl: url } };
-        });
-      });
-    }, 500);
+    const timers: number[] = [];
+
+    candidateIndices.forEach((idx, order) => {
+      const upcoming = tracksById[queueIds[idx]];
+      if (!upcoming) return;
+      const delayMs = order === 0 ? 450 : 1400;
+      const timer = window.setTimeout(() => {
+        if (controller.signal.aborted) return;
+        if (!upcoming.audioUrl && upcoming.ytVideoId) {
+          void prefetchTrackStream(upcoming, controller.signal).then((url) => {
+            if (controller.signal.aborted || !url) return;
+            setOnlineTracksMap((prev) => {
+              const existing = prev[upcoming.id] ?? upcoming;
+              if (existing.audioUrl === url) return prev;
+              return { ...prev, [upcoming.id]: { ...existing, audioUrl: url } };
+            });
+          });
+        } else if (
+          upcoming.audioUrl &&
+          upcoming.audioUrl.startsWith('http') &&
+          !warmedAudioUrlsRef.current.has(upcoming.audioUrl)
+        ) {
+          warmedAudioUrlsRef.current.add(upcoming.audioUrl);
+          if (warmedAudioUrlsRef.current.size > 40) {
+            const first = warmedAudioUrlsRef.current.values().next().value;
+            if (first) warmedAudioUrlsRef.current.delete(first);
+          }
+          void fetch(upcoming.audioUrl, {
+            method: 'GET',
+            headers: { Range: 'bytes=0-65535' },
+            signal: controller.signal,
+          }).catch(() => {});
+        }
+      }, delayMs);
+      timers.push(timer);
+    });
 
     return () => {
-      window.clearTimeout(timer);
+      timers.forEach((t) => window.clearTimeout(t));
       controller.abort();
     };
   }, [currentIndex, queueIds, settings.repeatMode, tracksById]);
@@ -1436,8 +1503,8 @@ export function App() {
 
       const { shuffleEnabled, smartShuffleEnabled } = stateRef.current.settings;
 
-      // When user plays a searched track with Smart Shuffle active, seed a fresh Spotify-style radio queue
-      if (resolvedMode === 'search' && shuffleEnabled && smartShuffleEnabled) {
+      // When user plays a searched track or starts Song Radio with Smart Shuffle active, seed a fresh Spotify-style radio queue
+      if ((resolvedMode === 'search' || (resolvedMode === 'radio' && !contextTracks)) && shuffleEnabled && smartShuffleEnabled) {
         const nextQ = [track.id];
         setQueueIds(nextQ);
         stateRef.current.queueIds = nextQ;
@@ -1467,6 +1534,26 @@ export function App() {
       }
     },
     [playAtQueueIndex, queueIds, weaveSmartShuffleForTrack]
+  );
+
+  const handleStartSongRadio = useCallback(
+    (track: Track) => {
+      const nextRepeat = settings.repeatMode === 'off' ? 'all' : settings.repeatMode;
+      updateSettings({
+        shuffleEnabled: true,
+        smartShuffleEnabled: true,
+        repeatMode: nextRepeat,
+      });
+      stateRef.current.settings = {
+        ...stateRef.current.settings,
+        shuffleEnabled: true,
+        smartShuffleEnabled: true,
+        repeatMode: nextRepeat,
+      };
+      handlePlayOnlineTrack(track, undefined, 'radio');
+      showToast(`Starting radio from "${track.title}" ✨`);
+    },
+    [handlePlayOnlineTrack, settings.repeatMode, showToast, updateSettings]
   );
 
   const handleShuffleOnlineTracks = useCallback(
@@ -3924,6 +4011,7 @@ export function App() {
         onOpenSleepTimer={handleOpenSleepModal}
         sleepTimerActive={sleepDeadlineMs !== null || sleepAfterTrack}
         onShareTrack={handleShareTrack}
+        onStartRadio={handleStartSongRadio}
         onDownloadTrack={handleDownloadSong}
         onNotify={showToast}
         lyricsLoading={lyricsLoading}
@@ -4151,6 +4239,7 @@ export function App() {
         }}
         onToggleLike={handleToggleLike}
         onToggleFollowArtist={handleToggleFollowArtist}
+        onStartRadio={handleStartSongRadio}
         onAddToPlaylist={handleAddOnlineTrackToPlaylist}
         onCreatePlaylistAndAdd={handleCreatePlaylistAndAddTrack}
         onDownloadTrack={handleDownloadSong}

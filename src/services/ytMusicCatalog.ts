@@ -82,6 +82,9 @@ function decodeHtmlEntities(str: string): string {
 
 function upgradeArtworkUrl(rawUrl: string): string {
   if (!rawUrl) return '';
+  if (/(?:default[-_]?artist|artist[-_]?default|placeholder|no[-_]?image)/i.test(rawUrl)) {
+    return '';
+  }
   return rawUrl
     .replace(/^http:\/\//i, 'https://')
     .replace(/([_-])(?:50x50|150x150)(\.(?:jpg|jpeg|png|webp))/i, '$1500x500$2');
@@ -493,7 +496,7 @@ export async function searchMatchingArtists(
           token,
           followers: metadataNumber(a.fan_count ?? a.followers),
           verified: a.isVerified === true || a.verified === true,
-          imageUrl: img || generateProceduralCover(name, 'Artist', { label: 'ARTIST' }),
+          imageUrl: img || '',
         };
       });
     if (mapped.length > 0) return rankArtistResults(mapped).slice(0, limit);
@@ -510,9 +513,7 @@ export async function searchMatchingArtists(
     .filter((a) => a?.id && a?.name)
     .map((a) => {
       const imgs = Array.isArray(a.image) ? (a.image as { url?: string }[]) : [];
-      const imageUrl =
-        upgradeArtworkUrl(imgs[imgs.length - 1]?.url || '') ||
-        generateProceduralCover(String(a.name), 'Artist', { label: 'ARTIST' });
+      const imageUrl = upgradeArtworkUrl(imgs[imgs.length - 1]?.url || '') || '';
       const id = String(a.id);
       const token = extractPermaToken(String(a.perma_url || ''));
       if (token) artistTokenById.set(id, token);
@@ -1338,7 +1339,9 @@ export async function searchOfficialAlbums(
   const response = await httpGetJson<AppleAlbumSearchResponse>(
     `https://itunes.apple.com/search?term=${encodeURIComponent(cleanQuery)}&entity=album&media=music&limit=30`,
     7000,
-    signal
+    signal,
+    undefined,
+    true
   );
   const expected = normalizeTitleKey(cleanQuery);
   const excludedTitle = /\b(karaoke|tribute|instrumental|cover version|ringtone|sound.?alike|unofficial)\b/i;
@@ -1386,7 +1389,9 @@ export async function fetchOfficialAlbumTracks(
   const response = await httpGetJson<AppleAlbumTracksResponse>(
     `https://itunes.apple.com/lookup?id=${encodeURIComponent(album.id)}&entity=song&limit=200`,
     8000,
-    signal
+    signal,
+    undefined,
+    true
   );
   const officialTracks = (response?.results ?? [])
     .filter(
@@ -2195,9 +2200,30 @@ function trackMatchesArtist(track: Track, artistName: string): boolean {
   return words.length > 1 && words.every((word) => actual.includes(word));
 }
 
+function dedupeArtistMixPool(
+  tracks: Track[],
+  seenTitles: Set<string>,
+  predicate?: (track: Track) => boolean
+): Track[] {
+  const out: Track[] = [];
+  for (const track of tracks) {
+    if ((!track.audioUrl && !track.ytVideoId) || !track.coverUrl || track.coverUrl.startsWith('data:image/svg+xml')) {
+      continue;
+    }
+    if (isLowQualityVariant(track, '')) continue;
+    if (predicate && !predicate(track)) continue;
+    const baseTitle = stripTrackVariantKey(track.title) || normalizeTitleKey(track.title);
+    if (!baseTitle || seenTitles.has(baseTitle)) continue;
+    seenTitles.add(baseTitle);
+    out.push(track);
+  }
+  return out;
+}
+
 /**
- * Builds a radio queue from separate artist searches and interleaves them so one
- * artist's relevance-heavy search results cannot dominate the entire station.
+ * Builds an authentic Artist Mix or multi-artist Vibe Station:
+ * - Single artist: ~65-70% of that artist's real top songs + ~30-35% same-language scene & collaborator tracks.
+ * - Multi-artist station: balanced round-robin mix of official songs from each named artist.
  */
 export async function fetchArtistStationMix(
   artistNames: string[],
@@ -2207,71 +2233,159 @@ export async function fetchArtistStationMix(
   const artists = Array.from(new Set(artistNames.map((name) => name.trim()).filter(Boolean)));
   if (artists.length === 0 || signal?.aborted) return [];
 
-  const cacheKey = `radio:${artists.map((name) => name.toLowerCase()).join('|')}`;
+  const cacheKey = `v2-radio:${artists.map((name) => name.toLowerCase()).join('|')}`;
   const cached = stationMixCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) return cached.tracks.slice(0, limit);
 
+  // Case 1: Single-artist Mix / Radio (e.g., "Sidhu Moose Wala Mix", "Arijit Singh Mix", "The Weeknd Mix")
+  if (artists.length === 1) {
+    const artist = artists[0];
+    const [artistCtx, saavnSearch] = await Promise.all([
+      fetchArtistRadioContext(artist, signal).catch(() => null),
+      fetchSaavnSongsPage(artist, 1, 24, signal).catch(() => ({ tracks: [] as Track[], total: 0 })),
+    ]);
+    if (signal?.aborted) return [];
+
+    let rawOwnPool: Track[] = [
+      ...(artistCtx?.topSongs ?? []),
+      ...saavnSearch.tracks,
+    ];
+
+    const seenTitles = new Set<string>();
+    let exact = dedupeArtistMixPool(rawOwnPool, seenTitles, (track) =>
+      isOfficialArtistTrack(track, artist)
+    );
+
+    if (exact.length < 10 && !signal?.aborted) {
+      const [globalRes, audiusRes] = await Promise.all([
+        searchGlobalMusicProviders(artist, 18, signal).catch(() => [] as Track[]),
+        searchAudiusCatalog(artist, 10, signal).catch(() => [] as Track[]),
+      ]);
+      if (signal?.aborted) return [];
+      exact = [
+        ...exact,
+        ...dedupeArtistMixPool([...globalRes, ...audiusRes], seenTitles, (track) =>
+          isOfficialArtistTrack(track, artist)
+        ),
+      ];
+    }
+
+    // Gather same-language, same-scene tracks from the artist's featured playlists & real co-artists
+    const targetLang =
+      artistCtx?.inferredLanguage ||
+      exact.find((t) => Boolean(t.language))?.language ||
+      '';
+
+    const pickedPlaylists = (artistCtx?.playlists ?? [])
+      .filter((pl) => !pl.isDedicated && (!targetLang || !pl.language || pl.language === targetLang))
+      .slice(0, 2);
+    if (pickedPlaylists.length === 0 && artistCtx?.playlists.length) {
+      pickedPlaylists.push(artistCtx.playlists[0]);
+    }
+
+    const coArtists: string[] = [];
+    const artistNorm = normalizeTitleKey(artist);
+    for (const song of exact.slice(0, 12)) {
+      for (const credit of splitArtistCredits(song.artist)) {
+        const cNorm = normalizeTitleKey(credit);
+        if (
+          cNorm &&
+          cNorm !== artistNorm &&
+          !cNorm.includes(artistNorm) &&
+          !/\b(various|unknown|karaoke|vevo|official|records)\b/i.test(credit) &&
+          !coArtists.some((existing) => normalizeTitleKey(existing) === cNorm)
+        ) {
+          coArtists.push(credit);
+        }
+      }
+      if (coArtists.length >= 3) break;
+    }
+
+    const [plBatches, peerBatches] = await Promise.all([
+      Promise.all(
+        pickedPlaylists.map((pl) =>
+          fetchSaavnPlaylistTracks(pl.id, pl.language || targetLang, signal).catch(() => [] as Track[])
+        )
+      ),
+      coArtists.length > 0
+        ? Promise.all(
+            coArtists.slice(0, 2).map((peer) =>
+              fetchSaavnSongsPage(
+                `${peer} ${targetLang}`.trim(),
+                1,
+                12,
+                signal
+              ).then((r) => r.tracks).catch(() => [] as Track[])
+            )
+          )
+        : targetLang
+          ? Promise.all([
+              fetchSaavnSongsPage(`${targetLang} top hits`, 1, 14, signal)
+                .then((r) => r.tracks)
+                .catch(() => [] as Track[]),
+            ])
+          : Promise.resolve([] as Track[][]),
+    ]);
+    if (signal?.aborted) return [];
+
+    const rawScenePool = [...plBatches.flat(), ...peerBatches.flat()];
+    const peerCounts = new Map<string, number>();
+    const related = dedupeArtistMixPool(rawScenePool, seenTitles, (track) => {
+      if (trackMatchesArtist(track, artist) || isOfficialArtistTrack(track, artist)) return false;
+      if (targetLang && track.language && track.language !== targetLang) return false;
+      const pArtist = (splitArtistCredits(track.artist)[0] || track.artist).toLowerCase();
+      const cnt = peerCounts.get(pArtist) ?? 0;
+      if (cnt >= 2) return false;
+      peerCounts.set(pArtist, cnt + 1);
+      return true;
+    }).map((track) => ({
+      ...track,
+      sourceLabel: `${artist} Mix`,
+    }));
+
+    // Weave ~2 artist hits followed by 1 matching scene track so the mix clearly centers on the artist
+    const mix: Track[] = [];
+    let eIdx = 0;
+    let rIdx = 0;
+    while (mix.length < limit && (eIdx < exact.length || rIdx < related.length)) {
+      if (eIdx < exact.length) mix.push(exact[eIdx++]);
+      if (mix.length < limit && eIdx < exact.length) mix.push(exact[eIdx++]);
+      if (mix.length < limit && rIdx < related.length) mix.push(related[rIdx++]);
+    }
+
+    if (mix.length > 0) {
+      stationMixCache.set(cacheKey, { tracks: mix, expiresAt: Date.now() + STATION_CACHE_TTL_MS });
+    }
+    return mix.slice(0, limit);
+  }
+
+  // Case 2: Multi-artist Vibe Station / Radio (interleave official hits from each listed artist)
+  const perArtistCap = Math.max(4, Math.ceil(limit / artists.length) + 2);
   const groups = await Promise.all(
     artists.map(async (artist) => {
-      const query = `${artist} popular songs`;
-      const relatedQuery = `${artist} similar artists radio`;
-      const [saavn, relatedSaavn] = await Promise.all([
-        fetchSaavnSongsPage(query, 1, 24, signal),
-        fetchSaavnSongsPage(relatedQuery, 1, 24, signal),
+      const [artistCtx, saavn] = await Promise.all([
+        fetchArtistRadioContext(artist, signal).catch(() => null),
+        fetchSaavnSongsPage(artist, 1, 20, signal).catch(() => ({ tracks: [] as Track[], total: 0 })),
       ]);
-      let candidates = saavn.tracks;
-      let relatedCandidates = relatedSaavn.tracks.filter((track) => !trackMatchesArtist(track, artist));
-      if (
-        (candidates.filter((track) => trackMatchesArtist(track, artist)).length < 4 ||
-          relatedCandidates.length < 3) &&
-        !signal?.aborted
-      ) {
-        const [global, relatedGlobal] = await Promise.all([
-          searchGlobalMusicProviders(query, 12, signal),
-          searchGlobalMusicProviders(relatedQuery, 12, signal),
+      let candidates = [...(artistCtx?.topSongs ?? []), ...saavn.tracks];
+      const exactSeen = new Set<string>();
+      let exact = dedupeArtistMixPool(candidates, exactSeen, (track) =>
+        isOfficialArtistTrack(track, artist)
+      );
+
+      if (exact.length < 4 && !signal?.aborted) {
+        const [global, audius] = await Promise.all([
+          searchGlobalMusicProviders(artist, 14, signal).catch(() => [] as Track[]),
+          searchAudiusCatalog(artist, 8, signal).catch(() => [] as Track[]),
         ]);
-        candidates = [...candidates, ...global];
-        relatedCandidates = [
-          ...relatedCandidates,
-          ...relatedGlobal.filter((track) => !trackMatchesArtist(track, artist)),
+        exact = [
+          ...exact,
+          ...dedupeArtistMixPool([...global, ...audius], exactSeen, (track) =>
+            isOfficialArtistTrack(track, artist)
+          ),
         ];
       }
-
-      const exactSeen = new Set<string>();
-      const exact = candidates.filter((track) => {
-        if ((!track.audioUrl && !track.ytVideoId) || !track.coverUrl ||
-          track.coverUrl.startsWith('data:image/svg+xml') ||
-          !trackMatchesArtist(track, artist)) {
-          return false;
-        }
-        const title = normalizeTitleKey(track.title);
-        if (!title || exactSeen.has(title)) return false;
-        exactSeen.add(title);
-        return true;
-      });
-      const relatedSeen = new Set<string>(exactSeen);
-      const related = relatedCandidates.filter((track) => {
-        if ((!track.audioUrl && !track.ytVideoId) || !track.coverUrl ||
-          track.coverUrl.startsWith('data:image/svg+xml')) {
-          return false;
-        }
-        const title = normalizeTitleKey(track.title);
-        if (!title || relatedSeen.has(title)) return false;
-        relatedSeen.add(title);
-        return true;
-      });
-      const mix: Track[] = [];
-      const max = Math.min(16, Math.ceil(limit / artists.length) + 2);
-      for (let index = 0; mix.length < max && (index < exact.length || index < related.length); index++) {
-        if (exact[index] && mix.length < max) mix.push(exact[index]);
-        if (related[index] && mix.length < max) {
-          mix.push({
-            ...related[index],
-            sourceLabel: `Similar artist radio · ${artist}`,
-          });
-        }
-      }
-      return mix;
+      return exact.slice(0, perArtistCap);
     })
   );
   if (signal?.aborted) return [];
@@ -2284,7 +2398,7 @@ export async function fetchArtistStationMix(
       const track = group[position];
       if (!track) continue;
       foundAtPosition = true;
-      const title = normalizeTitleKey(track.title);
+      const title = stripTrackVariantKey(track.title) || normalizeTitleKey(track.title);
       if (!title || seenTitles.has(title)) continue;
       seenTitles.add(title);
       tracks.push(track);
@@ -2321,7 +2435,21 @@ const artistPfpMemCache = new Map<string, ArtistMatch>();
 function loadArtistPfpStorage(): Record<string, ArtistMatch> {
   try {
     const raw = localStorage.getItem(ARTIST_PFP_CACHE_KEY);
-    return raw ? (JSON.parse(raw) as Record<string, ArtistMatch>) : {};
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, ArtistMatch>;
+    const cleaned: Record<string, ArtistMatch> = {};
+    for (const [key, entry] of Object.entries(parsed)) {
+      if (
+        entry &&
+        entry.imageUrl &&
+        !entry.imageUrl.startsWith('data:image/svg+xml') &&
+        !entry.imageUrl.toLowerCase().includes('default-artist') &&
+        !entry.imageUrl.toLowerCase().includes('artist-default')
+      ) {
+        cleaned[key] = entry;
+      }
+    }
+    return cleaned;
   } catch {
     return {};
   }
@@ -2364,15 +2492,15 @@ export async function fetchArtistProfileQuick(
 
   // Fallback to top track cover if artist endpoint returned no photo
   const saavn = await fetchSaavnSongsPage(clean, 1, 3, signal);
-  const trackImg = saavn.tracks[0]?.coverUrl || '';
+  const trackImg = saavn.tracks.find((t) => isOfficialArtistTrack(t, clean))?.coverUrl || saavn.tracks[0]?.coverUrl || '';
   const fallbackMatch: ArtistMatch = {
     id: first?.id || `artist-${key}`,
     name: first?.name || clean,
     token: first?.token,
-    imageUrl: trackImg || generateProceduralCover(clean, 'Artist', { label: 'ARTIST' }),
+    imageUrl: trackImg || '',
   };
-  artistPfpMemCache.set(key, fallbackMatch);
   if (trackImg && !trackImg.startsWith('data:image/svg+xml')) {
+    artistPfpMemCache.set(key, fallbackMatch);
     saveArtistPfpToStorage(key, fallbackMatch);
   }
   return fallbackMatch;
@@ -2383,19 +2511,23 @@ export async function fetchArtistAvatarsBatch(
   signal?: AbortSignal
 ): Promise<Record<string, ArtistMatch>> {
   const unique = Array.from(new Set(names.map((n) => n.trim()).filter(Boolean)));
-  const results = await Promise.all(
-    unique.map(async (n) => {
-      const match = await fetchArtistProfileQuick(n, signal).catch(() => null);
-      return { requested: n, match };
+  const map: Record<string, ArtistMatch> = {};
+  let cursor = 0;
+  const workerCount = Math.min(3, unique.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (!signal?.aborted) {
+        const idx = cursor++;
+        const n = unique[idx];
+        if (!n) return;
+        const match = await fetchArtistProfileQuick(n, signal).catch(() => null);
+        if (match) {
+          map[n.toLowerCase()] = match;
+          map[match.name.toLowerCase()] = match;
+        }
+      }
     })
   );
-  const map: Record<string, ArtistMatch> = {};
-  for (const { requested, match } of results) {
-    if (match) {
-      map[requested.toLowerCase()] = match;
-      map[match.name.toLowerCase()] = match;
-    }
-  }
   return map;
 }
 
@@ -2472,3 +2604,267 @@ export async function fetchCollectionCoverArt(
   return '';
 }
 
+export interface ArtistShowcaseData {
+  albums: OfficialAlbum[];
+  similarArtists: ArtistMatch[];
+}
+
+const artistShowcaseCache = new Map<string, { data: ArtistShowcaseData; expiresAt: number }>();
+
+function artistNameMatches(candidate: string, target: string): boolean {
+  const c = normalizeTitleKey(candidate);
+  const t = normalizeTitleKey(target);
+  if (!c || !t) return false;
+  if (c.includes(t) || t.includes(c)) return true;
+  const words = t.split(/\s+/).filter((w) => w.length >= 3);
+  return words.length > 0 && words.every((w) => c.includes(w));
+}
+
+/**
+ * Fetches official Albums + "Fans Also Like" similar artists for an Artist Page.
+ */
+export async function fetchArtistShowcase(
+  artist: ArtistMatch,
+  tracksHint: Track[] = [],
+  signal?: AbortSignal
+): Promise<ArtistShowcaseData> {
+  const cleanName = artist.name.trim();
+  const cacheKey = cleanName.toLowerCase();
+  const cached = artistShowcaseCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+  if (!cleanName || signal?.aborted) {
+    return { albums: [], similarArtists: [] };
+  }
+
+  const targetKey = normalizeTitleKey(cleanName);
+
+  const [albumsRes, artistMatches] = await Promise.all([
+    searchOfficialAlbums(cleanName, signal).catch(() => [] as OfficialAlbum[]),
+    artist.token || artistTokenById.get(artist.id)
+      ? Promise.resolve([] as ArtistMatch[])
+      : searchMatchingArtists(cleanName, 4, signal).catch(() => [] as ArtistMatch[]),
+  ]);
+  if (signal?.aborted) return { albums: [], similarArtists: [] };
+
+  const matchedProfile =
+    artistMatches.find((m) => normalizeTitleKey(m.name) === targetKey) ?? artistMatches[0];
+  const token =
+    artist.token ||
+    artistTokenById.get(artist.id) ||
+    matchedProfile?.token ||
+    (matchedProfile?.id ? artistTokenById.get(matchedProfile.id) : undefined);
+
+  const rawArtist = token
+    ? await fetchJioSaavnDirect(
+        {
+          __call: 'webapi.get',
+          token,
+          type: 'artist',
+          p: '0',
+          n_song: '18',
+          n_album: '10',
+          api_version: '4',
+          _format: 'json',
+          _marker: '0',
+          ctx: 'web6dot0',
+        },
+        signal
+      )
+    : null;
+  if (signal?.aborted) return { albums: [], similarArtists: [] };
+
+  // Filter & rank official studio albums ahead of 1-track singles
+  const matchingAlbums = albumsRes.filter((album) => artistNameMatches(album.artist, cleanName));
+  const albumPool = matchingAlbums.length > 0 ? matchingAlbums : albumsRes;
+  const albums = [...albumPool]
+    .sort((left, right) => {
+      const leftStudio = left.trackCount >= 4 ? 1 : 0;
+      const rightStudio = right.trackCount >= 4 ? 1 : 0;
+      if (leftStudio !== rightStudio) return rightStudio - leftStudio;
+      if (right.trackCount !== left.trackCount) return right.trackCount - left.trackCount;
+      return right.releaseDate.localeCompare(left.releaseDate);
+    })
+    .slice(0, 10);
+
+  // Collect direct similar artists from JioSaavn artist payload AND role-filtered collaborators from topSongs
+  const directSimilar = new Map<string, ArtistMatch & { rank: number }>();
+  const upsertSimilar = (entry: ArtistMatch, weight: number) => {
+    const key = normalizeTitleKey(entry.name);
+    if (
+      !key ||
+      key === targetKey ||
+      key.includes(targetKey) ||
+      key === 'various artists' ||
+      key === 'unknown artist' ||
+      entry.name.includes(',') ||
+      entry.name.includes('&')
+    ) {
+      return;
+    }
+    const existing = directSimilar.get(key);
+    const cleanImg =
+      entry.imageUrl && !entry.imageUrl.startsWith('data:image/svg+xml')
+        ? entry.imageUrl
+        : existing?.imageUrl || '';
+    directSimilar.set(key, {
+      id: entry.id || existing?.id || `sim-${key}`,
+      name: existing?.name || entry.name,
+      token: entry.token || existing?.token,
+      imageUrl: cleanImg,
+      rank: (existing?.rank ?? 0) + weight,
+    });
+  };
+
+  if (Array.isArray(rawArtist?.similarArtists)) {
+    for (const rawEntry of rawArtist.similarArtists) {
+      if (!rawEntry || typeof rawEntry !== 'object') continue;
+      const item = rawEntry as Record<string, unknown>;
+      const name = decodeHtmlEntities(String(item.name || item.title || '').trim());
+      if (!name) continue;
+      const id = String(item.id || item._id || '');
+      const simToken = extractPermaToken(String(item.perma_url || item.url || ''));
+      if (simToken && id) artistTokenById.set(id, simToken);
+      const img = upgradeArtworkUrl(String(item.image || item.image_url || ''));
+      upsertSimilar({ id, name, token: simToken, imageUrl: img }, 10);
+    }
+  }
+
+  const noisyArtistCredit =
+    /\b(karaoke|vevo|official|channel|records|music|topic|studios|lyrical|tribute|soundtrack|zzang|slowed|reverb|lofi)\b/i;
+
+  // Prefer JioSaavn's structured artistMap entries so lyricists/actors are excluded and real portraits come free
+  if (Array.isArray(rawArtist?.topSongs)) {
+    for (const song of rawArtist.topSongs as Record<string, unknown>[]) {
+      const more = song.more_info as Record<string, unknown> | undefined;
+      const artistMap = more?.artistMap as
+        | {
+            artists?: { id?: string; name?: string; role?: string; image?: string; perma_url?: string }[];
+            primary_artists?: { id?: string; name?: string; role?: string; image?: string; perma_url?: string }[];
+          }
+        | undefined;
+      const structured = [...(artistMap?.artists ?? []), ...(artistMap?.primary_artists ?? [])];
+      if (structured.length > 0) {
+        const lyricistNames = new Set(
+          structured
+            .filter((a) => /^(lyricist|starring|director)$/i.test(String(a.role || '').trim()))
+            .map((a) => normalizeTitleKey(decodeHtmlEntities(String(a.name || ''))))
+        );
+        for (const a of structured) {
+          const role = String(a.role || '').trim().toLowerCase();
+          if (role === 'lyricist' || role === 'starring' || role === 'director') continue;
+          const name = decodeHtmlEntities(String(a.name || '').trim());
+          if (!name || noisyArtistCredit.test(name)) continue;
+          const isSingerOnly = !lyricistNames.has(normalizeTitleKey(name));
+          if (!isSingerOnly && role !== 'singer' && role !== 'music') continue;
+          const id = String(a.id || '');
+          const simToken = extractPermaToken(String(a.perma_url || ''));
+          if (simToken && id) artistTokenById.set(id, simToken);
+          const img = upgradeArtworkUrl(String(a.image || ''));
+          const roleWeight = role === 'singer' ? 4 : role === 'music' ? 2 : 1;
+          upsertSimilar({ id, name, token: simToken, imageUrl: img }, roleWeight);
+        }
+      }
+    }
+  }
+
+  // Supplement from scene playlists or track hints when direct/structured entries are sparse
+  const peerNames = new Map<string, string>();
+  const addPeerName = (rawName: string) => {
+    for (const credit of splitArtistCredits(rawName)) {
+      const clean = credit.trim();
+      const key = normalizeTitleKey(clean);
+      if (
+        !key ||
+        key === targetKey ||
+        key.includes(targetKey) ||
+        key === 'various artists' ||
+        key === 'unknown artist' ||
+        clean.length < 2 ||
+        noisyArtistCredit.test(clean)
+      ) {
+        continue;
+      }
+      if (!peerNames.has(key) && !directSimilar.has(key)) {
+        peerNames.set(key, clean);
+      }
+    }
+  };
+
+  if (directSimilar.size < 6 && !signal?.aborted) {
+    const featuredPlaylists = Array.isArray(rawArtist?.featured_artist_playlist)
+      ? (rawArtist.featured_artist_playlist as Record<string, unknown>[])
+      : [];
+    const firstPlId = String(featuredPlaylists[0]?.id || '').trim();
+    if (firstPlId) {
+      const plTracks = await fetchSaavnPlaylistTracks(firstPlId, '', signal).catch(() => []);
+      for (const t of plTracks.slice(0, 20)) addPeerName(t.artist);
+    }
+    for (const t of tracksHint.filter((track) => Boolean(track.audioUrl) || !track.ytVideoId).slice(0, 20)) {
+      addPeerName(t.artist);
+    }
+  }
+  if (signal?.aborted) return { albums, similarArtists: [] };
+
+  const rankedDirect = Array.from(directSimilar.values()).sort((a, b) => b.rank - a.rank);
+  const missingAvatarNames = [
+    ...rankedDirect.filter((a) => !a.imageUrl).map((a) => a.name),
+    ...Array.from(peerNames.values()),
+  ].slice(0, 6);
+
+  const avatarMap =
+    missingAvatarNames.length > 0
+      ? await fetchArtistAvatarsBatch(missingAvatarNames, signal).catch(() => ({} as Record<string, ArtistMatch>))
+      : ({} as Record<string, ArtistMatch>);
+  if (signal?.aborted) return { albums, similarArtists: [] };
+
+  const similarArtists: ArtistMatch[] = [];
+  const addedKeys = new Set<string>();
+
+  for (const sim of rankedDirect) {
+    if (similarArtists.length >= 10) break;
+    const k = normalizeTitleKey(sim.name);
+    if (addedKeys.has(k)) continue;
+    const resolved = avatarMap[sim.name.toLowerCase()];
+    const resolvedImg =
+      resolved?.imageUrl && !resolved.imageUrl.startsWith('data:image/svg+xml')
+        ? resolved.imageUrl
+        : '';
+    const imageUrl = sim.imageUrl || resolvedImg || '';
+    addedKeys.add(k);
+    similarArtists.push({
+      id: resolved?.id || sim.id,
+      name: sim.name,
+      token: sim.token || resolved?.token,
+      imageUrl,
+    });
+  }
+
+  for (const name of peerNames.values()) {
+    if (similarArtists.length >= 10) break;
+    const k = normalizeTitleKey(name);
+    if (addedKeys.has(k)) continue;
+    const resolved = avatarMap[name.toLowerCase()];
+    if (!resolved) continue;
+    const resolvedImg =
+      resolved.imageUrl && !resolved.imageUrl.startsWith('data:image/svg+xml')
+        ? resolved.imageUrl
+        : '';
+    addedKeys.add(k);
+    similarArtists.push({ ...resolved, imageUrl: resolvedImg });
+  }
+
+  // Keep real portrait artists first so missing thumbnails never crowd the carousel
+  similarArtists.sort((a, b) => Number(Boolean(b.imageUrl)) - Number(Boolean(a.imageUrl)));
+
+  const result: ArtistShowcaseData = {
+    albums,
+    similarArtists: similarArtists.slice(0, 10),
+  };
+  artistShowcaseCache.set(cacheKey, {
+    data: result,
+    expiresAt: Date.now() + ARTIST_PROFILE_CACHE_TTL_MS,
+  });
+  return result;
+}

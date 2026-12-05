@@ -11,22 +11,24 @@ import {
   Shuffle,
   Sparkles,
   TrendingUp,
-  User,
   UserCheck,
   UserPlus,
   X,
 } from 'lucide-react';
 import {
   ArtistMatch,
+  OfficialAlbum,
   fetchCollectionCoverArt,
   fetchCurrentChartTracks,
   fetchArtistAvatarsBatch,
   fetchArtistDiscographyBatch,
   fetchArtistStationMix,
+  fetchOfficialAlbumTracks,
   fetchStationMixFast,
   searchOnlineCatalogPage,
 } from '../services/ytMusicCatalog';
 import { extractPrimaryArtistName, FollowedArtist, isArtistFollowed } from '../storage/followedArtists';
+import { ArtistAvatar, isUsableAvatarUrl } from './ArtistAvatar';
 import { ArtistProfilePanel } from './ArtistProfilePanel';
 import { PlaylistDetailData, PlaylistDetailView } from './PlaylistDetailView';
 import { AppSettings, FlowTrackStats, PlayOnlineMode, Track } from '../types/music';
@@ -181,9 +183,38 @@ const SPOTLIGHT_ARTISTS = [
 const MOOD_CHIPS: { id: string; label: string; query: string; artists?: string[] }[] = [
   {
     id: 'all',
-    label: 'All Hits',
+    label: 'All',
     query: 'Current India chart hits',
     artists: ['Arijit Singh', 'Diljit Dosanjh', 'Karan Aujla', 'Shreya Ghoshal'],
+  },
+  {
+    id: 'punjabi',
+    label: 'Punjabi',
+    query: 'Punjabi latest top hits',
+    artists: ['Sidhu Moose Wala', 'Karan Aujla', 'Diljit Dosanjh', 'AP Dhillon', 'Shubh'],
+  },
+  {
+    id: 'hindi',
+    label: 'Hindi',
+    query: 'Bollywood Hindi superhits',
+    artists: ['Arijit Singh', 'Shreya Ghoshal', 'Pritam', 'Atif Aslam'],
+  },
+  {
+    id: 'english',
+    label: 'English',
+    query: 'English pop top hits worldwide',
+    artists: ['The Weeknd', 'Dua Lipa', 'Bruno Mars', 'Taylor Swift'],
+  },
+  {
+    id: 'haryanvi',
+    label: 'Haryanvi',
+    query: 'Haryanvi top hits Dhanda Nyoliwala Masoom Sharma',
+    artists: ['Dhanda Nyoliwala', 'Masoom Sharma', 'Khasaa Aala Chahar'],
+  },
+  {
+    id: 'chill',
+    label: 'Chill',
+    query: 'Hindi chill lofi hits',
   },
   {
     id: 'romantic',
@@ -193,30 +224,64 @@ const MOOD_CHIPS: { id: string; label: string; query: string; artists?: string[]
   },
   {
     id: 'gym',
-    label: 'Gym Pump',
-    query: 'Punjabi workout hits',
+    label: 'Workout',
+    query: 'Punjabi workout pump hits',
     artists: ['Sidhu Moose Wala', 'AP Dhillon', 'Karan Aujla', 'Badshah'],
   },
   {
-    id: 'drive',
-    label: 'Long Drive',
-    query: 'Punjabi long drive songs',
-    artists: ['Diljit Dosanjh', 'Karan Aujla', 'Shubh', 'AP Dhillon'],
-  },
-  { id: 'night', label: 'Late Night', query: 'Hindi chill lofi hits' },
-  {
     id: 'party',
     label: 'Party',
-    query: 'Punjabi party hits',
+    query: 'Punjabi Bollywood party hits',
     artists: ['Badshah', 'Yo Yo Honey Singh', 'Diljit Dosanjh', 'Karan Aujla'],
   },
-  {
-    id: 'sad',
-    label: 'Sad Vibes',
-    query: 'Hindi heartbreak songs',
-    artists: ['Arijit Singh', 'Jubin Nautiyal', 'Atif Aslam', 'Mohit Chauhan'],
-  },
 ];
+
+const ARTIST_SCENE_GROUPS: string[][] = [
+  ['Arijit Singh', 'Atif Aslam', 'Pritam', 'Shreya Ghoshal', 'Armaan Malik', 'Jubin Nautiyal'],
+  ['KK', 'Pritam', 'Mohit Chauhan', 'Shaan', 'Sonu Nigam'],
+  ['Shreya Ghoshal', 'Sonu Nigam', 'A.R. Rahman', 'Sunidhi Chauhan', 'Arijit Singh'],
+  ['Sidhu Moose Wala', 'Karan Aujla', 'Diljit Dosanjh', 'AP Dhillon', 'Shubh'],
+  ['The Weeknd', 'Dua Lipa', 'Bruno Mars', 'Taylor Swift', 'Billie Eilish'],
+  ['Dhanda Nyoliwala', 'Masoom Sharma', 'Khasaa Aala Chahar'],
+  ['Badshah', 'Yo Yo Honey Singh', 'Diljit Dosanjh', 'Karan Aujla'],
+  ['Kumar Sanu', 'Udit Narayan', 'Alka Yagnik', 'Sonu Nigam', 'Lata Mangeshkar'],
+];
+
+function getArtistScenePeers(artistName: string, tracksById: Record<string, Track>): string[] {
+  const target = artistName.trim().toLowerCase();
+  const peers: string[] = [];
+  const seen = new Set<string>([target]);
+
+  for (const group of ARTIST_SCENE_GROUPS) {
+    if (!group.some((member) => member.toLowerCase() === target)) continue;
+    for (const member of group) {
+      const k = member.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        peers.push(member);
+      }
+      if (peers.length >= 2) return peers;
+    }
+  }
+
+  for (const track of Object.values(tracksById)) {
+    const credits = track.artist
+      .split(/,|&|\bfeat\.?\b|\bft\.?\b/i)
+      .map((c) => c.trim())
+      .filter(Boolean);
+    if (!credits.some((c) => c.toLowerCase() === target)) continue;
+    for (const credit of credits) {
+      const k = credit.toLowerCase();
+      if (!seen.has(k) && credit.length >= 2) {
+        seen.add(k);
+        peers.push(credit);
+      }
+      if (peers.length >= 2) return peers;
+    }
+  }
+
+  return peers;
+}
 
 interface HomeViewProps {
   tracks: Track[];
@@ -299,12 +364,17 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   const [tasteRadioLoading, setTasteRadioLoading] = useState(false);
   const [tasteRadioError, setTasteRadioError] = useState('');
   const [activeMoodId, setActiveMoodId] = useState('all');
+  const [moodTracks, setMoodTracks] = useState<Track[]>([]);
+  const [moodLoading, setMoodLoading] = useState(false);
   const [artistAvatars, setArtistAvatars] = useState<Record<string, ArtistMatch>>({});
   const [collectionCovers, setCollectionCovers] = useState<Record<string, string>>({});
   const [selectedMix, setSelectedMix] = useState<PlaylistDetailData | null>(null);
+  const [selectedAlbumView, setSelectedAlbumView] = useState<PlaylistDetailData | null>(null);
+  const [selectedAlbumRef, setSelectedAlbumRef] = useState<OfficialAlbum | null>(null);
   const [topPicksSeed] = useState(() => Date.now());
   const homeFetchAbortRef = useRef<AbortController | null>(null);
   const trendingFetchAbortRef = useRef<AbortController | null>(null);
+  const moodCacheRef = useRef<Record<string, Track[]>>({});
 
   const isLight = settings.theme === 'light';
   const muted = isLight ? 'text-zinc-500' : 'text-zinc-400';
@@ -314,7 +384,13 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
 
   useEffect(() => {
     if (!registerBackHandler) return;
-    if (selectedMix) {
+    if (selectedAlbumView) {
+      registerBackHandler(() => {
+        setSelectedAlbumView(null);
+        setSelectedAlbumRef(null);
+        return true;
+      });
+    } else if (selectedMix) {
       registerBackHandler(() => {
         setSelectedMix(null);
         return true;
@@ -333,7 +409,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
       registerBackHandler(null);
     }
     return () => registerBackHandler(null);
-  }, [selectedArtist, selectedChart, selectedMix, registerBackHandler]);
+  }, [selectedAlbumView, selectedArtist, selectedChart, selectedMix, registerBackHandler]);
 
   const orderedArtists = useMemo(() => {
     const merged = [
@@ -402,22 +478,19 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
       const artistTrack = Object.values(tracksById).find(
         (track) =>
           extractPrimaryArtistName(track.artist).toLowerCase() === artist.toLowerCase() &&
-          Boolean(track.coverUrl) &&
-          !track.coverUrl.startsWith('data:image/svg+xml')
+          isUsableAvatarUrl(track.coverUrl)
       );
       const avatar = artistAvatars[artist.toLowerCase()]?.imageUrl;
-      const featuredArtists = [
-        artist,
-        ...tasteRadioArtists.filter((name) => name.toLowerCase() !== artist.toLowerCase()).slice(0, 2),
-      ];
+      const peers = getArtistScenePeers(artist, tracksById);
+      const featuredArtists = [artist, ...peers].slice(0, 3);
       return {
         id: `top-mix-${artist.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
         title: `${artist} Mix`,
         subtitle: featuredArtists.length > 1
-          ? `${featuredArtists.slice(0, -1).join(', ')} and ${featuredArtists[featuredArtists.length - 1]}`
-          : artist,
+          ? `${featuredArtists.join(', ')} and more`
+          : `${artist} essentials & similar vibe`,
         artist,
-        coverUrl: avatar && !avatar.startsWith('data:image/svg+xml') ? avatar : artistTrack?.coverUrl || '',
+        coverUrl: isUsableAvatarUrl(avatar) ? avatar : artistTrack?.coverUrl || '',
         accent: ['#ff375f', '#7b8cff', '#f59e0b', '#14b8a6', '#ec4899'][index % 5],
       };
     });
@@ -649,26 +722,40 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   };
 
   const handleSelectMood = async (mood: (typeof MOOD_CHIPS)[number]) => {
+    setActiveMoodId(mood.id);
+    if (mood.id === 'all') {
+      homeFetchAbortRef.current?.abort();
+      setMoodLoading(false);
+      setMoodTracks([]);
+      setStationError('');
+      return;
+    }
+
+    const cached = moodCacheRef.current[mood.id];
+    if (cached && cached.length > 0) {
+      setMoodTracks(cached);
+      setActiveMixTracks(cached);
+      setMoodLoading(false);
+      setStationError('');
+      return;
+    }
+
     homeFetchAbortRef.current?.abort();
     const controller = new AbortController();
     homeFetchAbortRef.current = controller;
-    setActiveMoodId(mood.id);
+    setMoodLoading(true);
+    setMoodTracks([]);
     setStationRetry({ query: mood.query, label: mood.label, artists: mood.artists });
-    setStationLoadingLabel(mood.label);
     setStationError('');
     try {
       const tracksFast = mood.artists?.length
-        ? await fetchArtistStationMix(mood.artists, controller.signal)
+        ? await fetchArtistStationMix(mood.artists, controller.signal, 28)
         : await fetchStationMixFast(mood.query, controller.signal);
       if (controller.signal.aborted) return;
       if (tracksFast.length > 0) {
+        moodCacheRef.current[mood.id] = tracksFast;
+        setMoodTracks(tracksFast);
         setActiveMixTracks(tracksFast);
-        if (onShuffleOnlineTracks) {
-          onShuffleOnlineTracks(tracksFast);
-          onNotify?.(`${mood.label} mix loaded`);
-        } else {
-          setStationError('Playback is unavailable right now. Try again.');
-        }
       } else {
         setStationError(`No playable tracks were found for ${mood.label}.`);
       }
@@ -677,11 +764,50 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         setStationError(`Could not load ${mood.label}. Check your connection and try again.`);
       }
     } finally {
-      if (!controller.signal.aborted) setStationLoadingLabel('');
+      if (!controller.signal.aborted) setMoodLoading(false);
     }
   };
 
-  const handleOpenSpotlightArtist = async (artistName: string) => {
+  const handleOpenAlbum = async (album: OfficialAlbum) => {
+    homeFetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    homeFetchAbortRef.current = controller;
+    setSelectedAlbumRef(album);
+    setSelectedAlbumView({
+      id: album.id,
+      title: album.title,
+      subtitle: `${album.artist}${album.releaseDate ? ` · ${album.releaseDate.slice(0, 4)}` : ''}`,
+      coverUrl: album.artworkUrl,
+      accent: '#ec4899',
+      kind: 'album',
+      officialTrackCount: album.trackCount,
+      tracks: [],
+      loading: true,
+    });
+    try {
+      const tracks = await fetchOfficialAlbumTracks(album, controller.signal);
+      if (controller.signal.aborted) return;
+      setSelectedAlbumView({
+        id: album.id,
+        title: album.title,
+        subtitle: `${album.artist}${album.releaseDate ? ` · ${album.releaseDate.slice(0, 4)}` : ''}`,
+        coverUrl: album.artworkUrl || tracks[0]?.coverUrl || '',
+        accent: '#ec4899',
+        kind: 'album',
+        officialTrackCount: album.trackCount,
+        tracks,
+        error: tracks.length === 0 ? 'The official album tracklist is unavailable right now.' : undefined,
+      });
+    } catch {
+      if (!controller.signal.aborted) {
+        setSelectedAlbumView((current) =>
+          current ? { ...current, loading: false, error: 'Could not load this album. Check your connection and retry.' } : current
+        );
+      }
+    }
+  };
+
+  const handleOpenSpotlightArtist = async (artistName: string, hintArtist?: ArtistMatch) => {
     homeFetchAbortRef.current?.abort();
     setStationLoadingLabel('');
     const controller = new AbortController();
@@ -689,20 +815,26 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
     setArtistLoading(true);
     setArtistError('');
     setArtistMoreError('');
-    setSelectedArtist({
-      id: `spot-${artistName}`,
-      name: artistName,
-      imageUrl: '',
-    });
+    setSelectedArtist(
+      hintArtist || {
+        id: `spot-${artistName}`,
+        name: artistName,
+        imageUrl: '',
+      }
+    );
     setArtistTracks([]);
     setArtistHasMore(false);
     setArtistNextPage(0);
     try {
       const res = await searchOnlineCatalogPage(artistName, 1, controller.signal);
       if (controller.signal.aborted) return;
-      const matched = res.artists[0];
+      const matched = hintArtist?.token ? hintArtist : res.artists[0];
       if (matched) {
-        setSelectedArtist(matched);
+        setSelectedArtist((prev) => ({
+          ...(prev || matched),
+          ...matched,
+          imageUrl: matched.imageUrl || prev?.imageUrl || '',
+        }));
         const batch = await fetchArtistDiscographyBatch(
           matched.id,
           matched.name,
@@ -796,6 +928,21 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
       void handleLoadStation(stationRetry.query, stationRetry.label, stationRetry.artists);
     }
   };
+
+  if (selectedAlbumView) {
+    return (
+      <PlaylistDetailView
+        data={selectedAlbumView}
+        currentTrackId={currentTrackId}
+        isLight={isLight}
+        onPlayTrack={(track, tracks) => onPlayOnlineTrack?.(track, tracks, 'collection')}
+        onShuffle={(tracks) => onShuffleOnlineTracks?.(tracks)}
+        onAddToQueue={onAddOnlineTrackToQueue}
+        onOpenTrackMenu={onOpenTrackMenu}
+        onRetry={selectedAlbumRef ? () => void handleOpenAlbum(selectedAlbumRef) : undefined}
+      />
+    );
+  }
 
   if (selectedMix) {
     return (
@@ -927,17 +1074,12 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
 
         <div className={`rounded-3xl border p-5 flex flex-wrap items-center justify-between gap-4 ${cardBg}`}>
           <div className="flex items-center gap-4 min-w-0">
-            {selectedArtist.imageUrl ? (
-              <img
-                src={selectedArtist.imageUrl}
-                alt={selectedArtist.name}
-                className="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover shadow-lg ring-2 ring-white/20 shrink-0"
-              />
-            ) : (
-              <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-[var(--ink-primary)]/20 flex items-center justify-center shrink-0">
-                <User className="w-8 h-8 text-[var(--ink-primary)]" />
-              </div>
-            )}
+            <ArtistAvatar
+              src={selectedArtist.imageUrl}
+              name={selectedArtist.name}
+              className="w-16 h-16 sm:w-20 sm:h-20 rounded-full shadow-lg ring-2 ring-white/20 shrink-0"
+              textClassName="text-xl sm:text-2xl"
+            />
             <div className="min-w-0">
               <div className="text-[11px] font-bold uppercase tracking-widest text-[var(--ink-primary)]">
                 Artist Profile
@@ -974,7 +1116,10 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         <ArtistProfilePanel
           artist={selectedArtist}
           localPlays={countLocalArtistPlays(selectedArtist.name, flowStats, tracksById)}
+          tracksHint={artistTracks}
           isLight={isLight}
+          onSelectArtist={(sim) => void handleOpenSpotlightArtist(sim.name, sim)}
+          onSelectAlbum={(album) => void handleOpenAlbum(album)}
         />
 
         {artistLoading ? (
@@ -1120,6 +1265,109 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         </button>
       </div>
 
+      {/* Quick Language & Mood Filter Pills */}
+      <section className="space-y-3" aria-label="Language and mood filters">
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          {MOOD_CHIPS.map((mood) => {
+            const active = activeMoodId === mood.id;
+            return (
+              <button
+                key={mood.id}
+                onClick={() => void handleSelectMood(mood)}
+                className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold border transition active:scale-95 ${
+                  active
+                    ? 'border-transparent shadow-md'
+                    : isLight
+                    ? 'border-black/10 bg-white/75 text-zinc-700 hover:bg-white'
+                    : 'border-white/15 bg-white/[0.05] text-white/85 hover:bg-white/[0.12]'
+                }`}
+                style={
+                  active
+                    ? { background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }
+                    : undefined
+                }
+              >
+                {mood.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {activeMoodId !== 'all' && (
+          <div className="space-y-2.5 srn-fade-in">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-sm sm:text-base font-black tracking-tight flex items-center gap-1.5">
+                <span>{MOOD_CHIPS.find((m) => m.id === activeMoodId)?.label || 'Curated'} Picks</span>
+              </h2>
+              {moodTracks.length > 0 && onShuffleOnlineTracks && (
+                <button
+                  onClick={() => {
+                    onShuffleOnlineTracks(moodTracks);
+                    onNotify?.(
+                      `Playing ${MOOD_CHIPS.find((m) => m.id === activeMoodId)?.label || ''} mix`
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-extrabold shadow transition active:scale-95"
+                  style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
+                >
+                  <Shuffle className="w-3 h-3" />
+                  Shuffle Mix
+                </button>
+              )}
+            </div>
+
+            {moodLoading ? (
+              <div className="flex gap-3 overflow-x-auto pb-1">
+                {[0, 1, 2, 3].map((sk) => (
+                  <div key={sk} className="w-32 shrink-0 space-y-1.5 animate-pulse">
+                    <div className="w-32 h-32 rounded-xl bg-white/10" />
+                    <div className="h-2.5 w-24 rounded bg-white/10" />
+                  </div>
+                ))}
+              </div>
+            ) : moodTracks.length > 0 ? (
+              <div className="flex gap-3 overflow-x-auto pb-1 snap-x">
+                {moodTracks.slice(0, 14).map((t) => {
+                  const isCurrent = t.id === currentTrackId;
+                  return (
+                    <div key={`mood-${t.id}`} className="snap-start shrink-0 w-32 sm:w-36 group">
+                      <button
+                        onClick={() => onPlayOnlineTrack?.(t, moodTracks, 'collection')}
+                        className="w-full text-left srn-card-interactive"
+                      >
+                        <div
+                          className={`relative w-32 h-32 sm:w-36 sm:h-36 rounded-xl overflow-hidden shadow-lg border border-white/10 ${
+                            isCurrent ? 'ring-2 ring-[var(--ink-primary)]' : ''
+                          }`}
+                        >
+                          <img
+                            src={t.coverUrl}
+                            alt={t.title}
+                            loading="lazy"
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                          <div className="absolute bottom-2 right-2 w-7 h-7 rounded-full bg-black/65 backdrop-blur-sm flex items-center justify-center shadow">
+                            <Play className="w-3 h-3 text-white fill-white ml-0.5" />
+                          </div>
+                        </div>
+                        <div
+                          className={`mt-1.5 text-xs font-bold truncate ${
+                            isCurrent ? 'text-[var(--ink-primary)]' : ''
+                          }`}
+                        >
+                          {t.title}
+                        </div>
+                        <div className={`text-[11px] truncate ${muted}`}>{t.artist}</div>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+        )}
+      </section>
+
       {/* Personalized top mix carousel */}
       <section className="space-y-2.5">
         <div className="flex items-center justify-between">
@@ -1131,11 +1379,12 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
 
         <div className="flex gap-3 overflow-x-auto pb-1 snap-x">
           {topMixCards.map((mix) => {
+            const trendingArt = trendingTracks.find((t) =>
+              t.artist.toLowerCase().includes(mix.artist.toLowerCase())
+            )?.coverUrl;
             const fallbackCover =
-              mix.coverUrl ||
-              trendingTracks.find((t) =>
-                t.artist.toLowerCase().includes(mix.artist.toLowerCase())
-              )?.coverUrl ||
+              (isUsableAvatarUrl(mix.coverUrl) ? mix.coverUrl : '') ||
+              (isUsableAvatarUrl(trendingArt) ? trendingArt : '') ||
               '';
             return (
               <button
@@ -1153,24 +1402,13 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                 className="snap-start shrink-0 w-36 sm:w-40 text-left group srn-card-interactive"
               >
                 <div className="relative h-36 w-36 sm:h-40 sm:w-40 overflow-hidden rounded-xl bg-zinc-900 shadow-xl border border-white/10">
-                  {fallbackCover ? (
-                    <img
-                      src={fallbackCover}
-                      alt={mix.title}
-                      referrerPolicy="no-referrer"
-                      onError={(event) => {
-                        event.currentTarget.style.display = 'none';
-                      }}
-                      className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-105"
-                    />
-                  ) : (
-                    <div
-                      className="h-full w-full"
-                      style={{
-                        background: `linear-gradient(145deg, ${mix.accent}66 0%, #18181b 60%, #09090b 100%)`,
-                      }}
-                    />
-                  )}
+                  <ArtistAvatar
+                    src={fallbackCover}
+                    name={mix.artist}
+                    className="h-full w-full"
+                    imgClassName="transition-transform duration-300 group-hover:scale-105"
+                    textClassName="text-3xl opacity-80"
+                  />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-transparent" />
                   <span className="absolute left-2 top-2 grid h-4 w-4 place-items-center rounded-full bg-black/65 backdrop-blur-sm border border-white/20 text-[7px] font-black text-white shadow">
                     S
@@ -1283,23 +1521,23 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
               }`}
             >
               <button
-                onClick={() => void handleOpenSpotlightArtist(artist.name)}
+                onClick={() =>
+                  void handleOpenSpotlightArtist(artist.name, {
+                    id: artist.id || `spot-${artist.name}`,
+                    name: artist.name,
+                    imageUrl: artist.imageUrl,
+                    token: artist.token,
+                  })
+                }
                 className="flex flex-col items-center gap-1.5 w-full group"
               >
-                <div className="w-14 h-14 rounded-full overflow-hidden bg-white/10 border border-white/15 shadow-md shrink-0">
-                  {artist.imageUrl ? (
-                    <img
-                      src={artist.imageUrl}
-                      alt={artist.name}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center">
-                      <User className="w-5 h-5 text-[var(--ink-primary)]" />
-                    </div>
-                  )}
-                </div>
+                <ArtistAvatar
+                  src={artist.imageUrl}
+                  name={artist.name}
+                  className="w-14 h-14 rounded-full border border-white/15 shadow-md shrink-0"
+                  imgClassName="group-hover:scale-105 transition-transform"
+                  textClassName="text-sm"
+                />
                 <div className="text-[11px] font-bold truncate w-full">{artist.name}</div>
               </button>
 
@@ -1335,33 +1573,6 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
             </div>
           ))}
         </div>
-      </section>
-
-      {/* Mood Filter Pills */}
-      <section className="flex gap-2 overflow-x-auto pb-1">
-        {MOOD_CHIPS.map((mood) => {
-          const active = activeMoodId === mood.id;
-          return (
-            <button
-              key={mood.id}
-              onClick={() => void handleSelectMood(mood)}
-              className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold border transition active:scale-95 ${
-                active
-                  ? 'border-transparent shadow-md'
-                  : isLight
-                  ? 'border-black/10 bg-white/75 text-zinc-700 hover:bg-white'
-                  : 'border-white/15 bg-white/[0.05] text-white/85 hover:bg-white/[0.12]'
-              }`}
-              style={
-                active
-                  ? { background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }
-                  : undefined
-              }
-            >
-              {mood.label}
-            </button>
-          );
-        })}
       </section>
 
       {/* Recents — Compact Apple Music Stacked Horizontal Rows */}
@@ -1746,11 +1957,12 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           <div className="flex gap-3 overflow-x-auto pb-1 snap-x">
             {tasteRadioArtists.map((artist, index) => {
               const profile = artistAvatars[artist.toLowerCase()];
+              const trendingCover = trendingTracks.find((track) =>
+                track.artist.toLowerCase().includes(artist.toLowerCase())
+              )?.coverUrl;
               const cover =
-                (profile?.imageUrl && !profile.imageUrl.startsWith('data:image/svg+xml') ? profile.imageUrl : '') ||
-                trendingTracks.find((track) =>
-                  track.artist.toLowerCase().includes(artist.toLowerCase())
-                )?.coverUrl ||
+                (isUsableAvatarUrl(profile?.imageUrl) ? profile?.imageUrl : '') ||
+                (isUsableAvatarUrl(trendingCover) ? trendingCover : '') ||
                 '';
               return (
                 <button
@@ -1768,20 +1980,13 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                   className="snap-start w-36 shrink-0 text-left sm:w-40 group"
                 >
                   <div className="relative h-36 w-36 overflow-hidden rounded-xl bg-gradient-to-br from-zinc-700 to-zinc-950 sm:h-40 sm:w-40 shadow-lg border border-white/10">
-                    {cover ? (
-                      <img
-                        src={cover}
-                        alt={`${artist} Radio`}
-                        loading="lazy"
-                        referrerPolicy="no-referrer"
-                        onError={(event) => {
-                          event.currentTarget.style.display = 'none';
-                        }}
-                        className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-105"
-                      />
-                    ) : (
-                      <div className="h-full w-full bg-gradient-to-br from-zinc-700 to-zinc-950" />
-                    )}
+                    <ArtistAvatar
+                      src={cover}
+                      name={artist}
+                      className="h-full w-full"
+                      imgClassName="transition-transform duration-300 group-hover:scale-105"
+                      textClassName="text-3xl opacity-80"
+                    />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
                     <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/65 backdrop-blur-sm border border-white/15 px-2 py-0.5 text-[8px] font-black uppercase text-white">
                       <Radio className="h-2.5 w-2.5" /> Radio
@@ -1818,11 +2023,12 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         <div className="flex gap-3 overflow-x-auto pb-2 snap-x">
           {POPULAR_RADIOS.map((radio) => {
             const leadAvatar = artistAvatars[radio.artists[0].toLowerCase()]?.imageUrl;
+            const leadTrending = trendingTracks.find((track) =>
+              track.artist.toLowerCase().includes(radio.artists[0].toLowerCase())
+            )?.coverUrl;
             const leadCover =
-              (leadAvatar && !leadAvatar.startsWith('data:image/svg+xml') ? leadAvatar : '') ||
-              trendingTracks.find((track) =>
-                track.artist.toLowerCase().includes(radio.artists[0].toLowerCase())
-              )?.coverUrl ||
+              (isUsableAvatarUrl(leadAvatar) ? leadAvatar : '') ||
+              (isUsableAvatarUrl(leadTrending) ? leadTrending : '') ||
               '';
             return (
               <button
@@ -1842,15 +2048,11 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                   className={`relative w-36 h-36 sm:w-40 sm:h-40 rounded-xl overflow-hidden p-3 flex flex-col justify-between shadow-xl bg-gradient-to-br ${radio.accentBg} border border-white/10`}
                 >
                   {leadCover && (
-                    <img
+                    <ArtistAvatar
                       src={leadCover}
-                      alt={radio.title}
-                      loading="lazy"
-                      referrerPolicy="no-referrer"
-                      onError={(event) => {
-                        event.currentTarget.style.display = 'none';
-                      }}
-                      className="absolute inset-0 h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-105"
+                      name={radio.artists[0]}
+                      className="absolute inset-0 h-full w-full"
+                      imgClassName="transition-transform duration-300 group-hover:scale-105"
                     />
                   )}
                   <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-black/25" />

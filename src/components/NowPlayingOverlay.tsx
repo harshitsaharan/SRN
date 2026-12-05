@@ -10,6 +10,7 @@ import {
   Gauge,
   Headphones,
   Heart,
+  ImageDown,
   ListMusic,
   Loader2,
   MessageSquareQuote,
@@ -18,6 +19,7 @@ import {
   MoreHorizontal,
   Pause,
   Play,
+  Radio,
   Repeat,
   Repeat1,
   Share2,
@@ -33,6 +35,7 @@ import {
 import { AppSettings, Track } from '../types/music';
 import { saveCoverArtwork } from '../utils/aiBadge';
 import { formatTime } from '../utils/lrcParser';
+import { LyricShareModal } from './LyricShareModal';
 import { QueuePanel } from './QueueDrawer';
 import { SpectrumVisualizer } from './SpectrumVisualizer';
 import { SyncedLyricsPanel } from './SyncedLyricsPanel';
@@ -75,6 +78,7 @@ interface NowPlayingOverlayProps {
   onOpenSleepTimer?: () => void;
   sleepTimerActive?: boolean;
   onShareTrack?: (track: Track) => void;
+  onStartRadio?: (track: Track) => void;
   onDownloadTrack?: (track: Track) => Promise<void> | void;
   onNotify?: (message: string) => void;
   lyricsLoading?: boolean;
@@ -119,6 +123,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
   onOpenSleepTimer,
   sleepTimerActive = false,
   onShareTrack,
+  onStartRadio,
   onDownloadTrack,
   onNotify,
   lyricsLoading = false,
@@ -127,9 +132,13 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
   const [rightPane, setRightPane] = useState<'lyrics' | 'queue'>('lyrics');
   const [mobileSubPane, setMobileSubPane] = useState<'none' | 'lyrics' | 'queue'>('none');
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [lyricCardOpen, setLyricCardOpen] = useState(false);
+  const [artSwipeOffsetX, setArtSwipeOffsetX] = useState(0);
   const [downloading, setDownloading] = useState(false);
   const [heartBurstKey, setHeartBurstKey] = useState(0);
   const lastArtTapRef = useRef<number>(0);
+  const artSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressArtTapUntilRef = useRef<number>(0);
 
   const handleDownloadNow = async () => {
     if (!track || !onDownloadTrack || downloading) return;
@@ -173,7 +182,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
   };
 
   const handleArtworkTap = () => {
-    if (!track) return;
+    if (!track || Date.now() < suppressArtTapUntilRef.current) return;
     const now = Date.now();
     if (now - lastArtTapRef.current < 320) {
       lastArtTapRef.current = 0;
@@ -187,6 +196,46 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
     } else {
       lastArtTapRef.current = now;
     }
+  };
+
+  const handleArtworkTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    const t = e.changedTouches[0];
+    if (!t || t.clientX <= 36) {
+      artSwipeStartRef.current = null;
+      return;
+    }
+    artSwipeStartRef.current = { x: t.clientX, y: t.clientY };
+  };
+
+  const handleArtworkTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = artSwipeStartRef.current;
+    const t = e.changedTouches[0];
+    if (!start || !t) return;
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+      setArtSwipeOffsetX(Math.max(-54, Math.min(54, dx * 0.45)));
+    }
+  };
+
+  const handleArtworkTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = artSwipeStartRef.current;
+    artSwipeStartRef.current = null;
+    setArtSwipeOffsetX(0);
+    const t = e.changedTouches[0];
+    if (!start || !t) return;
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (Math.abs(dx) >= 56 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      suppressArtTapUntilRef.current = Date.now() + 300;
+      if (dx < 0) onNext();
+      else onPrev();
+    }
+  };
+
+  const handleArtworkTouchCancel = () => {
+    artSwipeStartRef.current = null;
+    setArtSwipeOffsetX(0);
   };
 
   const handleCopyLyricQuote = async () => {
@@ -307,6 +356,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                   onUpdateSettings({ bilingualLyrics: !settings.bilingualLyrics })
                 }
                 onAttachLrcFile={onAttachLrcFile}
+                onOpenLyricCard={() => setLyricCardOpen(true)}
               />
             ) : (
               <QueuePanel
@@ -348,8 +398,21 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             )}
             <div
               onClick={handleArtworkTap}
-              title="Double-tap artwork to favorite"
-              className="relative aspect-square rounded-3xl overflow-hidden shadow-2xl border border-white/15 cursor-pointer select-none srn-card-interactive"
+              onTouchStart={handleArtworkTouchStart}
+              onTouchMove={handleArtworkTouchMove}
+              onTouchEnd={handleArtworkTouchEnd}
+              onTouchCancel={handleArtworkTouchCancel}
+              style={
+                artSwipeOffsetX !== 0
+                  ? {
+                      transform: `translateX(${artSwipeOffsetX}px)`,
+                      opacity: Math.max(0.75, 1 - Math.abs(artSwipeOffsetX) / 140),
+                      transition: 'none',
+                    }
+                  : undefined
+              }
+              title="Swipe artwork to skip • Double-tap to favorite"
+              className="relative aspect-square rounded-3xl overflow-hidden shadow-2xl border border-white/15 cursor-pointer select-none srn-card-interactive touch-pan-y"
             >
               <img
                 src={track.coverUrl}
@@ -658,6 +721,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 onUpdateSettings({ bilingualLyrics: !settings.bilingualLyrics })
               }
               onAttachLrcFile={onAttachLrcFile}
+              onOpenLyricCard={() => setLyricCardOpen(true)}
             />
           ) : (
             <QueuePanel
@@ -724,6 +788,28 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 <Copy className="w-4 h-4 text-[var(--ink-primary)]" />
                 <span>Copy Lyric Quote</span>
               </button>
+              <button
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  setLyricCardOpen(true);
+                }}
+                className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.07] hover:bg-white/15"
+              >
+                <ImageDown className="w-4 h-4 text-[var(--ink-primary)]" />
+                <span>Share Lyric Card</span>
+              </button>
+              {onStartRadio && (
+                <button
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onStartRadio(track);
+                  }}
+                  className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.07] hover:bg-white/15"
+                >
+                  <Radio className="w-4 h-4 text-[var(--ink-primary)]" />
+                  <span>Start Song Radio</span>
+                </button>
+              )}
               {onShareTrack && (
                 <button
                   onClick={() => {
@@ -810,6 +896,14 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
           </div>
         </div>
       )}
+
+      <LyricShareModal
+        isOpen={lyricCardOpen}
+        track={track}
+        activeLyricText={activeLyricText}
+        onClose={() => setLyricCardOpen(false)}
+        onNotify={onNotify}
+      />
     </div>
   );
 });

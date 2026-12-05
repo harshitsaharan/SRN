@@ -7,6 +7,7 @@ import {
   Music,
   Play,
   Plus,
+  Radio,
   SkipForward,
   UserCheck,
   UserPlus,
@@ -30,6 +31,7 @@ interface TrackActionModalProps {
   onAddToPlaylist: (playlistId: string, track: Track) => void;
   onCreatePlaylistAndAdd: (playlistName: string, track: Track) => void;
   onDownloadTrack?: (track: Track) => void;
+  onStartRadio?: (track: Track) => void;
 }
 
 export const TrackActionModal: React.FC<TrackActionModalProps> = ({
@@ -47,6 +49,7 @@ export const TrackActionModal: React.FC<TrackActionModalProps> = ({
   onAddToPlaylist,
   onCreatePlaylistAndAdd,
   onDownloadTrack,
+  onStartRadio,
 }) => {
   const [view, setView] = useState<'actions' | 'playlists'>(initialMode);
   const [newPlaylistName, setNewPlaylistName] = useState('');
@@ -114,6 +117,19 @@ export const TrackActionModal: React.FC<TrackActionModalProps> = ({
               >
                 <SkipForward className="w-4 h-4 text-[var(--ink-primary)]" />
                 <span>Play Next</span>
+              </button>
+            )}
+
+            {onStartRadio && (
+              <button
+                onClick={() => {
+                  onStartRadio(track);
+                  onClose();
+                }}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl hover:bg-white/10 text-left text-xs font-bold transition"
+              >
+                <Radio className="w-4 h-4 text-[var(--ink-primary)]" />
+                <span>Start Song Radio</span>
               </button>
             )}
 
