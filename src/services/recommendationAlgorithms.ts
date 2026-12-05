@@ -42,43 +42,96 @@ const trackContentFingerprint = (track: Track): string => {
   return cleanTitle && artist ? `${cleanTitle}::${artist}` : track.id;
 };
 
-const KNOWN_LANGUAGE_HINTS = [
-  'punjabi',
-  'haryanvi',
-  'hindi',
-  'english',
-  'tamil',
-  'telugu',
-  'malayalam',
-  'kannada',
-  'bhojpuri',
-  'marathi',
-  'gujarati',
-  'bengali',
-  'rajasthani',
-  'urdu',
-  'korean',
-  'k-pop',
-  'spanish',
-  'latin',
-  'japanese',
-  'arabic',
+const LANGUAGE_PATTERNS: Array<{ lang: string; pattern: RegExp }> = [
+  { lang: 'punjabi', pattern: /\bpunjabi\b/i },
+  { lang: 'haryanvi', pattern: /\bharyanvi\b/i },
+  { lang: 'hindi', pattern: /\b(hindi|bollywood)\b/i },
+  { lang: 'bhojpuri', pattern: /\bbhojpuri\b/i },
+  { lang: 'tamil', pattern: /\btamil\b/i },
+  { lang: 'telugu', pattern: /\btelugu\b/i },
+  { lang: 'malayalam', pattern: /\bmalayalam\b/i },
+  { lang: 'kannada', pattern: /\bkannada\b/i },
+  { lang: 'marathi', pattern: /\bmarathi\b/i },
+  { lang: 'gujarati', pattern: /\bgujarati\b/i },
+  { lang: 'bengali', pattern: /\bbengali\b/i },
+  { lang: 'rajasthani', pattern: /\brajasthani\b/i },
+  { lang: 'urdu', pattern: /\burdu\b/i },
+  { lang: 'korean', pattern: /\b(korean|k-?pop)\b/i },
+  { lang: 'spanish', pattern: /\b(spanish|latin|reggaeton)\b/i },
+  { lang: 'japanese', pattern: /\b(japanese|anime|j-?pop)\b/i },
+  { lang: 'arabic', pattern: /\barabic\b/i },
+  { lang: 'english', pattern: /\b(english|international|pop)\b/i },
 ];
+
+function inferLanguageFromString(text: string): string {
+  if (!text) return '';
+  if (/[\u0A00-\u0A7F]/.test(text)) return 'punjabi';
+  if (/[\u0900-\u097F]/.test(text)) return 'hindi';
+  if (/[\u0B80-\u0BFF]/.test(text)) return 'tamil';
+  if (/[\u0C00-\u0C7F]/.test(text)) return 'telugu';
+  if (/[\u0C80-\u0CFF]/.test(text)) return 'kannada';
+  if (/[\u0D00-\u0D7F]/.test(text)) return 'malayalam';
+  if (/[\u0980-\u09FF]/.test(text)) return 'bengali';
+  if (/[\uAC00-\uD7AF]/.test(text)) return 'korean';
+
+  const lower = text.toLowerCase();
+  for (const entry of LANGUAGE_PATTERNS) {
+    if (entry.pattern.test(lower)) return entry.lang;
+  }
+  return '';
+}
 
 function normalizedLanguage(track: Track): string {
   const raw = normalize(track.language);
   if (raw && raw !== 'unknown' && raw !== 'instrumental') {
     return raw === 'kpop' ? 'korean' : raw;
   }
-  const tokens = [...(track.genres ?? []), track.genre ?? '']
+  const tokens = [
+    ...(track.genres ?? []),
+    track.genre ?? '',
+    track.album ?? '',
+    track.title ?? '',
+    track.artist ?? '',
+  ]
     .map(normalize)
     .filter(Boolean);
+
   for (const token of tokens) {
-    for (const hint of KNOWN_LANGUAGE_HINTS) {
-      if (token.includes(hint)) return hint === 'k-pop' ? 'korean' : hint;
-    }
+    const inferred = inferLanguageFromString(token);
+    if (inferred) return inferred === 'k-pop' ? 'korean' : inferred;
   }
   return '';
+}
+
+function inferMoodsFromTrack(track: Track): Set<string> {
+  const moods = new Set<string>();
+  for (const m of track.moodTags ?? []) {
+    const clean = normalize(m);
+    if (clean) moods.add(clean);
+  }
+  const haystack = `${track.title} ${track.album} ${track.genre} ${(track.genres ?? []).join(' ')}`.toLowerCase();
+  if (/\b(sad|heartbreak|bewafa|dard|broken|cry|pain|tanhai|judai|alone)\b/.test(haystack)) {
+    moods.add('sad');
+  }
+  if (/\b(love|romantic|ishq|pyaar|pyar|dil|mohabbat|romance)\b/.test(haystack)) {
+    moods.add('romantic');
+  }
+  if (/\b(hip[\s-]?hop|rap|gangsta|drill|trap|badmosh|mafia|jatt|gang)\b/.test(haystack)) {
+    moods.add('hip hop');
+  }
+  if (/\b(party|dance|club|dj|bhangra|nach|disco|groove|banger)\b/.test(haystack)) {
+    moods.add('party');
+  }
+  if (/\b(lo-?fi|lofi|chill|acoustic|unplugged|slowed|reverb|ambient)\b/.test(haystack)) {
+    moods.add('chill');
+  }
+  if (/\b(workout|gym|pump|beast|power|cardio)\b/.test(haystack)) {
+    moods.add('workout');
+  }
+  if (/\b(bhajan|aarti|chalisa|kirtan|sufi|gurbani|shabad|devotional|bhakti)\b/.test(haystack)) {
+    moods.add('devotional');
+  }
+  return moods;
 }
 
 function shuffle<T>(values: T[], random: RandomSource): T[] {
@@ -98,7 +151,6 @@ export function smartShuffle(
 ): Track[] {
   if (tracks.length < 2) return [...tracks];
 
-  // Deduplicate identical tracks / alternate IDs of the same song before shuffling
   const uniqueTracks: Track[] = [];
   const seenIds = new Set<string>();
   const seenFingerprints = new Set<string>();
@@ -156,6 +208,7 @@ export function smartShuffle(
     );
     const previousArtist = previous ? artistKey(previous) : '';
     const previousAlbum = previous ? albumKey(previous) : '';
+    const previousLang = previous ? normalizedLanguage(previous) : '';
     const otherArtistAvailable = availableGroups.some(
       ([artist]) => artist !== previousArtist
     );
@@ -169,6 +222,7 @@ export function smartShuffle(
     for (const [artist, group] of artistCandidates) {
       const candidate = group[0];
       const candidateAlbum = albumKey(candidate);
+      const candidateLang = normalizedLanguage(candidate);
       const candidateFp = trackContentFingerprint(candidate);
       const targets = targetPositions.get(artist) ?? [];
       const targetIndex = (artistCounts.get(artist) ?? group.length) - group.length;
@@ -183,11 +237,19 @@ export function smartShuffle(
         previousAlbum === candidateAlbum
           ? 1_000
           : 0;
+      const langClashPenalty =
+        previousLang && candidateLang && previousLang !== candidateLang
+          ? uniqueTracks.length * 0.75
+          : 0;
       const isRecent = recentSet.has(candidate.id) || recentFingerprints.has(candidateFp);
       const recentPenalty = isRecent ? uniqueTracks.length * 1.25 : 0;
 
       const score =
-        Math.abs(position - target) + artistPenalty + albumPenalty + recentPenalty;
+        Math.abs(position - target) +
+        artistPenalty +
+        albumPenalty +
+        langClashPenalty +
+        recentPenalty;
       if (score < bestScore) {
         bestScore = score;
         bestArtist = artist;
@@ -203,8 +265,10 @@ export function smartShuffle(
 }
 
 function stringSet(track: Track, field: 'genres' | 'moodTags'): Set<string> {
-  const values =
-    track[field] ?? (field === 'genres' && track.genre ? [track.genre] : []);
+  if (field === 'moodTags') {
+    return inferMoodsFromTrack(track);
+  }
+  const values = track.genres ?? (track.genre ? [track.genre] : []);
   const genericGenres = new Set([
     'online stream',
     'worldwide',
@@ -240,14 +304,13 @@ function contentSimilarity(seed: Track, candidate: Track): number {
   const seedLang = normalizedLanguage(seed);
   const candLang = normalizedLanguage(candidate);
 
-  // Stronger penalty when both languages are known and differ (unless same artist)
   const languageAdjustment =
     seedLang && candLang
       ? seedLang === candLang
-        ? 0.25
+        ? 0.28
         : sameArtist
           ? -0.05
-          : -0.45
+          : -0.55
       : 0;
 
   const yearScore =
@@ -288,6 +351,8 @@ export function recommendCandidates(
   const excludedIds = new Set([seed.id, ...excludeTrackIds]);
   const excludedFingerprints = new Set<string>([trackContentFingerprint(seed)]);
   const historyById = new Map(historyTracks.map((track) => [track.id, track]));
+  const seedLang = normalizedLanguage(seed);
+  const seedArtist = artistKey(seed);
 
   for (const id of excludeTrackIds) {
     const histTrack = historyById.get(id);
@@ -318,6 +383,15 @@ export function recommendCandidates(
     if (
       excludedFingerprints.has(fingerprint) ||
       seenFingerprints.has(fingerprint)
+    ) {
+      continue;
+    }
+    const candLang = normalizedLanguage(track);
+    if (
+      seedLang &&
+      candLang &&
+      candLang !== seedLang &&
+      artistKey(track) !== seedArtist
     ) {
       continue;
     }
@@ -453,7 +527,6 @@ export function recommendCandidates(
   const artistPickCounts = new Map<string, number>();
   const uniqueArtistCount = new Set(filtered.map(artistKey)).size;
 
-  // Tighter cap so one artist doesn't flood a single batch
   const maxPerArtist =
     uniqueArtistCount >= 5
       ? Math.max(2, Math.ceil(resultLength / 5))
