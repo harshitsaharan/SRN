@@ -31,7 +31,8 @@ const compilationTitlePatterns = [
   /\bgreatest\s+hits\s+mix\b/i,
 ];
 
-const altEditPatterns = /\b(?:slowed|reverb|nightcore|8d\s*audio|sped\s*up)\b/i;
+const altEditPatterns =
+  /\b(?:slowed|reverb|nightcore|8d\s*audio|sped\s*up|lofi|lo-?fi|remix|bootleg|flip)\b/i;
 
 const fanChannelPatterns = [
   /\btop\s*\d+\b/i,
@@ -91,8 +92,8 @@ function hasPrimaryArtistCredit(track: Track, queriedArtist: string): boolean {
     return true;
   }
 
-  // Allow official record label uploads where the artist is credited in "Artist - Track Title"
-  if (OFFICIAL_LABEL_PATTERN.test(track.artist)) {
+  // Only allow label prefix credit when artist field is a label and title explicitly starts with the artist
+  if (OFFICIAL_LABEL_PATTERN.test(track.artist) && !credits.length) {
     const titlePrefix = track.title.split(/\s[-–—|:]\s/)[0] || '';
     const prefixCredits = titlePrefix
       .split(/\s*(?:,|;|&|\bfeat(?:uring)?\.?\b|\bft\.?\b|\bx\b)\s*/i)
