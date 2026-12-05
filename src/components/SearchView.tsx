@@ -715,7 +715,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                             type="button"
                             onClick={() => {
                               if (featuredAlbum) void handleOpenAlbum(featuredAlbum);
-                              else if (featuredTrack) onPlayOnlineTrack(featuredTrack, filteredOnlineResults, 'search');
+                              else if (featuredTrack) onPlayOnlineTrack(featuredTrack, undefined, 'search');
                             }}
                             className="flex min-w-0 flex-1 items-center gap-3 text-left"
                             disabled={!featuredAlbum && !featuredTrack}
@@ -898,7 +898,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                         onClick={() =>
                           onPlayOnlineTrack(
                             track,
-                            filteredOnlineResults,
+                            selectedArtist ? filteredOnlineResults : undefined,
                             selectedArtist ? 'artist' : 'search'
                           )
                         }
