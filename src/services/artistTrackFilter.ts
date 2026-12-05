@@ -8,10 +8,12 @@ const blockedTitlePatterns = [
   /\bpodcast\b/i,
   /\binterview\b/i,
   /\bconcert\b/i,
-  /\blive\b/i,
+  /\blive\s+(?:at|from|in|on|concert|performance|session|tour|unplugged)\b|\(live\)|\[live\]/i,
   /\bmash[\s-]?up\b/i,
   /\bkaraoke\b/i,
   /\bcover version\b/i,
+  /\b(?:8-?bit|chiptune)\b/i,
+  /\bemulation\b/i,
 ];
 
 const compilationTitlePatterns = [
@@ -25,10 +27,12 @@ const compilationTitlePatterns = [
   /\bmegamix\b/i,
   /\bplaylist\b/i,
   /\b\d+\s*(?:hr|hours?|mins?|minutes?)\b/i,
-  /\b(?:slowed|reverb|nightcore|8d\s*audio|ringtone|sound-?alike|tribute)\b/i,
+  /\b(?:ringtone|sound-?alike|tribute)\b/i,
   /\bsongs?\s*(?:collection|hits)\b/i,
   /\bgreatest\s+hits\s+mix\b/i,
 ];
+
+const altEditPatterns = /\b(?:slowed|reverb|nightcore|8d\s*audio|sped\s*up)\b/i;
 
 const fanChannelPatterns = [
   /\btop\s*\d+\b/i,
@@ -36,8 +40,6 @@ const fanChannelPatterns = [
   /\bsongs?\s*collection\b/i,
   /\blyrical\s*world\b/i,
   /\b8d\s*audio\b/i,
-  /\bslowed\b/i,
-  /\breverb\b/i,
 ];
 
 export function cleanYoutubeChannelName(raw: string): string {
@@ -62,7 +64,7 @@ function hasPrimaryArtistCredit(trackArtist: string, queriedArtist: string): boo
   const expected = normalizeArtist(queriedArtist);
   if (!expected) return false;
   const credits = trackArtist
-    .split(/\s*(?:,|;|&|\bfeat(?:uring)?\.?\b|\bwith\b|\bx\b)\s*/i)
+    .split(/\s*(?:,|;|&|\bfeat(?:uring)?\.?\b|\bft\.?\b|\bwith\b|\bx\b)\s*/i)
     .map(normalizeArtist)
     .filter(Boolean);
   return credits.some((credit) => credit === expected);
@@ -74,19 +76,28 @@ export function isCompilationOrJunkVideo(
   artist = '',
   query = ''
 ): boolean {
-  const explicitIntent =
-    /(?:mix|jukebox|playlist|compilation|top\s*\d+|best\s+of|full\s+album|hour|slowed|reverb|nightcore|8d|karaoke|cover|live|concert|reaction)/i.test(
+  const wantsLongForm =
+    /\b(?:jukebox|playlist|compilation|full\s+album|megamix|non[\s-]?stop|\d+\s*(?:hr|hours?))\b/i.test(
+      query
+    );
+  const wantsChillOrEdit =
+    /\b(?:lofi|lo-?fi|chill|slowed|reverb|nightcore|8d|remix|mashup|karaoke|concert|reaction)\b/i.test(
       query
     );
 
   if (Number.isFinite(durationSec) && durationSec > 0 && durationSec < 38) return true;
-  if (explicitIntent) {
+  if (wantsLongForm) {
     return Number.isFinite(durationSec) && durationSec > 3600;
   }
 
   if (Number.isFinite(durationSec) && durationSec > 540) return true;
-  if (blockedTitlePatterns.some((pattern) => pattern.test(title))) return true;
+  if (blockedTitlePatterns.some((pattern) => pattern.test(title))) {
+    if (!wantsChillOrEdit || !/\b(?:mash[\s-]?up|karaoke|concert|reaction)\b/i.test(title)) {
+      return true;
+    }
+  }
   if (compilationTitlePatterns.some((pattern) => pattern.test(title))) return true;
+  if (!wantsChillOrEdit && altEditPatterns.test(title)) return true;
 
   if (artist && fanChannelPatterns.some((pattern) => pattern.test(artist))) {
     const normArtist = normalizeArtist(artist);
@@ -101,6 +112,7 @@ export function isOfficialArtistTrack(track: Track, queriedArtist: string): bool
   if (!Number.isFinite(track.duration) || track.duration < 0 || track.duration > 600) return false;
   if (blockedTitlePatterns.some((pattern) => pattern.test(track.title))) return false;
   if (compilationTitlePatterns.some((pattern) => pattern.test(track.title))) return false;
+  if (altEditPatterns.test(track.title)) return false;
   return true;
 }
 
