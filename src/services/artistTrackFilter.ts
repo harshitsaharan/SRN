@@ -25,7 +25,7 @@ const compilationTitlePatterns = [
   /\bnon[\s-]?stop\b/i,
   /\bmegamix\b/i,
   /\bplaylist\b/i,
-  /\b\d+\s*(?:hr|hours?|mins?|minutes?)\b/i,
+  /\b\d+\s*(?:hr|hours?)\b/i,
   /\b(?:ringtone|sound-?alike|tribute)\b/i,
   /\bsongs?\s*(?:collection|hits)\b/i,
   /\bgreatest\s+hits\s+mix\b/i,
@@ -60,11 +60,22 @@ function normalizeArtist(value: string): string {
     .toLocaleLowerCase()
     .replace(/!/g, 'i')
     .replace(/\$/g, 's')
-    .replace(/(?:topic|vevo|official)$/i, '')
     .replace(/\b(topic|vevo|official|music channel|music)\b/g, ' ')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim()
     .replace(/\s+/g, ' ');
+}
+
+function compactArtistKey(value: string): string {
+  return normalizeArtist(value).replace(/\s+/g, '');
+}
+
+function matchesArtistName(candidate: string, expected: string): boolean {
+  if (!candidate || !expected) return false;
+  if (candidate === expected) return true;
+  const candCompact = candidate.replace(/\s+/g, '');
+  const expCompact = expected.replace(/\s+/g, '');
+  return candCompact.length >= 3 && candCompact === expCompact;
 }
 
 function hasPrimaryArtistCredit(track: Track, queriedArtist: string): boolean {
@@ -76,7 +87,7 @@ function hasPrimaryArtistCredit(track: Track, queriedArtist: string): boolean {
     .map(normalizeArtist)
     .filter(Boolean);
 
-  if (credits.some((credit) => credit === expected)) {
+  if (credits.some((credit) => matchesArtistName(credit, expected))) {
     return true;
   }
 
@@ -87,7 +98,7 @@ function hasPrimaryArtistCredit(track: Track, queriedArtist: string): boolean {
       .split(/\s*(?:,|;|&|\bfeat(?:uring)?\.?\b|\bft\.?\b|\bx\b)\s*/i)
       .map(normalizeArtist)
       .filter(Boolean);
-    if (prefixCredits.some((credit) => credit === expected)) {
+    if (prefixCredits.some((credit) => matchesArtistName(credit, expected))) {
       return true;
     }
   }
@@ -106,9 +117,7 @@ export function isCompilationOrJunkVideo(
       query
     );
   const wantsChillOrEdit =
-    /\b(?:lofi|lo-?fi|chill|slowed|reverb|nightcore|8d|remix|mashup|karaoke|concert|reaction)\b/i.test(
-      query
-    );
+    /\b(?:lofi|lo-?fi|chill|slowed|reverb|nightcore|8d|remix|mashup)\b/i.test(query);
 
   if (Number.isFinite(durationSec) && durationSec > 0 && durationSec < 38) return true;
   if (wantsLongForm) {
@@ -117,7 +126,7 @@ export function isCompilationOrJunkVideo(
 
   if (Number.isFinite(durationSec) && durationSec > 540) return true;
   if (blockedTitlePatterns.some((pattern) => pattern.test(title))) {
-    if (!wantsChillOrEdit || !/\b(?:mash[\s-]?up|karaoke|concert|reaction)\b/i.test(title)) {
+    if (!wantsChillOrEdit || !/\bmash[\s-]?up\b/i.test(title)) {
       return true;
     }
   }
@@ -137,6 +146,7 @@ export function isOfficialArtistTrack(track: Track, queriedArtist: string): bool
   if (blockedTitlePatterns.some((pattern) => pattern.test(track.title))) return false;
   if (compilationTitlePatterns.some((pattern) => pattern.test(track.title))) return false;
   if (altEditPatterns.test(track.title)) return false;
+  if (!compactArtistKey(queriedArtist)) return false;
   return true;
 }
 
