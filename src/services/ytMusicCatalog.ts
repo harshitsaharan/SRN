@@ -149,6 +149,74 @@ function makeTimeoutSignal(timeoutMs: number, externalSignal?: AbortSignal): {
   };
 }
 
+function raceFirstTruthy<T>(tasks: Promise<T | null>[]): Promise<T | null> {
+  if (tasks.length === 0) return Promise.resolve(null);
+  return new Promise<T | null>((resolve) => {
+    let remaining = tasks.length;
+    let settled = false;
+    for (const p of tasks) {
+      p.then(
+        (val) => {
+          if (settled) return;
+          if (val !== null && val !== undefined && (!Array.isArray(val) || val.length > 0)) {
+            settled = true;
+            resolve(val);
+            return;
+          }
+          remaining -= 1;
+          if (remaining === 0) {
+            settled = true;
+            resolve(null);
+          }
+        },
+        () => {
+          if (settled) return;
+          remaining -= 1;
+          if (remaining === 0) {
+            settled = true;
+            resolve(null);
+          }
+        }
+      );
+    }
+  });
+}
+
+function extractYtInitialDataJson(html: string): Record<string, unknown> | null {
+  const markers = ['var ytInitialData =', 'window["ytInitialData"] =', 'ytInitialData ='];
+  for (const marker of markers) {
+    let idx = html.indexOf(marker);
+    if (idx === -1) continue;
+    idx = html.indexOf('{', idx + marker.length);
+    if (idx === -1) continue;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = idx; i < html.length; i++) {
+      const ch = html[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') inString = true;
+      else if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          try {
+            return JSON.parse(html.slice(idx, i + 1)) as Record<string, unknown>;
+          } catch {
+            break;
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
 async function httpGetJson<T = unknown>(
   url: string,
   timeoutMs = 5000,
@@ -820,50 +888,51 @@ async function searchPipedCatalog(
 ): Promise<Track[]> {
   if (signal?.aborted) return [];
 
-  for (const instance of PIPED_INSTANCES.slice(0, 3)) {
-    if (signal?.aborted) return [];
-    const data = await httpGetJson<{
-      items?: {
-        url?: string;
-        title?: string;
-        uploaderName?: string;
-        thumbnail?: string;
-        duration?: number;
-        type?: string;
-      }[];
-    }>(
-      `${instance}/search?q=${encodeURIComponent(cleanQuery)}&filter=music_songs`,
-      3600,
-      signal
-    );
-
-    const items = Array.isArray(data?.items) ? data.items : [];
-    const tracks: Track[] = [];
-    for (const item of items) {
-      if (item.type && item.type !== 'stream') continue;
-      const videoId = extractVideoIdFromUrl(item.url);
-      if (!videoId) continue;
-      const dur = Number(item.duration || 0);
-      if (dur > 0 && dur < 40) continue;
-      tracks.push(
-        makeYtGlobalTrack({
-          videoId,
-          title: item.title || cleanQuery,
-          artist: item.uploaderName || 'Global Artist',
-          duration: dur || 220,
-          thumbnail: item.thumbnail || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-          sourceLabel: 'Global Music HD',
-        })
+  const winner = await raceFirstTruthy(
+    PIPED_INSTANCES.slice(0, 3).map(async (instance) => {
+      const data = await httpGetJson<{
+        items?: {
+          url?: string;
+          title?: string;
+          uploaderName?: string;
+          thumbnail?: string;
+          duration?: number;
+          type?: string;
+        }[];
+      }>(
+        `${instance}/search?q=${encodeURIComponent(cleanQuery)}&filter=music_songs`,
+        2500,
+        signal
       );
-      if (tracks.length >= limit) break;
-    }
-    if (tracks.length > 0) return tracks;
-  }
-  return [];
+
+      const items = Array.isArray(data?.items) ? data.items : [];
+      const tracks: Track[] = [];
+      for (const item of items) {
+        if (item.type && item.type !== 'stream') continue;
+        const videoId = extractVideoIdFromUrl(item.url);
+        if (!videoId) continue;
+        const dur = Number(item.duration || 0);
+        if (dur > 0 && dur < 40) continue;
+        tracks.push(
+          makeYtGlobalTrack({
+            videoId,
+            title: item.title || cleanQuery,
+            artist: item.uploaderName || 'Global Artist',
+            duration: dur || 220,
+            thumbnail: item.thumbnail || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+            sourceLabel: 'Global Music HD',
+          })
+        );
+        if (tracks.length >= limit) break;
+      }
+      return tracks.length > 0 ? tracks : null;
+    })
+  );
+  return winner ?? [];
 }
 
 /**
- * Invidious public search fallback across instances.
+ * Invidious public search fallback across instances (parallel race).
  */
 async function searchInvidiousCatalog(
   cleanQuery: string,
@@ -872,47 +941,48 @@ async function searchInvidiousCatalog(
 ): Promise<Track[]> {
   if (signal?.aborted) return [];
 
-  for (const instance of INVIDIOUS_INSTANCES.slice(0, 2)) {
-    if (signal?.aborted) return [];
-    const list = await httpGetJson<
-      {
-        type?: string;
-        videoId?: string;
-        title?: string;
-        author?: string;
-        lengthSeconds?: number;
-        videoThumbnails?: { url?: string }[];
-      }[]
-    >(
-      `${instance}/api/v1/search?q=${encodeURIComponent(`${cleanQuery} audio`)}&type=video`,
-      3600,
-      signal
-    );
-
-    if (!Array.isArray(list)) continue;
-    const tracks: Track[] = [];
-    for (const item of list) {
-      if (!item.videoId) continue;
-      const dur = Number(item.lengthSeconds || 0);
-      if (dur > 0 && dur < 40) continue;
-      const thumb =
-        item.videoThumbnails?.[0]?.url ||
-        `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg`;
-      tracks.push(
-        makeYtGlobalTrack({
-          videoId: item.videoId,
-          title: item.title || cleanQuery,
-          artist: item.author || 'Global Artist',
-          duration: dur || 220,
-          thumbnail: thumb,
-          sourceLabel: 'Worldwide Stream',
-        })
+  const winner = await raceFirstTruthy(
+    INVIDIOUS_INSTANCES.slice(0, 2).map(async (instance) => {
+      const list = await httpGetJson<
+        {
+          type?: string;
+          videoId?: string;
+          title?: string;
+          author?: string;
+          lengthSeconds?: number;
+          videoThumbnails?: { url?: string }[];
+        }[]
+      >(
+        `${instance}/api/v1/search?q=${encodeURIComponent(`${cleanQuery} audio`)}&type=video`,
+        2500,
+        signal
       );
-      if (tracks.length >= limit) break;
-    }
-    if (tracks.length > 0) return tracks;
-  }
-  return [];
+
+      if (!Array.isArray(list)) return null;
+      const tracks: Track[] = [];
+      for (const item of list) {
+        if (!item.videoId) continue;
+        const dur = Number(item.lengthSeconds || 0);
+        if (dur > 0 && dur < 40) continue;
+        const thumb =
+          item.videoThumbnails?.[0]?.url ||
+          `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg`;
+        tracks.push(
+          makeYtGlobalTrack({
+            videoId: item.videoId,
+            title: item.title || cleanQuery,
+            artist: item.author || 'Global Artist',
+            duration: dur || 220,
+            thumbnail: thumb,
+            sourceLabel: 'Worldwide Stream',
+          })
+        );
+        if (tracks.length >= limit) break;
+      }
+      return tracks.length > 0 ? tracks : null;
+    })
+  );
+  return winner ?? [];
 }
 
 async function searchNativeOrProxyYt(
@@ -938,12 +1008,19 @@ async function searchNativeOrProxyYt(
       });
       if (signal?.aborted) return [];
       const html = typeof res.data === 'string' ? res.data : '';
-      const match = html.match(/var ytInitialData = (\{.*?\});<\/script>/);
-      if (!match) return [];
-      const data = JSON.parse(match[1]);
+      const data = extractYtInitialDataJson(html) as {
+        contents?: {
+          twoColumnSearchResultsRenderer?: {
+            primaryContents?: {
+              sectionListRenderer?: { contents?: unknown[] };
+            };
+          };
+        };
+      } | null;
+      if (!data) return [];
       const sections =
-        data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents ||
-        [];
+        (data.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents ||
+          []) as { itemSectionRenderer?: { contents?: { videoRenderer?: Record<string, any> }[] } }[];
       const tracks: Track[] = [];
       for (const sec of sections) {
         const contents = sec?.itemSectionRenderer?.contents || [];
@@ -1050,20 +1127,20 @@ export async function resolveTrackStreamUrl(
   }
 
   const task = (async (): Promise<string | null> => {
-    // 1. Failover across Piped public /streams/:videoId endpoints
-    for (const instance of PIPED_INSTANCES) {
-      if (signal?.aborted) return null;
+    const cleanTitle = stripTrackVariantKey(track.title) || normalizeTitleKey(track.title);
+    const primaryArtist = splitArtistCredits(track.artist)[0] || track.artist;
+
+    const pipedTasks = PIPED_INSTANCES.map(async (instance) => {
       const data = await httpGetJson<{
         audioStreams?: {
           url?: string;
           mimeType?: string;
           bitrate?: number;
-          audioTrackLocale?: string;
         }[];
-      }>(`${instance}/streams/${encodeURIComponent(videoId)}`, 3600, signal);
+      }>(`${instance}/streams/${encodeURIComponent(videoId)}`, 2400, signal);
 
       const streams = Array.isArray(data?.audioStreams) ? data.audioStreams : [];
-      if (streams.length === 0) continue;
+      if (streams.length === 0) return null;
 
       const sorted = [...streams]
         .filter((s) => Boolean(s.url))
@@ -1075,27 +1152,17 @@ export async function resolveTrackStreamUrl(
           if (aMp4 !== bMp4) return bMp4 - aMp4;
           return bDiff;
         });
+      return sorted[0]?.url ?? null;
+    });
 
-      const bestUrl = sorted[0]?.url;
-      if (bestUrl) {
-        resolvedStreamCache.set(videoId, {
-          url: bestUrl,
-          expiresAt: Date.now() + STREAM_CACHE_TTL_MS,
-        });
-        return bestUrl;
-      }
-    }
-
-    // 2. Failover across Invidious public /api/v1/videos/:videoId endpoints
-    for (const instance of INVIDIOUS_INSTANCES) {
-      if (signal?.aborted) return null;
+    const invidiousTasks = INVIDIOUS_INSTANCES.map(async (instance) => {
       const data = await httpGetJson<{
         adaptiveFormats?: {
           url?: string;
           type?: string;
           bitrate?: string | number;
         }[];
-      }>(`${instance}/api/v1/videos/${encodeURIComponent(videoId)}`, 3600, signal);
+      }>(`${instance}/api/v1/videos/${encodeURIComponent(videoId)}`, 2400, signal);
 
       const formats = Array.isArray(data?.adaptiveFormats) ? data.adaptiveFormats : [];
       const audioOnly = formats
@@ -1108,17 +1175,39 @@ export async function resolveTrackStreamUrl(
           if (aMp4 !== bMp4) return bMp4 - aMp4;
           return bDiff;
         });
+      return audioOnly[0]?.url ?? null;
+    });
 
-      const bestUrl = audioOnly[0]?.url;
-      if (bestUrl) {
-        resolvedStreamCache.set(videoId, {
-          url: bestUrl,
-          expiresAt: Date.now() + STREAM_CACHE_TTL_MS,
-        });
-        return bestUrl;
+    // Also race direct catalog audio match (JioSaavn / Audius) so English/global tracks can use Web Audio DSP + EQ + Offline Save
+    const directCatalogPromise = (async (): Promise<string | null> => {
+      if (!cleanTitle || cleanTitle.length < 2) return null;
+      const q = `${cleanTitle} ${primaryArtist}`.trim();
+      const [saavn, audius] = await Promise.all([
+        fetchSaavnSongsPage(q, 1, 5, signal).catch(() => ({ tracks: [] as Track[], total: 0 })),
+        searchAudiusCatalog(q, 5, signal).catch(() => [] as Track[]),
+      ]);
+      for (const cand of [...saavn.tracks, ...audius]) {
+        if (!cand.audioUrl) continue;
+        if (isLowQualityVariant(cand, track.title)) continue;
+        const candKey = stripTrackVariantKey(cand.title) || normalizeTitleKey(cand.title);
+        if (!candKey) continue;
+        const titleMatch = candKey === cleanTitle || candKey.includes(cleanTitle) || cleanTitle.includes(candKey);
+        if (!titleMatch) continue;
+        if (!primaryArtist || primaryArtist === 'Artist' || isOfficialArtistTrack(cand, primaryArtist)) {
+          return cand.audioUrl;
+        }
       }
-    }
+      return null;
+    })();
 
+    const bestUrl = await raceFirstTruthy([directCatalogPromise, ...pipedTasks, ...invidiousTasks]);
+    if (bestUrl) {
+      resolvedStreamCache.set(videoId, {
+        url: bestUrl,
+        expiresAt: Date.now() + STREAM_CACHE_TTL_MS,
+      });
+      return bestUrl;
+    }
     return null;
   })().finally(() => {
     inFlightStreamResolutions.delete(videoId);

@@ -17,74 +17,19 @@ import {
 import { AudioQualityTier, DataNetworkMode, GlassStyle, Track } from '../types/music';
 import { SrnLogo } from './SrnLogo';
 
-export interface UserProfile {
-  id?: string;
-  name: string;
-  handle?: string;
-  pin?: string;
-  accentColor: string;
-  passCode?: string;
-  glassStyle?: GlassStyle;
-  audioQuality?: AudioQualityTier;
-  dataNetworkMode?: DataNetworkMode;
-  inkMode?: 'auto' | 'manual';
-  favoriteArtists?: string[];
-  lastLoginAt?: number;
-}
-
-const PROFILES_STORAGE_KEY = 'srn_profiles_v1';
-
-export function loadSavedProfiles(): UserProfile[] {
-  try {
-    const raw = localStorage.getItem(PROFILES_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((p): p is UserProfile => Boolean(p && typeof p.name === 'string' && p.name.trim()));
-  } catch {
-    return [];
-  }
-}
-
-export function saveProfileToRegistry(profile: UserProfile): UserProfile[] {
-  const existing = loadSavedProfiles();
-  const normalizedName = profile.name.trim().toLowerCase();
-  const enriched: UserProfile = {
-    ...profile,
-    id: profile.id || createLocalProfileId(),
-    handle:
-      profile.handle ||
-      `@${normalizedName.replace(/\s+/g, '').replace(/[^a-z0-9_]/g, '') || 'listener'}`,
-    lastLoginAt: Date.now(),
-  };
-  const updated = [
-    enriched,
-    ...existing.filter((saved) =>
-      profile.id
-        ? saved.id !== enriched.id
-        : saved.name.trim().toLowerCase() !== normalizedName
-    ),
-  ];
-  localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(updated));
-  return updated;
-}
-
-export function deleteProfileFromRegistry(target: UserProfile): UserProfile[] {
-  const updated = loadSavedProfiles().filter((profile) =>
-    target.id && profile.id
-      ? profile.id !== target.id
-      : profile.name.trim().toLowerCase() !== target.name.trim().toLowerCase()
-  );
-  localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(updated));
-  return updated;
-}
-
-function createLocalProfileId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `srn-${crypto.randomUUID()}`;
-  }
-  return `srn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-}
+import {
+  createLocalProfileId,
+  deleteProfileFromRegistry,
+  loadSavedProfiles,
+  saveProfileToRegistry,
+  type UserProfile,
+} from '../storage/profileRegistry';
+export {
+  deleteProfileFromRegistry,
+  loadSavedProfiles,
+  saveProfileToRegistry,
+  type UserProfile,
+};
 
 const VIBE_COLORS = [
   { label: 'Apple Red', hex: '#fa2d48' },

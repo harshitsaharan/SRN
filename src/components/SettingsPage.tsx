@@ -4,6 +4,7 @@ import {
   Check,
   ChevronRight,
   Cpu,
+  Infinity as InfinityIcon,
   KeyRound,
   Moon,
   Palette,
@@ -223,6 +224,38 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 );
               })
             )}
+          </div>
+        </section>
+
+        {/* Playback Preferences Toggle */}
+        <section className="space-y-2.5">
+          <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/45 px-1">
+            SMART PLAYBACK
+          </div>
+          <div className="rounded-3xl bg-white/[0.06] border border-white/10 overflow-hidden">
+            <button
+              onClick={() => onUpdateSettings({ autoplaySimilar: !settings.autoplaySimilar })}
+              className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-white/[0.05] transition"
+            >
+              <div className="flex items-center gap-3.5 min-w-0">
+                <InfinityIcon className="w-5 h-5 text-[var(--ink-primary)] shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold">Infinite Autoplay</div>
+                  <div className="text-[11px] text-white/50">
+                    Automatically queue similar tracks when your music finishes
+                  </div>
+                </div>
+              </div>
+              <span
+                className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold shrink-0 transition ${
+                  settings.autoplaySimilar
+                    ? 'bg-[var(--ink-primary)] text-white'
+                    : 'bg-white/10 text-white/55'
+                }`}
+              >
+                {settings.autoplaySimilar ? 'ON' : 'OFF'}
+              </span>
+            </button>
           </div>
         </section>
       </div>

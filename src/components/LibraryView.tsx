@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  CheckCircle2,
   Disc3,
   Edit3,
   Folder,
@@ -98,6 +99,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   const [renameDraft, setRenameDraft] = useState('');
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
   const [pickerTrackId, setPickerTrackId] = useState<string | null>(null);
+  const [offlineOnlyFilter, setOfflineOnlyFilter] = useState(false);
   const [playlistCovers, setPlaylistCovers] = useState<Record<string, string>>({});
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -153,15 +155,21 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     return Array.from(map.values());
   }, [tracks, favoriteTracks, playlists, tracksById]);
 
+  const offlineSavedCount = useMemo(
+    () => tracks.filter((t) => t.cachedOffline).length,
+    [tracks]
+  );
+
   const filteredOnDevice = useMemo(() => {
-    if (!qLower) return tracks;
-    return tracks.filter(
+    const base = offlineOnlyFilter ? tracks.filter((t) => t.cachedOffline) : tracks;
+    if (!qLower) return base;
+    return base.filter(
       (t) =>
         t.title.toLowerCase().includes(qLower) ||
         t.artist.toLowerCase().includes(qLower) ||
         t.album.toLowerCase().includes(qLower)
     );
-  }, [tracks, qLower]);
+  }, [tracks, qLower, offlineOnlyFilter]);
 
   const filteredPlaylists = useMemo(() => {
     if (!qLower) return playlists;
@@ -285,10 +293,19 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                 <div className="min-w-0 flex-1">
                   <button
                     onClick={() => onPlayTrackList(ids, idx)}
-                    className="text-sm font-semibold truncate block w-full text-left"
+                    className="text-sm font-semibold truncate flex items-center gap-1.5 w-full text-left"
                     style={isCurrent ? { color: 'var(--ink-primary)' } : undefined}
                   >
-                    {track.title}
+                    <span className="truncate">{track.title}</span>
+                    {track.cachedOffline && (
+                      <span
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/25 text-[9px] font-extrabold shrink-0"
+                        title="Saved for offline playback"
+                      >
+                        <CheckCircle2 className="w-2.5 h-2.5" />
+                        Offline
+                      </span>
+                    )}
                   </button>
                   <div className={`text-xs truncate ${muted}`}>
                     {track.artist} • {formatTime(track.duration)}
@@ -777,24 +794,52 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
       {/* TAB 2: ON DEVICE (Imported Audio Files + Upload Toolbar) */}
       {subTab === 'songs' && (
         <section className="space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              disabled={isImporting}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold shadow-md transition hover:opacity-90 disabled:opacity-50"
-              style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
-            >
-              <Upload className="w-3.5 h-3.5" />
-              {isImporting ? 'Importing...' : 'Import Audio / .LRC'}
-            </button>
-            <button
-              onClick={() => folderInputRef.current?.click()}
-              disabled={isImporting}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] transition"
-            >
-              <FolderPlus className="w-3.5 h-3.5" />
-              Load Folder
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isImporting}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold shadow-md transition hover:opacity-90 disabled:opacity-50"
+                style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
+              >
+                <Upload className="w-3.5 h-3.5" />
+                {isImporting ? 'Importing...' : 'Import Audio / .LRC'}
+              </button>
+              <button
+                onClick={() => folderInputRef.current?.click()}
+                disabled={isImporting}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] transition"
+              >
+                <FolderPlus className="w-3.5 h-3.5" />
+                Load Folder
+              </button>
+            </div>
+
+            {tracks.length > 0 && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => setOfflineOnlyFilter(false)}
+                  className={`px-3 py-1.5 rounded-full text-[11px] font-bold border transition ${
+                    !offlineOnlyFilter
+                      ? 'bg-white text-black border-white'
+                      : 'border-white/15 bg-white/[0.05] text-white/75 hover:bg-white/10'
+                  }`}
+                >
+                  All ({tracks.length})
+                </button>
+                <button
+                  onClick={() => setOfflineOnlyFilter(true)}
+                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-bold border transition ${
+                    offlineOnlyFilter
+                      ? 'bg-emerald-500 text-black border-emerald-400'
+                      : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                  }`}
+                >
+                  <CheckCircle2 className="w-3 h-3" />
+                  Offline Ready ({offlineSavedCount})
+                </button>
+              </div>
+            )}
           </div>
 
           <div

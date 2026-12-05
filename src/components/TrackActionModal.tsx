@@ -2,8 +2,11 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowDownToLine,
   Check,
+  CheckCircle2,
+  CloudDownload,
   Heart,
   ListPlus,
+  Loader2,
   Music,
   Play,
   Plus,
@@ -31,6 +34,10 @@ interface TrackActionModalProps {
   onAddToPlaylist: (playlistId: string, track: Track) => void;
   onCreatePlaylistAndAdd: (playlistName: string, track: Track) => void;
   onDownloadTrack?: (track: Track) => void;
+  onSaveOffline?: (track: Track) => void;
+  onRemoveOffline?: (trackId: string) => void;
+  isSavedOffline?: boolean;
+  isSavingOffline?: boolean;
   onStartRadio?: (track: Track) => void;
 }
 
@@ -49,6 +56,10 @@ export const TrackActionModal: React.FC<TrackActionModalProps> = ({
   onAddToPlaylist,
   onCreatePlaylistAndAdd,
   onDownloadTrack,
+  onSaveOffline,
+  onRemoveOffline,
+  isSavedOffline = false,
+  isSavingOffline = false,
   onStartRadio,
 }) => {
   const [view, setView] = useState<'actions' | 'playlists'>(initialMode);
@@ -196,6 +207,42 @@ export const TrackActionModal: React.FC<TrackActionModalProps> = ({
                 <span className="text-[10px] font-extrabold text-[var(--ink-primary)] shrink-0">
                   {isArtistFollowed ? 'Following' : '+ Follow'}
                 </span>
+              </button>
+            )}
+
+            {(onSaveOffline || onRemoveOffline) && (track.audioUrl || track.ytVideoId || track.isBuiltIn) && (
+              <button
+                disabled={isSavingOffline}
+                onClick={() => {
+                  if (isSavedOffline && onRemoveOffline) {
+                    onRemoveOffline(track.id);
+                    onClose();
+                  } else if (onSaveOffline) {
+                    onSaveOffline(track);
+                    onClose();
+                  }
+                }}
+                className="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl hover:bg-white/10 text-left text-xs font-bold transition disabled:opacity-60"
+              >
+                <span className="flex items-center gap-3">
+                  {isSavingOffline ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-[var(--ink-primary)]" />
+                  ) : isSavedOffline ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                  ) : (
+                    <CloudDownload className="w-4 h-4 text-[var(--ink-primary)]" />
+                  )}
+                  <span>
+                    {isSavingOffline
+                      ? 'Saving Offline...'
+                      : isSavedOffline
+                      ? 'Saved Offline (Remove)'
+                      : 'Save Offline (In App)'}
+                  </span>
+                </span>
+                {isSavedOffline && !isSavingOffline && (
+                  <span className="text-[10px] font-extrabold text-emerald-400">Offline ✓</span>
+                )}
               </button>
             )}
 

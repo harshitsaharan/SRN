@@ -34,6 +34,10 @@ export interface StoredTrackRecord {
   tempo?: number;
   releaseYear?: number;
   playCount?: number;
+  ytVideoId?: string;
+  sourceTier?: Track['sourceTier'];
+  sourceLabel?: string;
+  language?: string;
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -111,6 +115,10 @@ export async function saveImportedTrack(track: Track, audioBlob: Blob): Promise<
     tempo: track.tempo,
     releaseYear: track.releaseYear,
     playCount: track.playCount ?? 0,
+    ytVideoId: track.ytVideoId,
+    sourceTier: track.sourceTier,
+    sourceLabel: track.sourceLabel,
+    language: track.language,
   };
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE_TRACKS, 'readwrite');
@@ -187,6 +195,10 @@ export async function loadImportedTracks(): Promise<Track[]> {
     tempo: rec.tempo,
     releaseYear: rec.releaseYear,
     playCount: rec.playCount ?? 0,
+    ytVideoId: rec.ytVideoId,
+    sourceTier: rec.sourceTier,
+    sourceLabel: rec.sourceLabel,
+    language: rec.language,
   }));
 }
 
@@ -227,6 +239,10 @@ export async function loadImportedTrackMetadata(trackId: string): Promise<Track 
     tempo: record.tempo,
     releaseYear: record.releaseYear,
     playCount: record.playCount ?? 0,
+    ytVideoId: record.ytVideoId,
+    sourceTier: record.sourceTier,
+    sourceLabel: record.sourceLabel,
+    language: record.language,
   };
 }
 

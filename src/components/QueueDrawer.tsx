@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Download,
   GripVertical,
+  Infinity as InfinityIcon,
   ListMusic,
   Play,
   Radio,
@@ -24,6 +25,8 @@ interface QueuePanelProps {
   flowActive: boolean;
   smartShuffleEnabled?: boolean;
   smartShuffleLoading?: boolean;
+  autoplaySimilar?: boolean;
+  onToggleAutoplaySimilar?: () => void;
   onRefreshSmartShuffle?: () => void;
   onPlayAtIndex: (idx: number) => void;
   onReorderQueue: (fromIdx: number, toIdx: number) => void;
@@ -43,6 +46,8 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
   flowActive,
   smartShuffleEnabled = false,
   smartShuffleLoading = false,
+  autoplaySimilar = true,
+  onToggleAutoplaySimilar,
   onRefreshSmartShuffle,
   onPlayAtIndex,
   onReorderQueue,
@@ -84,6 +89,24 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
               <Sparkles className="w-2.5 h-2.5" />
               {smartShuffleLoading ? 'MIXING...' : 'SMART SHUFFLE'}
             </span>
+          )}
+          {!flowActive && onToggleAutoplaySimilar && (
+            <button
+              onClick={onToggleAutoplaySimilar}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border transition ${
+                autoplaySimilar
+                  ? 'bg-sky-500/20 text-sky-300 border-sky-500/35 hover:bg-sky-500/30'
+                  : 'bg-white/5 text-white/50 border-white/15 hover:bg-white/10'
+              }`}
+              title={
+                autoplaySimilar
+                  ? 'Infinite Autoplay ON: auto-queues similar songs when queue ends'
+                  : 'Infinite Autoplay OFF: tap to enable automatic similar tracks'
+              }
+            >
+              <InfinityIcon className="w-3 h-3" />
+              {autoplaySimilar ? 'Autoplay' : 'Auto Off'}
+            </button>
           )}
         </div>
         <div className="flex items-center gap-1.5">

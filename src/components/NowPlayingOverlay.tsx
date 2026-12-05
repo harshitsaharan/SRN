@@ -3,7 +3,9 @@ import {
   ArrowDownToLine,
   ArrowLeft,
   Ban,
+  CheckCircle2,
   ChevronRight,
+  CloudDownload,
   Copy,
   Cpu,
   Download,
@@ -80,6 +82,11 @@ interface NowPlayingOverlayProps {
   onShareTrack?: (track: Track) => void;
   onStartRadio?: (track: Track) => void;
   onDownloadTrack?: (track: Track) => Promise<void> | void;
+  onSaveOffline?: (track: Track) => Promise<void> | void;
+  onRemoveOffline?: (trackId: string) => void;
+  isSavingOffline?: boolean;
+  autoplaySimilar?: boolean;
+  onToggleAutoplaySimilar?: () => void;
   onNotify?: (message: string) => void;
   lyricsLoading?: boolean;
   onRetryFetchLyrics?: () => void;
@@ -125,6 +132,11 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
   onShareTrack,
   onStartRadio,
   onDownloadTrack,
+  onSaveOffline,
+  onRemoveOffline,
+  isSavingOffline = false,
+  autoplaySimilar = true,
+  onToggleAutoplaySimilar,
   onNotify,
   lyricsLoading = false,
   onRetryFetchLyrics,
@@ -374,6 +386,8 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 onShuffleUpcoming={onShuffleUpcoming}
                 onSaveQueue={onSaveQueue}
                 onDownloadUpcoming={onDownloadUpcoming}
+                autoplaySimilar={autoplaySimilar}
+                onToggleAutoplaySimilar={onToggleAutoplaySimilar}
               />
             )}
           </div>
@@ -457,6 +471,12 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                       320K
                     </span>
                   )}
+                  {track.cachedOffline && (
+                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[9px] font-extrabold shrink-0">
+                      <CheckCircle2 className="w-2.5 h-2.5" />
+                      OFFLINE
+                    </span>
+                  )}
                   <h1 className="text-xl sm:text-2xl font-black tracking-tight truncate">
                     {track.title}
                   </h1>
@@ -464,6 +484,40 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 <p className="text-sm text-white/65 truncate font-medium">{track.artist}</p>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
+                {(onSaveOffline || onRemoveOffline) && (track.audioUrl || track.ytVideoId || track.isBuiltIn) && (
+                  <button
+                    onClick={() => {
+                      if (isSavingOffline) return;
+                      if (track.cachedOffline && onRemoveOffline) {
+                        onRemoveOffline(track.id);
+                      } else if (onSaveOffline) {
+                        void onSaveOffline(track);
+                      }
+                    }}
+                    disabled={isSavingOffline}
+                    className={`p-2.5 rounded-full active:scale-90 transition shrink-0 disabled:opacity-60 ${
+                      track.cachedOffline
+                        ? 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
+                        : 'bg-white/10 hover:bg-white/20'
+                    }`}
+                    title={
+                      isSavingOffline
+                        ? 'Saving offline...'
+                        : track.cachedOffline
+                        ? 'Saved Offline (Tap to Remove)'
+                        : 'Save Offline in App'
+                    }
+                    aria-label="Save offline in app"
+                  >
+                    {isSavingOffline ? (
+                      <Loader2 className="w-5 h-5 animate-spin text-[var(--ink-primary)]" />
+                    ) : track.cachedOffline ? (
+                      <CheckCircle2 className="w-5 h-5" />
+                    ) : (
+                      <CloudDownload className="w-5 h-5" />
+                    )}
+                  </button>
+                )}
                 {onDownloadTrack && (track.audioUrl || track.isBuiltIn) && (
                   <button
                     onClick={() => void handleDownloadNow()}
@@ -739,6 +793,8 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
               onShuffleUpcoming={onShuffleUpcoming}
               onSaveQueue={onSaveQueue}
               onDownloadUpcoming={onDownloadUpcoming}
+              autoplaySimilar={autoplaySimilar}
+              onToggleAutoplaySimilar={onToggleAutoplaySimilar}
             />
           )}
         </div>
@@ -768,6 +824,33 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             </div>
 
             <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
+              {(onSaveOffline || onRemoveOffline) && (track.audioUrl || track.ytVideoId || track.isBuiltIn) && (
+                <button
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    if (track.cachedOffline && onRemoveOffline) {
+                      onRemoveOffline(track.id);
+                    } else if (onSaveOffline) {
+                      void onSaveOffline(track);
+                    }
+                  }}
+                  disabled={isSavingOffline}
+                  className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.07] hover:bg-white/15 disabled:opacity-60"
+                >
+                  {track.cachedOffline ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                  ) : (
+                    <CloudDownload className="w-4 h-4 text-[var(--ink-primary)]" />
+                  )}
+                  <span>
+                    {isSavingOffline
+                      ? 'Saving Offline...'
+                      : track.cachedOffline
+                      ? 'Saved Offline ✓'
+                      : 'Save Offline'}
+                  </span>
+                </button>
+              )}
               {onDownloadTrack && (track.audioUrl || track.isBuiltIn) && (
                 <button
                   onClick={() => {

@@ -165,6 +165,7 @@ export interface AppSettings {
   repeatMode: RepeatMode;
   shuffleEnabled: boolean;
   smartShuffleEnabled: boolean;
+  autoplaySimilar: boolean;
   clickWheelSound: boolean;
   aiStrictMode: boolean;
   listenBrainzToken: string;

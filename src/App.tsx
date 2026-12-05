@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -21,31 +21,12 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { dspPipeline } from './audio/dspPipeline';
-import { AudioPipelineDrawer } from './components/AudioPipelineDrawer';
-import { ClassipodView } from './components/ClassipodView';
-import { CustomisationDrawer } from './components/CustomisationDrawer';
-import { DownloadJob, DownloadManagerModal } from './components/DownloadManagerModal';
+import type { DownloadJob } from './components/DownloadManagerModal';
 import { HiddenYtAudioEngine, HiddenYtHandle } from './components/HiddenYtAudioEngine';
 import { HomeView } from './components/HomeView';
-import { LibraryView } from './components/LibraryView';
 import { MiniPlayer } from './components/MiniPlayer';
-import { NowPlayingOverlay } from './components/NowPlayingOverlay';
-import { QueuePanel } from './components/QueueDrawer';
-import { SearchView } from './components/SearchView';
-import { SettingsPage } from './components/SettingsPage';
-import { SignalTelemetryModal } from './components/SignalTelemetryModal';
-import { SleepTimerModal } from './components/SleepTimerModal';
 import { SrnLogo } from './components/SrnLogo';
 import { TrackActionModal } from './components/TrackActionModal';
-import { UserProfileDashboard } from './components/UserProfileDashboard';
-import {
-  deleteProfileFromRegistry,
-  loadSavedProfiles,
-  saveProfileToRegistry,
-  UserProfile,
-  WelcomeLoginPage,
-} from './components/WelcomeLoginPage';
-import { YtMusicView } from './components/YtMusicView';
 import { fetchRealLyricsForTrack } from './services/lyricsService';
 import { submitListenBrainz } from './services/listenBrainz';
 import { getRecommendedTracks, recordPlaybackEvent } from './services/playbackIntelligence';
@@ -95,6 +76,12 @@ import {
   saveSettings,
 } from './storage/localSettings';
 import {
+  deleteProfileFromRegistry,
+  loadSavedProfiles,
+  saveProfileToRegistry,
+  type UserProfile,
+} from './storage/profileRegistry';
+import {
   AppSettings,
   CustomFolder,
   FlowTrackStats,
@@ -109,7 +96,51 @@ import { isLikelyAiTrack } from './utils/aiBadge';
 import { extractInkPaletteFromCover, generateProceduralCover } from './utils/artworkEngine';
 import { parseLocalAudioFile } from './utils/audioMetadata';
 import { parseLrc } from './utils/lrcParser';
+import { saveTrackOfflineInApp } from './utils/offlineCache';
 import { downloadSongToDevice } from './utils/songDownloader';
+
+const AudioPipelineDrawer = lazy(() =>
+  import('./components/AudioPipelineDrawer').then((m) => ({ default: m.AudioPipelineDrawer }))
+);
+const ClassipodView = lazy(() =>
+  import('./components/ClassipodView').then((m) => ({ default: m.ClassipodView }))
+);
+const CustomisationDrawer = lazy(() =>
+  import('./components/CustomisationDrawer').then((m) => ({ default: m.CustomisationDrawer }))
+);
+const DownloadManagerModal = lazy(() =>
+  import('./components/DownloadManagerModal').then((m) => ({ default: m.DownloadManagerModal }))
+);
+const LibraryView = lazy(() =>
+  import('./components/LibraryView').then((m) => ({ default: m.LibraryView }))
+);
+const NowPlayingOverlay = lazy(() =>
+  import('./components/NowPlayingOverlay').then((m) => ({ default: m.NowPlayingOverlay }))
+);
+const QueuePanel = lazy(() =>
+  import('./components/QueueDrawer').then((m) => ({ default: m.QueuePanel }))
+);
+const SearchView = lazy(() =>
+  import('./components/SearchView').then((m) => ({ default: m.SearchView }))
+);
+const SettingsPage = lazy(() =>
+  import('./components/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
+const SignalTelemetryModal = lazy(() =>
+  import('./components/SignalTelemetryModal').then((m) => ({ default: m.SignalTelemetryModal }))
+);
+const SleepTimerModal = lazy(() =>
+  import('./components/SleepTimerModal').then((m) => ({ default: m.SleepTimerModal }))
+);
+const UserProfileDashboard = lazy(() =>
+  import('./components/UserProfileDashboard').then((m) => ({ default: m.UserProfileDashboard }))
+);
+const WelcomeLoginPage = lazy(() =>
+  import('./components/WelcomeLoginPage').then((m) => ({ default: m.WelcomeLoginPage }))
+);
+const YtMusicView = lazy(() =>
+  import('./components/YtMusicView').then((m) => ({ default: m.YtMusicView }))
+);
 
 const DEFAULT_INK: InkPalette = {
   primary: '#ff375f',
@@ -232,6 +263,7 @@ export function App() {
   const [actionModalTrack, setActionModalTrack] = useState<Track | null>(null);
   const [downloadManagerOpen, setDownloadManagerOpen] = useState(false);
   const [downloadJobs, setDownloadJobs] = useState<DownloadJob[]>([]);
+  const [savingOfflineIds, setSavingOfflineIds] = useState<Record<string, boolean>>({});
   const downloadBatchBusyRef = useRef(false);
   const downloadBatchAbortRef = useRef<AbortController | null>(null);
   const [onlineTracksMap, setOnlineTracksMap] = useState<Record<string, Track>>(() =>
@@ -365,6 +397,20 @@ export function App() {
     telemetryUserId,
     isPlaying,
   };
+
+  const mergeOnlineIntoStateRef = useCallback((entries: Record<string, Track>) => {
+    const offlineOverrides: Record<string, Track> = {};
+    for (const lt of stateRef.current.tracks) {
+      if (lt.cachedOffline || lt.audioUrl.startsWith('blob:')) {
+        offlineOverrides[lt.id] = lt;
+      }
+    }
+    stateRef.current.tracksById = {
+      ...stateRef.current.tracksById,
+      ...entries,
+      ...offlineOverrides,
+    };
+  }, []);
 
   const crossfadeTriggeredForIndexRef = useRef<number>(-1);
   const lastTimeTickRef = useRef<number>(0);
@@ -1041,11 +1087,13 @@ export function App() {
             nextIdx = 0;
           }
         } else if (
-          !playlistModeRef.current &&
           activeTrack &&
-          !activeTrack.isBuiltIn &&
-          ((cfg.shuffleEnabled && cfg.smartShuffleEnabled) ||
-            (workingQueue.length <= 2 && (cfg.shuffleEnabled || cfg.repeatMode === 'all')))
+          (cfg.autoplaySimilar ||
+            (!playlistModeRef.current &&
+              !activeTrack.isBuiltIn &&
+              ((cfg.shuffleEnabled && cfg.smartShuffleEnabled) ||
+                (workingQueue.length <= 2 && (cfg.shuffleEnabled || cfg.repeatMode === 'all'))))) &&
+          !(playlistModeRef.current && workingQueue.length > 2 && cfg.repeatMode === 'all')
         ) {
           const seed = activeTrack;
           const excludeIds = new Set<string>([...workingQueue, ...banned]);
@@ -1064,13 +1112,26 @@ export function App() {
             limit: 10,
             historyTracks: Object.values(stateRef.current.tracksById),
           })
-            .then((recs) => {
-              if (recs.length > 0) {
+            .then(async (recs) => {
+              let resolvedRecs = recs;
+              if (resolvedRecs.length === 0 && !seed.isBuiltIn) {
+                const station = await fetchStationMixFast(`${seed.artist} Hits`).catch(() => []);
+                resolvedRecs = station.filter((candidate) => {
+                  const key = candidate.title.toLowerCase().replace(/\(.*?\)/g, '').trim();
+                  return !excludeIds.has(candidate.id) && (!key || !excludeTitles.has(key));
+                });
+              }
+              if (resolvedRecs.length === 0) {
+                resolvedRecs = stateRef.current.tracks
+                  .filter((t) => !excludeIds.has(t.id) && !banned.includes(t.id))
+                  .slice(0, 8);
+              }
+              if (resolvedRecs.length > 0) {
                 const newMap: Record<string, Track> = {};
-                for (const r of recs) newMap[r.id] = r;
+                for (const r of resolvedRecs) newMap[r.id] = r;
                 setOnlineTracksMap((prev) => ({ ...prev, ...newMap }));
-                stateRef.current.tracksById = { ...stateRef.current.tracksById, ...newMap };
-                const newIds = recs
+                mergeOnlineIntoStateRef(newMap);
+                const newIds = resolvedRecs
                   .map((r) => r.id)
                   .filter((id) => !stateRef.current.queueIds.includes(id));
                 if (newIds.length > 0) {
@@ -1081,10 +1142,18 @@ export function App() {
                   return;
                 }
               }
-              void playAtQueueIndex(0, useCrossfade);
+              if (cfg.repeatMode === 'all') {
+                void playAtQueueIndex(0, useCrossfade);
+              } else {
+                setIsPlaying(false);
+              }
             })
             .catch(() => {
-              void playAtQueueIndex(0, useCrossfade);
+              if (cfg.repeatMode === 'all') {
+                void playAtQueueIndex(0, useCrossfade);
+              } else {
+                setIsPlaying(false);
+              }
             })
             .finally(() => {
               setSmartShuffleLoading(false);
@@ -1141,7 +1210,7 @@ export function App() {
       const safeCrossfade = useCrossfade && !(targetTrack?.ytVideoId && !targetTrack?.audioUrl);
       void playAtQueueIndex(nextIdx, safeCrossfade);
     },
-    [buildFlowRanking, playAtQueueIndex, showToast, sleepAfterTrack]
+    [buildFlowRanking, mergeOnlineIntoStateRef, playAtQueueIndex, showToast, sleepAfterTrack]
   );
 
   const handlePrev = useCallback(() => {
@@ -1296,7 +1365,7 @@ export function App() {
           dur > cfg.automixDuration + 2 &&
           dur - time <= cfg.automixDuration &&
           crossfadeTriggeredForIndexRef.current !== idx &&
-          (idx + 1 < q.length || cfg.repeatMode === 'all' || stateRef.current.flowActive)
+          (idx + 1 < q.length || cfg.repeatMode === 'all' || stateRef.current.flowActive || cfg.autoplaySimilar)
         ) {
           crossfadeTriggeredForIndexRef.current = idx;
           advanceNext(true, false);
@@ -1404,7 +1473,7 @@ export function App() {
         const newMapEntries: Record<string, Track> = {};
         for (const r of recs) newMapEntries[r.id] = r;
         setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
-        stateRef.current.tracksById = { ...stateRef.current.tracksById, ...newMapEntries };
+        mergeOnlineIntoStateRef(newMapEntries);
 
         const latestHead = latest.queueIds.slice(0, latestIdx + 1);
         const latestUserTail = latest.queueIds
@@ -1460,15 +1529,20 @@ export function App() {
       if (recs.length === 0) return;
 
       const latest = stateRef.current;
-      if (!latest.settings.shuffleEnabled || !latest.settings.smartShuffleEnabled) return;
-      if (playlistModeRef.current) return;
+      const smartShuffleActive =
+        latest.settings.shuffleEnabled && latest.settings.smartShuffleEnabled;
+      const autoplayActive =
+        latest.settings.autoplaySimilar &&
+        !(playlistModeRef.current && latest.settings.repeatMode === 'all');
+      if (!smartShuffleActive && !autoplayActive) return;
+      if (playlistModeRef.current && latest.settings.repeatMode === 'all') return;
       const latestSeedId = radioSeedTrackRef.current?.id ?? latest.queueIds[latest.currentIndex];
       if (latestSeedId && latestSeedId !== expectedSeedId) return;
 
       const newMap: Record<string, Track> = {};
       for (const r of recs) newMap[r.id] = r;
       setOnlineTracksMap((prev) => ({ ...prev, ...newMap }));
-      stateRef.current.tracksById = { ...stateRef.current.tracksById, ...newMap };
+      mergeOnlineIntoStateRef(newMap);
 
       const existingSet = new Set(latest.queueIds);
       const newIds = recs.map((r) => r.id).filter((id) => !existingSet.has(id));
@@ -1481,7 +1555,7 @@ export function App() {
     } finally {
       extendingQueueRef.current = false;
     }
-  }, []);
+  }, [mergeOnlineIntoStateRef]);
 
   const handlePlayOnlineTrack = useCallback(
     (track: Track, contextTracks?: Track[], mode?: PlayOnlineMode) => {
@@ -1499,7 +1573,7 @@ export function App() {
       for (const t of batch) newMapEntries[t.id] = t;
 
       setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
-      stateRef.current.tracksById = { ...stateRef.current.tracksById, ...newMapEntries };
+      mergeOnlineIntoStateRef(newMapEntries);
 
       const { shuffleEnabled, smartShuffleEnabled } = stateRef.current.settings;
 
@@ -1533,7 +1607,7 @@ export function App() {
         void weaveSmartShuffleForTrack(track, true);
       }
     },
-    [playAtQueueIndex, queueIds, weaveSmartShuffleForTrack]
+    [mergeOnlineIntoStateRef, playAtQueueIndex, queueIds, weaveSmartShuffleForTrack]
   );
 
   const handleStartSongRadio = useCallback(
@@ -1566,7 +1640,7 @@ export function App() {
       const newMapEntries: Record<string, Track> = {};
       for (const t of list) newMapEntries[t.id] = t;
       setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
-      stateRef.current.tracksById = { ...stateRef.current.tracksById, ...newMapEntries };
+      mergeOnlineIntoStateRef(newMapEntries);
 
       const shuffledIds = smartShuffle(list, stateRef.current.recentIds).map((track) => track.id);
       // Promote first track that already has a direct audioUrl so Vibe Stations start instantly
@@ -1598,23 +1672,28 @@ export function App() {
         showToast(`Auto-Shuffling ${shuffledIds.length} songs`);
       }
     },
-    [playAtQueueIndex, showToast, updateSettings, weaveSmartShuffleForTrack]
+    [mergeOnlineIntoStateRef, playAtQueueIndex, showToast, updateSettings, weaveSmartShuffleForTrack]
   );
 
   // Auto-trigger Smart Shuffle recommendations for non-smart seed tracks and keep upcoming queue stocked
   useEffect(() => {
-    if (!currentTrack || !settings.shuffleEnabled || !settings.smartShuffleEnabled) return;
-    if (playlistModeRef.current || currentTrack.isBuiltIn) return;
+    if (!currentTrack || currentTrack.isBuiltIn) return;
+    const smartActive = settings.shuffleEnabled && settings.smartShuffleEnabled;
+    const autoplayActive =
+      settings.autoplaySimilar &&
+      !(playlistModeRef.current && settings.repeatMode === 'all');
+
+    if (!smartActive && !autoplayActive) return;
 
     const remainingUpcoming = Math.max(0, queueIds.length - 1 - currentIndex);
-    if (!currentTrack.isSmartPick && smartSeedRef.current !== currentTrack.id) {
+    if (smartActive && !playlistModeRef.current && !currentTrack.isSmartPick && smartSeedRef.current !== currentTrack.id) {
       const timer = setTimeout(() => {
         void weaveSmartShuffleForTrack(currentTrack, false);
       }, 200);
       return () => clearTimeout(timer);
     }
 
-    if (remainingUpcoming <= 3) {
+    if (remainingUpcoming <= (smartActive ? 3 : 1)) {
       const timer = setTimeout(() => {
         void extendSmartQueueForTrack(currentTrack);
       }, 300);
@@ -1625,6 +1704,8 @@ export function App() {
     currentTrack,
     extendSmartQueueForTrack,
     queueIds.length,
+    settings.autoplaySimilar,
+    settings.repeatMode,
     settings.shuffleEnabled,
     settings.smartShuffleEnabled,
     weaveSmartShuffleForTrack,
@@ -1693,17 +1774,17 @@ export function App() {
   const handleAddOnlineTrackToQueue = useCallback(
     (track: Track) => {
       setOnlineTracksMap((prev) => ({ ...prev, [track.id]: track }));
-      stateRef.current.tracksById = { ...stateRef.current.tracksById, [track.id]: track };
+      mergeOnlineIntoStateRef({ [track.id]: track });
       setQueueIds((prev) => [...prev, track.id]);
       showToast(`Added "${track.title}" to Up Next`);
     },
-    [showToast]
+    [mergeOnlineIntoStateRef, showToast]
   );
 
   const handlePlayNextTrack = useCallback(
     (track: Track) => {
       setOnlineTracksMap((prev) => ({ ...prev, [track.id]: track }));
-      stateRef.current.tracksById = { ...stateRef.current.tracksById, [track.id]: track };
+      mergeOnlineIntoStateRef({ [track.id]: track });
       setQueueIds((prev) => {
         const idx = stateRef.current.currentIndex;
         const prefix = idx >= 0 ? prev.slice(0, idx + 1) : [];
@@ -1714,7 +1795,7 @@ export function App() {
       });
       showToast(`"${track.title}" will play next`);
     },
-    [showToast]
+    [mergeOnlineIntoStateRef, showToast]
   );
 
   const handlePlayTrack = useCallback(
@@ -2170,7 +2251,7 @@ export function App() {
   const handleAddOnlineTrackToPlaylist = useCallback(
     (playlistId: string, track: Track) => {
       setOnlineTracksMap((prev) => ({ ...prev, [track.id]: track }));
-      stateRef.current.tracksById = { ...stateRef.current.tracksById, [track.id]: track };
+      mergeOnlineIntoStateRef({ [track.id]: track });
       const saved = loadSavedOnlineTracks();
       saved[track.id] = track;
       saveSavedOnlineTracks(saved);
@@ -2185,13 +2266,13 @@ export function App() {
       });
       showToast(`Added "${track.title}" to playlist`);
     },
-    [showToast]
+    [mergeOnlineIntoStateRef, showToast]
   );
 
   const handleCreatePlaylistAndAddTrack = useCallback(
     (name: string, track: Track) => {
       setOnlineTracksMap((prev) => ({ ...prev, [track.id]: track }));
-      stateRef.current.tracksById = { ...stateRef.current.tracksById, [track.id]: track };
+      mergeOnlineIntoStateRef({ [track.id]: track });
       const saved = loadSavedOnlineTracks();
       saved[track.id] = track;
       saveSavedOnlineTracks(saved);
@@ -2208,7 +2289,7 @@ export function App() {
         return next;
       });
     },
-    []
+    [mergeOnlineIntoStateRef]
   );
 
   const handleToggleFollowArtist = useCallback(
@@ -2580,6 +2661,57 @@ export function App() {
       }
     },
     [showToast]
+  );
+
+  const handleSaveTrackOffline = useCallback(
+    async (track: Track) => {
+      if (savingOfflineIds[track.id]) return;
+      setSavingOfflineIds((prev) => ({ ...prev, [track.id]: true }));
+      showToast(`Saving "${track.title}" offline in app...`);
+      try {
+        const res = await saveTrackOfflineInApp(track);
+        if (res.ok && res.track) {
+          const saved = res.track;
+          setTracks((prev) =>
+            prev.some((t) => t.id === saved.id)
+              ? prev.map((t) => (t.id === saved.id ? saved : t))
+              : [...prev, saved]
+          );
+          stateRef.current.tracksById = {
+            ...stateRef.current.tracksById,
+            [saved.id]: saved,
+          };
+        }
+        showToast(res.message);
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : 'Could not cache track offline');
+      } finally {
+        setSavingOfflineIds((prev) => {
+          const next = { ...prev };
+          delete next[track.id];
+          return next;
+        });
+      }
+    },
+    [savingOfflineIds, showToast]
+  );
+
+  const handleRemoveOfflineTrack = useCallback(
+    (trackId: string) => {
+      setTracks((prev) => prev.filter((t) => t.id !== trackId));
+      void deleteStoredTrack(trackId).catch(() => {});
+      if (!onlineTracksMap[trackId]) {
+        setQueueIds((prev) => prev.filter((id) => id !== trackId));
+      } else {
+        const onlineVersion = onlineTracksMap[trackId];
+        stateRef.current.tracksById = {
+          ...stateRef.current.tracksById,
+          [trackId]: onlineVersion,
+        };
+      }
+      showToast('Removed offline copy from app storage');
+    },
+    [onlineTracksMap, showToast]
   );
 
   const handleDownloadUpcoming = useCallback(async () => {
@@ -3312,7 +3444,11 @@ export function App() {
   ];
 
   const hasNextTrack =
-    queueIds.length > 0 && (currentIndex + 1 < queueIds.length || settings.repeatMode === 'all' || flowActive);
+    queueIds.length > 0 &&
+    (currentIndex + 1 < queueIds.length ||
+      settings.repeatMode === 'all' ||
+      flowActive ||
+      settings.autoplaySimilar);
 
   return (
     <div
@@ -3341,38 +3477,40 @@ export function App() {
       )}
 
       {profileDashboardOpen && (
-        <UserProfileDashboard
-          profile={userProfile}
-          theme={settings.theme}
-          followedArtists={followedArtists}
-          favoriteTracks={favoriteIds.map((id) => tracksById[id]).filter((track): track is Track => Boolean(track))}
-          favoriteCount={favoriteIds.length}
-          recentTracks={recentIds.map((id) => tracksById[id]).filter((track): track is Track => Boolean(track))}
-          playlists={playlists}
-          totalPlays={Object.values(flowStats).reduce((total, stats) => total + (stats.plays || 0), 0)}
-          totalListeningSeconds={Object.values(flowStats).reduce(
-            (total, stats) => total + (stats.totalSecondsListened || 0),
-            0
-          )}
-          onClose={() => setProfileDashboardOpen(false)}
-          onEditProfile={() => {
-            setProfileDashboardOpen(false);
-            openEditLocalProfile(userProfile);
-          }}
-          onToggleFollowArtist={handleToggleFollowArtist}
-          onOpenLibrary={() => {
-            setProfileDashboardOpen(false);
-            navigateTab('library');
-          }}
-          onOpenExplore={() => {
-            setProfileDashboardOpen(false);
-            navigateTab('ytmusic');
-          }}
-          onPlayTrack={(track, contextTracks) => {
-            if (track.isBuiltIn) handlePlayTrack(track.id);
-            else handlePlayOnlineTrack(track, contextTracks);
-          }}
-        />
+        <Suspense fallback={null}>
+          <UserProfileDashboard
+            profile={userProfile}
+            theme={settings.theme}
+            followedArtists={followedArtists}
+            favoriteTracks={favoriteIds.map((id) => tracksById[id]).filter((track): track is Track => Boolean(track))}
+            favoriteCount={favoriteIds.length}
+            recentTracks={recentIds.map((id) => tracksById[id]).filter((track): track is Track => Boolean(track))}
+            playlists={playlists}
+            totalPlays={Object.values(flowStats).reduce((total, stats) => total + (stats.plays || 0), 0)}
+            totalListeningSeconds={Object.values(flowStats).reduce(
+              (total, stats) => total + (stats.totalSecondsListened || 0),
+              0
+            )}
+            onClose={() => setProfileDashboardOpen(false)}
+            onEditProfile={() => {
+              setProfileDashboardOpen(false);
+              openEditLocalProfile(userProfile);
+            }}
+            onToggleFollowArtist={handleToggleFollowArtist}
+            onOpenLibrary={() => {
+              setProfileDashboardOpen(false);
+              navigateTab('library');
+            }}
+            onOpenExplore={() => {
+              setProfileDashboardOpen(false);
+              navigateTab('ytmusic');
+            }}
+            onPlayTrack={(track, contextTracks) => {
+              if (track.isBuiltIn) handlePlayTrack(track.id);
+              else handlePlayOnlineTrack(track, contextTracks);
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Left Sidebar (Desktop) */}
@@ -3826,103 +3964,111 @@ export function App() {
           )}
 
           {activeTab === 'ytmusic' && (
-            <YtMusicView
-              currentTrackId={currentTrack?.id ?? null}
-              favoriteIds={favoriteIds}
-              followedArtists={followedArtists}
-              settings={settings}
-              onPlayOnlineTrack={handlePlayOnlineTrack}
-              onShuffleOnlineTracks={handleShuffleOnlineTracks}
-              onAddOnlineTrackToQueue={handleAddOnlineTrackToQueue}
-              onToggleLike={handleToggleLike}
-              onToggleFollowArtist={handleToggleFollowArtist}
-              onOpenTrackMenu={setActionModalTrack}
-              registerBackHandler={registerSubViewBack}
-            />
+            <Suspense fallback={<div className="py-16 text-center text-xs text-white/50">Loading Explore...</div>}>
+              <YtMusicView
+                currentTrackId={currentTrack?.id ?? null}
+                favoriteIds={favoriteIds}
+                followedArtists={followedArtists}
+                settings={settings}
+                onPlayOnlineTrack={handlePlayOnlineTrack}
+                onShuffleOnlineTracks={handleShuffleOnlineTracks}
+                onAddOnlineTrackToQueue={handleAddOnlineTrackToQueue}
+                onToggleLike={handleToggleLike}
+                onToggleFollowArtist={handleToggleFollowArtist}
+                onOpenTrackMenu={setActionModalTrack}
+                registerBackHandler={registerSubViewBack}
+              />
+            </Suspense>
           )}
 
           {activeTab === 'search' && (
-            <SearchView
-              tracks={tracks}
-              tracksById={tracksById}
-              flowStats={flowStats}
-              playlists={playlists}
-              followedArtists={followedArtists}
-              settings={settings}
-              searchHistory={searchHistory}
-              onPlayTrack={(id, seekTo) => {
-                const t = tracksById[id];
-                if (t) recordSearchHistory(t);
-                handlePlayTrack(id, seekTo);
-              }}
-              onAddToQueue={handleAddToQueue}
-              onPlayOnlineTrack={(track, ctx, mode) => {
-                recordSearchHistory(track);
-                handlePlayOnlineTrack(track, ctx, mode);
-              }}
-              onShuffleOnlineTracks={handleShuffleOnlineTracks}
-              onAddOnlineTrackToQueue={handleAddOnlineTrackToQueue}
-              onAddTrackToPlaylist={handleAddTrackToPlaylist}
-              onAddOnlineTrackToPlaylist={handleAddOnlineTrackToPlaylist}
-              onCreatePlaylist={handleCreatePlaylist}
-              onToggleFollowArtist={handleToggleFollowArtist}
-              onOpenTrackMenu={setActionModalTrack}
-              onDownloadTrack={handleDownloadSong}
-              onRemoveSearchHistory={handleRemoveSearchHistory}
-              onClearSearchHistory={handleClearSearchHistory}
-              registerBackHandler={registerSubViewBack}
-              onBackToHome={() => navigateTab('home')}
-            />
+            <Suspense fallback={<div className="py-16 text-center text-xs text-white/50">Loading Search...</div>}>
+              <SearchView
+                tracks={tracks}
+                tracksById={tracksById}
+                flowStats={flowStats}
+                playlists={playlists}
+                followedArtists={followedArtists}
+                settings={settings}
+                searchHistory={searchHistory}
+                onPlayTrack={(id, seekTo) => {
+                  const t = tracksById[id];
+                  if (t) recordSearchHistory(t);
+                  handlePlayTrack(id, seekTo);
+                }}
+                onAddToQueue={handleAddToQueue}
+                onPlayOnlineTrack={(track, ctx, mode) => {
+                  recordSearchHistory(track);
+                  handlePlayOnlineTrack(track, ctx, mode);
+                }}
+                onShuffleOnlineTracks={handleShuffleOnlineTracks}
+                onAddOnlineTrackToQueue={handleAddOnlineTrackToQueue}
+                onAddTrackToPlaylist={handleAddTrackToPlaylist}
+                onAddOnlineTrackToPlaylist={handleAddOnlineTrackToPlaylist}
+                onCreatePlaylist={handleCreatePlaylist}
+                onToggleFollowArtist={handleToggleFollowArtist}
+                onOpenTrackMenu={setActionModalTrack}
+                onDownloadTrack={handleDownloadSong}
+                onRemoveSearchHistory={handleRemoveSearchHistory}
+                onClearSearchHistory={handleClearSearchHistory}
+                registerBackHandler={registerSubViewBack}
+                onBackToHome={() => navigateTab('home')}
+              />
+            </Suspense>
           )}
 
           {activeTab === 'library' && (
-            <LibraryView
-              tracks={tracks}
-              tracksById={tracksById}
-              playlists={playlists}
-              folders={folders}
-              favoriteIds={favoriteIds}
-              followedArtists={followedArtists}
-              currentTrackId={currentTrack?.id ?? null}
-              settings={settings}
-              isImporting={isImporting}
-              onImportFiles={handleImportFiles}
-              onPlayTrackList={handlePlayTrackList}
-              onAddToQueue={handleAddToQueue}
-              onToggleLike={handleToggleLike}
-              onToggleFollowArtist={handleToggleFollowArtist}
-              onPlayFollowedArtist={handlePlayFollowedArtist}
-              onDeleteImportedTrack={handleDeleteImportedTrack}
-              onCreatePlaylist={handleCreatePlaylist}
-              onRenamePlaylist={handleRenamePlaylist}
-              onDeletePlaylist={handleDeletePlaylist}
-              onAddTrackToPlaylist={handleAddTrackToPlaylist}
-              onRemoveTrackFromPlaylist={handleRemoveTrackFromPlaylist}
-              onCreateFolder={handleCreateFolder}
-              onDeleteFolder={handleDeleteFolder}
-              onAddTrackToFolder={handleAddTrackToFolder}
-              registerBackHandler={registerSubViewBack}
-            />
+            <Suspense fallback={<div className="py-16 text-center text-xs text-white/50">Loading Library...</div>}>
+              <LibraryView
+                tracks={tracks}
+                tracksById={tracksById}
+                playlists={playlists}
+                folders={folders}
+                favoriteIds={favoriteIds}
+                followedArtists={followedArtists}
+                currentTrackId={currentTrack?.id ?? null}
+                settings={settings}
+                isImporting={isImporting}
+                onImportFiles={handleImportFiles}
+                onPlayTrackList={handlePlayTrackList}
+                onAddToQueue={handleAddToQueue}
+                onToggleLike={handleToggleLike}
+                onToggleFollowArtist={handleToggleFollowArtist}
+                onPlayFollowedArtist={handlePlayFollowedArtist}
+                onDeleteImportedTrack={handleDeleteImportedTrack}
+                onCreatePlaylist={handleCreatePlaylist}
+                onRenamePlaylist={handleRenamePlaylist}
+                onDeletePlaylist={handleDeletePlaylist}
+                onAddTrackToPlaylist={handleAddTrackToPlaylist}
+                onRemoveTrackFromPlaylist={handleRemoveTrackFromPlaylist}
+                onCreateFolder={handleCreateFolder}
+                onDeleteFolder={handleDeleteFolder}
+                onAddTrackToFolder={handleAddTrackToFolder}
+                registerBackHandler={registerSubViewBack}
+              />
+            </Suspense>
           )}
 
           {activeTab === 'classipod' && (
-            <ClassipodView
-              tracks={tracks}
-              playlists={playlists}
-              favoriteIds={favoriteIds}
-              currentTrack={currentTrack}
-              isPlaying={isPlaying}
-              currentTime={currentTime}
-              duration={duration}
-              settings={settings}
-              onPlayTrackList={handlePlayTrackList}
-              onStartFlow={handleStartFlow}
-              onTogglePlay={handleTogglePlay}
-              onPrev={handlePrev}
-              onNext={() => advanceNext(settings.automixEnabled, true)}
-              onSeek={handleSeekTrack}
-              onUpdateSettings={updateSettings}
-            />
+            <Suspense fallback={<div className="py-16 text-center text-xs text-white/50">Loading ClassiPod...</div>}>
+              <ClassipodView
+                tracks={tracks}
+                playlists={playlists}
+                favoriteIds={favoriteIds}
+                currentTrack={currentTrack}
+                isPlaying={isPlaying}
+                currentTime={currentTime}
+                duration={duration}
+                settings={settings}
+                onPlayTrackList={handlePlayTrackList}
+                onStartFlow={handleStartFlow}
+                onTogglePlay={handleTogglePlay}
+                onPrev={handlePrev}
+                onNext={() => advanceNext(settings.automixEnabled, true)}
+                onSeek={handleSeekTrack}
+                onUpdateSettings={updateSettings}
+              />
+            </Suspense>
           )}
         </div>
       </main>
@@ -3973,76 +4119,85 @@ export function App() {
       </div>
 
       {/* Full-Bleed Morphing Now Playing Overlay */}
-      <NowPlayingOverlay
-        isOpen={nowPlayingOpen}
-        onClose={handleCloseNowPlaying}
-        track={currentTrack}
-        tracksById={tracksById}
-        queueIds={queueIds}
-        currentIndex={currentIndex}
-        flowActive={flowActive}
-        isPlaying={isPlaying}
-        isBuffering={isBuffering}
-        currentTime={currentTime}
-        duration={duration}
-        isLiked={currentTrack ? favoriteIds.includes(currentTrack.id) : false}
-        settings={settings}
-        onTogglePlay={handleTogglePlay}
-        onPrev={handlePrev}
-        onNext={handleNextTrack}
-        onSeek={handleSeekTrack}
-        onToggleLike={handleToggleLike}
-        onBanTrack={handleBanTrack}
-        onUpdateSettings={updateSettings}
-        onCycleSing={handleCycleSing}
-        onOpenDsp={handleOpenDspDrawer}
-        onOpenTelemetry={handleOpenTelemetryModal}
-        onAttachLrcFile={handleAttachLrcFile}
-        onPlayAtIndex={handlePlayAtIndex}
-        onReorderQueue={handleReorderQueue}
-        onRemoveAtIndex={handleRemoveQueueIndex}
-        onClearUpcoming={handleClearUpcoming}
-        onShuffleUpcoming={handleShuffleUpcoming}
-        onSaveQueue={handleSaveQueueAsPlaylist}
-        onDownloadUpcoming={handleDownloadUpcoming}
-        onToggleShuffle={handleToggleShuffle}
-        smartShuffleLoading={smartShuffleLoading}
-        onRefreshSmartShuffle={handleRefreshSmartShuffle}
-        onOpenSleepTimer={handleOpenSleepModal}
-        sleepTimerActive={sleepDeadlineMs !== null || sleepAfterTrack}
-        onShareTrack={handleShareTrack}
-        onStartRadio={handleStartSongRadio}
-        onDownloadTrack={handleDownloadSong}
-        onNotify={showToast}
-        lyricsLoading={lyricsLoading}
-        onRetryFetchLyrics={handleRetryFetchLyrics}
-      />
+      <Suspense fallback={null}>
+        <NowPlayingOverlay
+          isOpen={nowPlayingOpen}
+          onClose={handleCloseNowPlaying}
+          track={currentTrack}
+          tracksById={tracksById}
+          queueIds={queueIds}
+          currentIndex={currentIndex}
+          flowActive={flowActive}
+          isPlaying={isPlaying}
+          isBuffering={isBuffering}
+          currentTime={currentTime}
+          duration={duration}
+          isLiked={currentTrack ? favoriteIds.includes(currentTrack.id) : false}
+          settings={settings}
+          onTogglePlay={handleTogglePlay}
+          onPrev={handlePrev}
+          onNext={handleNextTrack}
+          onSeek={handleSeekTrack}
+          onToggleLike={handleToggleLike}
+          onBanTrack={handleBanTrack}
+          onUpdateSettings={updateSettings}
+          onCycleSing={handleCycleSing}
+          onOpenDsp={handleOpenDspDrawer}
+          onOpenTelemetry={handleOpenTelemetryModal}
+          onAttachLrcFile={handleAttachLrcFile}
+          onPlayAtIndex={handlePlayAtIndex}
+          onReorderQueue={handleReorderQueue}
+          onRemoveAtIndex={handleRemoveQueueIndex}
+          onClearUpcoming={handleClearUpcoming}
+          onShuffleUpcoming={handleShuffleUpcoming}
+          onSaveQueue={handleSaveQueueAsPlaylist}
+          onDownloadUpcoming={handleDownloadUpcoming}
+          onToggleShuffle={handleToggleShuffle}
+          smartShuffleLoading={smartShuffleLoading}
+          onRefreshSmartShuffle={handleRefreshSmartShuffle}
+          onOpenSleepTimer={handleOpenSleepModal}
+          sleepTimerActive={sleepDeadlineMs !== null || sleepAfterTrack}
+          onShareTrack={handleShareTrack}
+          onStartRadio={handleStartSongRadio}
+          onDownloadTrack={handleDownloadSong}
+          onSaveOffline={handleSaveTrackOffline}
+          onRemoveOffline={handleRemoveOfflineTrack}
+          isSavingOffline={currentTrack ? Boolean(savingOfflineIds[currentTrack.id]) : false}
+          autoplaySimilar={settings.autoplaySimilar}
+          onToggleAutoplaySimilar={() => updateSettings({ autoplaySimilar: !settings.autoplaySimilar })}
+          onNotify={showToast}
+          lyricsLoading={lyricsLoading}
+          onRetryFetchLyrics={handleRetryFetchLyrics}
+        />
+      </Suspense>
 
       {/* Required first-run local profile setup and self-service profile editor */}
       {profileModalOpen && (
-        <WelcomeLoginPage
-          key={`${profileEditorMode}:${profileEditingProfile?.id ?? profileEditingProfile?.name ?? 'new'}`}
-          initialProfile={profileEditingProfile}
-          initialName={profileEditingProfile?.name ?? ''}
-          initialAccent={profileEditingProfile?.accentColor ?? settings.manualInk.accent}
-          initialGlassStyle={profileEditingProfile?.glassStyle ?? settings.glassStyle}
-          initialAudioQuality={profileEditingProfile?.audioQuality ?? settings.audioQuality}
-          initialDataMode={profileEditingProfile?.dataNetworkMode ?? settings.dataNetworkMode}
-          initialInkMode={profileEditingProfile?.inkMode ?? settings.inkMode}
-          initialFavoriteArtists={profileEditingProfile?.favoriteArtists ?? settings.favoriteArtists}
-          previewTrack={currentTrack}
-          profileMode={profileEditorMode}
-          required={profileSetupRequired}
-          onComplete={handleSaveUserProfile}
-          onCancel={
-            profileSetupRequired
-              ? undefined
-              : () => {
-                  setProfileModalOpen(false);
-                  setProfileEditingProfile(null);
-                }
-          }
-        />
+        <Suspense fallback={null}>
+          <WelcomeLoginPage
+            key={`${profileEditorMode}:${profileEditingProfile?.id ?? profileEditingProfile?.name ?? 'new'}`}
+            initialProfile={profileEditingProfile}
+            initialName={profileEditingProfile?.name ?? ''}
+            initialAccent={profileEditingProfile?.accentColor ?? settings.manualInk.accent}
+            initialGlassStyle={profileEditingProfile?.glassStyle ?? settings.glassStyle}
+            initialAudioQuality={profileEditingProfile?.audioQuality ?? settings.audioQuality}
+            initialDataMode={profileEditingProfile?.dataNetworkMode ?? settings.dataNetworkMode}
+            initialInkMode={profileEditingProfile?.inkMode ?? settings.inkMode}
+            initialFavoriteArtists={profileEditingProfile?.favoriteArtists ?? settings.favoriteArtists}
+            previewTrack={currentTrack}
+            profileMode={profileEditorMode}
+            required={profileSetupRequired}
+            onComplete={handleSaveUserProfile}
+            onCancel={
+              profileSetupRequired
+                ? undefined
+                : () => {
+                    setProfileModalOpen(false);
+                    setProfileEditingProfile(null);
+                  }
+            }
+          />
+        </Suspense>
       )}
 
       {/* Up Next Queue Slide-Over Drawer */}
@@ -4059,114 +4214,128 @@ export function App() {
             }`}
             onClick={(e) => e.stopPropagation()}
           >
-            <QueuePanel
-              tracksById={tracksById}
-              queueIds={queueIds}
-              currentIndex={currentIndex}
-              flowActive={flowActive}
-              smartShuffleEnabled={settings.shuffleEnabled && settings.smartShuffleEnabled}
-              smartShuffleLoading={smartShuffleLoading}
-              onRefreshSmartShuffle={() => {
-                if (currentTrack) void weaveSmartShuffleForTrack(currentTrack, true);
-              }}
-              onPlayAtIndex={(idx) => void playAtQueueIndex(idx, false)}
-              onReorderQueue={handleReorderQueue}
-              onRemoveAtIndex={handleRemoveQueueIndex}
-              onClearUpcoming={handleClearUpcoming}
-              onShuffleUpcoming={handleShuffleUpcoming}
-              onSaveQueue={handleSaveQueueAsPlaylist}
-              onDownloadUpcoming={handleDownloadUpcoming}
-              onClose={() => setQueueDrawerOpen(false)}
-              isLight={isLight}
-            />
+            <Suspense fallback={null}>
+              <QueuePanel
+                tracksById={tracksById}
+                queueIds={queueIds}
+                currentIndex={currentIndex}
+                flowActive={flowActive}
+                smartShuffleEnabled={settings.shuffleEnabled && settings.smartShuffleEnabled}
+                smartShuffleLoading={smartShuffleLoading}
+                autoplaySimilar={settings.autoplaySimilar}
+                onToggleAutoplaySimilar={() => updateSettings({ autoplaySimilar: !settings.autoplaySimilar })}
+                onRefreshSmartShuffle={() => {
+                  if (currentTrack) void weaveSmartShuffleForTrack(currentTrack, true);
+                }}
+                onPlayAtIndex={(idx) => void playAtQueueIndex(idx, false)}
+                onReorderQueue={handleReorderQueue}
+                onRemoveAtIndex={handleRemoveQueueIndex}
+                onClearUpcoming={handleClearUpcoming}
+                onShuffleUpcoming={handleShuffleUpcoming}
+                onSaveQueue={handleSaveQueueAsPlaylist}
+                onDownloadUpcoming={handleDownloadUpcoming}
+                onClose={() => setQueueDrawerOpen(false)}
+                isLight={isLight}
+              />
+            </Suspense>
           </div>
         </div>
       )}
 
       {/* Audio DSP Pipeline Drawer */}
-      <AudioPipelineDrawer
-        isOpen={dspDrawerOpen}
-        onClose={() => setDspDrawerOpen(false)}
-        settings={settings}
-        isPlaying={isPlaying}
-        onUpdateSettings={updateSettings}
-        onOpenTelemetry={() => setTelemetryOpen(true)}
-        onTestCrossfadeNow={() => advanceNext(true, true)}
-        hasNextTrack={hasNextTrack}
-      />
+      <Suspense fallback={null}>
+        <AudioPipelineDrawer
+          isOpen={dspDrawerOpen}
+          onClose={() => setDspDrawerOpen(false)}
+          settings={settings}
+          isPlaying={isPlaying}
+          onUpdateSettings={updateSettings}
+          onOpenTelemetry={() => setTelemetryOpen(true)}
+          onTestCrossfadeNow={() => advanceNext(true, true)}
+          hasNextTrack={hasNextTrack}
+        />
+      </Suspense>
 
       {/* Customisation Hub Drawer */}
-      <CustomisationDrawer
-        isOpen={customDrawerOpen}
-        onClose={() => setCustomDrawerOpen(false)}
-        settings={settings}
-        autoInkPalette={autoInkPalette}
-        onUpdateSettings={updateSettings}
-        onExportBackup={handleExportBackup}
-        onImportBackup={handleImportBackup}
-      />
+      <Suspense fallback={null}>
+        <CustomisationDrawer
+          isOpen={customDrawerOpen}
+          onClose={() => setCustomDrawerOpen(false)}
+          settings={settings}
+          autoInkPalette={autoInkPalette}
+          onUpdateSettings={updateSettings}
+          onExportBackup={handleExportBackup}
+          onImportBackup={handleImportBackup}
+        />
+      </Suspense>
 
       {/* Full Settings Page */}
-      <SettingsPage
-        isOpen={settingsOpen}
-        settings={settings}
-        userName={userProfile?.name}
-        onClose={() => setSettingsOpen(false)}
-        onOpenPassStudio={() => {
-          setSettingsOpen(false);
-         openEditLocalProfile(userProfile);
-        }}
-        onOpenPlaybackDsp={() => {
-          setSettingsOpen(false);
-          setDspDrawerOpen(true);
-        }}
-        onOpenAppearance={() => {
-          setSettingsOpen(false);
-          setCustomDrawerOpen(true);
-        }}
-        onOpenSleepTimer={() => {
-          setSettingsOpen(false);
-          setSleepModalOpen(true);
-        }}
-        onOpenTelemetry={() => {
-          setSettingsOpen(false);
-          setTelemetryOpen(true);
-        }}
-        onUpdateSettings={updateSettings}
-      />
+      <Suspense fallback={null}>
+        <SettingsPage
+          isOpen={settingsOpen}
+          settings={settings}
+          userName={userProfile?.name}
+          onClose={() => setSettingsOpen(false)}
+          onOpenPassStudio={() => {
+            setSettingsOpen(false);
+            openEditLocalProfile(userProfile);
+          }}
+          onOpenPlaybackDsp={() => {
+            setSettingsOpen(false);
+            setDspDrawerOpen(true);
+          }}
+          onOpenAppearance={() => {
+            setSettingsOpen(false);
+            setCustomDrawerOpen(true);
+          }}
+          onOpenSleepTimer={() => {
+            setSettingsOpen(false);
+            setSleepModalOpen(true);
+          }}
+          onOpenTelemetry={() => {
+            setSettingsOpen(false);
+            setTelemetryOpen(true);
+          }}
+          onUpdateSettings={updateSettings}
+        />
+      </Suspense>
 
       {/* Sleep Timer Modal */}
-      <SleepTimerModal
-        isOpen={sleepModalOpen}
-        onClose={() => setSleepModalOpen(false)}
-        deadlineMs={sleepDeadlineMs}
-        remainingSeconds={sleepRemainingSec}
-        afterCurrentTrack={sleepAfterTrack}
-        onStartMinutes={(mins) => {
-          setSleepAfterTrack(false);
-          setSleepDeadlineMs(Date.now() + mins * 60_000);
-          showToast(`Sleep timer set for ${mins} minutes`);
-        }}
-        onStartAfterTrack={() => {
-          setSleepDeadlineMs(null);
-          setSleepAfterTrack(true);
-          showToast('Playback will pause after the current track ends');
-        }}
-        onCancel={() => {
-          setSleepDeadlineMs(null);
-          setSleepAfterTrack(false);
-          showToast('Sleep timer cancelled');
-        }}
-      />
+      <Suspense fallback={null}>
+        <SleepTimerModal
+          isOpen={sleepModalOpen}
+          onClose={() => setSleepModalOpen(false)}
+          deadlineMs={sleepDeadlineMs}
+          remainingSeconds={sleepRemainingSec}
+          afterCurrentTrack={sleepAfterTrack}
+          onStartMinutes={(mins) => {
+            setSleepAfterTrack(false);
+            setSleepDeadlineMs(Date.now() + mins * 60_000);
+            showToast(`Sleep timer set for ${mins} minutes`);
+          }}
+          onStartAfterTrack={() => {
+            setSleepDeadlineMs(null);
+            setSleepAfterTrack(true);
+            showToast('Playback will pause after the current track ends');
+          }}
+          onCancel={() => {
+            setSleepDeadlineMs(null);
+            setSleepAfterTrack(false);
+            showToast('Sleep timer cancelled');
+          }}
+        />
+      </Suspense>
 
       {/* Signal Path & Bitrate Telemetry Modal */}
-      <SignalTelemetryModal
-        isOpen={telemetryOpen}
-        onClose={() => setTelemetryOpen(false)}
-        currentTrack={currentTrack}
-        automixEnabled={settings.automixEnabled}
-        automixDuration={settings.automixDuration}
-      />
+      <Suspense fallback={null}>
+        <SignalTelemetryModal
+          isOpen={telemetryOpen}
+          onClose={() => setTelemetryOpen(false)}
+          currentTrack={currentTrack}
+          automixEnabled={settings.automixEnabled}
+          automixDuration={settings.automixDuration}
+        />
+      </Suspense>
 
       {/* Persistent Hidden Background YouTube Audio Engine (Pre-initialized on boot, zero visible video box) */}
       <HiddenYtAudioEngine
@@ -4243,15 +4412,27 @@ export function App() {
         onAddToPlaylist={handleAddOnlineTrackToPlaylist}
         onCreatePlaylistAndAdd={handleCreatePlaylistAndAddTrack}
         onDownloadTrack={handleDownloadSong}
+        onSaveOffline={handleSaveTrackOffline}
+        onRemoveOffline={handleRemoveOfflineTrack}
+        isSavedOffline={
+          actionModalTrack
+            ? Boolean((tracksById[actionModalTrack.id] ?? actionModalTrack).cachedOffline)
+            : false
+        }
+        isSavingOffline={
+          actionModalTrack ? Boolean(savingOfflineIds[actionModalTrack.id]) : false
+        }
       />
 
-      <DownloadManagerModal
-        isOpen={downloadManagerOpen}
-        jobs={downloadJobs}
-        onClose={() => setDownloadManagerOpen(false)}
-        onClear={() => setDownloadJobs([])}
-        onCancel={handleCancelDownloadBatch}
-      />
+      <Suspense fallback={null}>
+        <DownloadManagerModal
+          isOpen={downloadManagerOpen}
+          jobs={downloadJobs}
+          onClose={() => setDownloadManagerOpen(false)}
+          onClear={() => setDownloadJobs([])}
+          onCancel={handleCancelDownloadBatch}
+        />
+      </Suspense>
 
     </div>
   );

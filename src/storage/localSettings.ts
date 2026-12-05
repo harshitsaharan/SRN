@@ -84,6 +84,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   repeatMode: 'all',
   shuffleEnabled: true,
   smartShuffleEnabled: true,
+  autoplaySimilar: true,
   clickWheelSound: true,
   aiStrictMode: false,
   listenBrainzToken: '',
@@ -120,6 +121,10 @@ export function loadSettings(): AppSettings {
     ...DEFAULT_SETTINGS,
     ...parsed,
     smartShuffleEnabled: migratedSmartShuffle ?? DEFAULT_SETTINGS.smartShuffleEnabled,
+    autoplaySimilar:
+      typeof parsed.autoplaySimilar === 'boolean'
+        ? parsed.autoplaySimilar
+        : DEFAULT_SETTINGS.autoplaySimilar,
     manualInk: {
       ...DEFAULT_SETTINGS.manualInk,
       ...(parsed.manualInk ?? {}),
