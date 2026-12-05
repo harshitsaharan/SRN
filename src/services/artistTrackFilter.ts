@@ -3,11 +3,10 @@ import type { Track } from '../types/music';
 const blockedTitlePatterns = [
   /\breactions?\b/i,
   /\breacting to\b/i,
-  /\breview\b/i,
-  /\bbreakdown\b/i,
+  /\b(?:album|song|track|music|honest|full)\s+review\b/i,
+  /\b(?:song|lyric|beat)\s+breakdown\b/i,
   /\bpodcast\b/i,
   /\binterview\b/i,
-  /\bconcert\b/i,
   /\blive\s+(?:at|from|in|on|concert|performance|session|tour|unplugged)\b|\(live\)|\[live\]/i,
   /\bmash[\s-]?up\b/i,
   /\bkaraoke\b/i,
@@ -40,7 +39,12 @@ const fanChannelPatterns = [
   /\bsongs?\s*collection\b/i,
   /\blyrical\s*world\b/i,
   /\b8d\s*audio\b/i,
+  /\bmusic\s*hub\b/i,
+  /\bstatus\s*world\b/i,
 ];
+
+const OFFICIAL_LABEL_PATTERN =
+  /\b(?:records|music|entertainment|studios|films|t-?series|yrf|zee|sony|universal|warner|atlantic|republic|interscope|def\s*jam|columbia|rca|capitol|polydor|island|virgin|bmg|emi|speed\s*records|white\s*hill|desi\s*melodies|geet\s*mp3|jass\s*records|saregama|tips)\b/i;
 
 export function cleanYoutubeChannelName(raw: string): string {
   return raw
@@ -52,22 +56,43 @@ export function cleanYoutubeChannelName(raw: string): string {
 function normalizeArtist(value: string): string {
   return value
     .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
     .toLocaleLowerCase()
+    .replace(/!/g, 'i')
+    .replace(/\$/g, 's')
     .replace(/(?:topic|vevo|official)$/i, '')
     .replace(/\b(topic|vevo|official|music channel|music)\b/g, ' ')
-    .replace(/[^a-z0-9\u0900-\u097f\u0a00-\u0a7f\uac00-\ud7af]+/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim()
     .replace(/\s+/g, ' ');
 }
 
-function hasPrimaryArtistCredit(trackArtist: string, queriedArtist: string): boolean {
+function hasPrimaryArtistCredit(track: Track, queriedArtist: string): boolean {
   const expected = normalizeArtist(queriedArtist);
   if (!expected) return false;
-  const credits = trackArtist
+
+  const credits = track.artist
     .split(/\s*(?:,|;|&|\bfeat(?:uring)?\.?\b|\bft\.?\b|\bwith\b|\bx\b)\s*/i)
     .map(normalizeArtist)
     .filter(Boolean);
-  return credits.some((credit) => credit === expected);
+
+  if (credits.some((credit) => credit === expected)) {
+    return true;
+  }
+
+  // Allow official record label uploads where the artist is credited in "Artist - Track Title"
+  if (OFFICIAL_LABEL_PATTERN.test(track.artist)) {
+    const titlePrefix = track.title.split(/\s[-–—|:]\s/)[0] || '';
+    const prefixCredits = titlePrefix
+      .split(/\s*(?:,|;|&|\bfeat(?:uring)?\.?\b|\bft\.?\b|\bx\b)\s*/i)
+      .map(normalizeArtist)
+      .filter(Boolean);
+    if (prefixCredits.some((credit) => credit === expected)) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 export function isCompilationOrJunkVideo(
@@ -100,16 +125,15 @@ export function isCompilationOrJunkVideo(
   if (!wantsChillOrEdit && altEditPatterns.test(title)) return true;
 
   if (artist && fanChannelPatterns.some((pattern) => pattern.test(artist))) {
-    const normArtist = normalizeArtist(artist);
-    const normQuery = normalizeArtist(query);
-    if (!normQuery || !normArtist.includes(normQuery)) return true;
+    return true;
   }
   return false;
 }
 
 export function isOfficialArtistTrack(track: Track, queriedArtist: string): boolean {
-  if (!hasPrimaryArtistCredit(track.artist, queriedArtist)) return false;
+  if (!hasPrimaryArtistCredit(track, queriedArtist)) return false;
   if (!Number.isFinite(track.duration) || track.duration < 0 || track.duration > 600) return false;
+  if (track.duration > 0 && track.duration < 38) return false;
   if (blockedTitlePatterns.some((pattern) => pattern.test(track.title))) return false;
   if (compilationTitlePatterns.some((pattern) => pattern.test(track.title))) return false;
   if (altEditPatterns.test(track.title)) return false;
