@@ -102,12 +102,26 @@ function attachSrnMiddlewares(middlewares: Connect.Server) {
             if (!v?.videoId) continue;
             const title =
               v.title?.runs?.map((r: { text?: string }) => r.text || '').join('') || q;
-            const artist =
+            const rawArtist =
               v.ownerText?.runs?.map((r: { text?: string }) => r.text || '').join('') ||
               'YouTube Music';
+            const artist = rawArtist.replace(/\s*-\s*Topic$/i, '').trim() || 'YouTube Music';
             const lengthText = v.lengthText?.simpleText;
+            if (!lengthText) continue;
             const duration = parseDurationText(lengthText);
-            if (duration < 45) continue;
+            const wantsLongOrMix =
+              /(?:mix|jukebox|playlist|compilation|top\s*\d+|best\s+of|full\s+album|hour|slowed|reverb|karaoke|live|concert)/i.test(
+                q
+              );
+            if (duration < 45 || (!wantsLongOrMix && duration > 540)) continue;
+            if (
+              !wantsLongOrMix &&
+              /\b(?:top\s*\d+|best\s+of|(?:all|full)\s+songs?|full\s+album|jukebox|compilation|non[\s-]?stop|megamix|playlist|\d+\s*(?:hr|hours?|mins?|minutes?)|slowed|reverb|nightcore|8d\s*audio|karaoke|cover\s+version|reactions?|reacting\s+to|podcast|interview|concert|live)\b/i.test(
+                title
+              )
+            ) {
+              continue;
+            }
             const thumbs = v.thumbnail?.thumbnails || [];
             const thumbnail =
               thumbs[thumbs.length - 1]?.url ||
