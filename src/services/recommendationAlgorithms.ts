@@ -3,15 +3,37 @@ import type { PlaybackEvent, Track } from '../types/music';
 type RandomSource = () => number;
 
 const normalize = (value?: string) => (value ?? '').trim().toLocaleLowerCase();
+
 const primaryArtistName = (artist?: string) =>
   (artist ?? '')
-    .split(/[,&|•]|\bfeat\.?\b|\bft\.?\b/i)[0]
-    .replace(/\b(official|vevo|topic|music)\b/gi, '')
+    .split(/[,&|•]|\bfeat\.?\b|\bft\.?\b|\bx\b/i)[0]
+    .replace(/\b(official|vevo|topic|music|records|label)\b/gi, '')
+    .replace(/\s+/g, ' ')
     .trim();
+
 const primaryArtistKey = (track: Track) =>
-  normalize(primaryArtistName(track.artist)) || normalize(track.artistId || track.artist) || `track:${track.id}`;
+  normalize(primaryArtistName(track.artist)) ||
+  normalize(track.artistId || track.artist) ||
+  `track:${track.id}`;
+
 const artistKey = (track: Track) => primaryArtistKey(track);
-const albumKey = (track: Track) => normalize(track.albumId || track.album);
+
+const GENERIC_ALBUMS = new Set(['', 'single', 'unknown', 'online stream', 'global music catalog', 'worldwide']);
+
+const albumKey = (track: Track) => {
+  const key = normalize(track.albumId || track.album);
+  return GENERIC_ALBUMS.has(key) ? '' : key;
+};
+
+const trackContentFingerprint = (track: Track): string => {
+  const cleanTitle = normalize(track.title)
+    .replace(/\(.*?\)|\[.*?\]/g, '')
+    .replace(/[^\p{L}\p{N}\s]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const artist = primaryArtistKey(track);
+  return cleanTitle && artist ? `${cleanTitle}::${artist}` : track.id;
+};
 
 const KNOWN_LANGUAGE_HINTS = [
   'punjabi',
@@ -41,10 +63,7 @@ function normalizedLanguage(track: Track): string {
   if (raw && raw !== 'unknown' && raw !== 'instrumental') {
     return raw === 'kpop' ? 'korean' : raw;
   }
-  const tokens = [
-    ...(track.genres ?? []),
-    track.genre ?? '',
-  ]
+  const tokens = [...(track.genres ?? []), track.genre ?? '']
     .map(normalize)
     .filter(Boolean);
   for (const token of tokens) {
@@ -104,22 +123,26 @@ export function smartShuffle(
     let bestScore = Number.POSITIVE_INFINITY;
     const availableGroups = [...remaining.entries()].filter(([, group]) => group.length > 0);
     const previousArtist = previous ? artistKey(previous) : '';
+    const previousAlbum = previous ? albumKey(previous) : '';
     const otherArtistAvailable = availableGroups.some(([artist]) => artist !== previousArtist);
     const artistCandidates = otherArtistAvailable
       ? availableGroups.filter(([artist]) => artist !== previousArtist)
       : availableGroups;
     const otherAlbumAvailable =
-      previous !== undefined &&
-      artistCandidates.some(([, group]) => albumKey(group[0]) !== albumKey(previous));
+      Boolean(previousAlbum) &&
+      artistCandidates.some(([, group]) => albumKey(group[0]) !== previousAlbum);
 
     for (const [artist, group] of artistCandidates) {
       const candidate = group[0];
+      const candidateAlbum = albumKey(candidate);
       const targets = targetPositions.get(artist) ?? [];
       const targetIndex = (artistCounts.get(artist) ?? group.length) - group.length;
       const target = targets[targetIndex] ?? position;
-      const artistPenalty = previous && artistKey(previous) === artist ? 1_000 : 0;
+      const artistPenalty = previousArtist && previousArtist === artist ? 1_000 : 0;
       const albumPenalty =
-        otherAlbumAvailable && previous && albumKey(previous) === albumKey(candidate) ? 1_000 : 0;
+        otherAlbumAvailable && previousAlbum && candidateAlbum && previousAlbum === candidateAlbum
+          ? 1_000
+          : 0;
       const recentPenalty = recent.has(candidate.id) ? tracks.length * 0.75 : 0;
       const score = Math.abs(position - target) + artistPenalty + albumPenalty + recentPenalty;
       if (score < bestScore) {
@@ -198,39 +221,60 @@ export function recommendCandidates(
   historyTracks: Track[] = candidates
 ): Track[] {
   if (limit <= 0) return [];
-  const excluded = new Set([seed.id, ...excludeTrackIds]);
+  const excludedIds = new Set([seed.id, ...excludeTrackIds]);
+  const excludedFingerprints = new Set<string>([trackContentFingerprint(seed)]);
+  const historyById = new Map(historyTracks.map((track) => [track.id, track]));
+
+  for (const id of excludeTrackIds) {
+    const histTrack = historyById.get(id);
+    if (histTrack) excludedFingerprints.add(trackContentFingerprint(histTrack));
+  }
+
   const recentSkips = new Set(
     events
       .filter((event) => event.event_type === 'skip_early' && event.created_at >= now - 7 * 86400000)
       .map((event) => event.track_id)
   );
-  const filtered = candidates.filter(
-    (track, index) =>
-      !excluded.has(track.id) &&
-      !recentSkips.has(track.id) &&
-      candidates.findIndex((other) => other.id === track.id) === index
-  );
+
+  const seenIds = new Set<string>();
+  const seenFingerprints = new Set<string>();
+  const filtered: Track[] = [];
+  for (const track of candidates) {
+    if (excludedIds.has(track.id) || recentSkips.has(track.id) || seenIds.has(track.id)) {
+      continue;
+    }
+    const fingerprint = trackContentFingerprint(track);
+    if (excludedFingerprints.has(fingerprint) || seenFingerprints.has(fingerprint)) {
+      continue;
+    }
+    seenIds.add(track.id);
+    seenFingerprints.add(fingerprint);
+    filtered.push(track);
+  }
   if (filtered.length === 0) return [];
 
-  const affinityEvents = events.filter(
-    (event) => event.event_type === 'like' || event.event_type === 'play_completed'
-  );
-  const skippedEvents = events.filter((event) => event.event_type === 'skip_early');
-  const likedTracks = new Set(
-    affinityEvents.filter((event) => event.event_type === 'like').map((event) => event.track_id)
-  );
-  const completedTracks = new Set(
-    affinityEvents.filter((event) => event.event_type === 'play_completed').map((event) => event.track_id)
-  );
+  // Resolve chronological like/unlike state so unliked tracks don't keep positive affinity
+  const chronologicalEvents = [...events].sort((a, b) => a.created_at - b.created_at);
+  const likedTracks = new Set<string>();
+  const completedTracks = new Set<string>();
   const localPlayCounts = new Map<string, number>();
-  for (const event of events) {
-    if (event.event_type === 'play_start') {
+
+  for (const event of chronologicalEvents) {
+    const eventType = String(event.event_type);
+    if (eventType === 'like') {
+      likedTracks.add(event.track_id);
+    } else if (eventType === 'unlike' || eventType === 'dislike') {
+      likedTracks.delete(event.track_id);
+    } else if (eventType === 'play_completed') {
+      completedTracks.add(event.track_id);
+    } else if (eventType === 'play_start') {
       localPlayCounts.set(event.track_id, (localPlayCounts.get(event.track_id) ?? 0) + 1);
     }
   }
-  const historyById = new Map(historyTracks.map((track) => [track.id, track]));
+
+  const skippedEvents = chronologicalEvents.filter((event) => event.event_type === 'skip_early');
   const playedArtists = new Set(
-    events
+    chronologicalEvents
       .map((event) => historyById.get(event.track_id))
       .filter((track): track is Track => Boolean(track))
       .map(artistKey)
@@ -239,6 +283,7 @@ export function recommendCandidates(
   const genreAffinity = new Map<string, number>();
   const artistSkipCounts = new Map<string, number>();
   const genreSkipCounts = new Map<string, number>();
+
   for (const event of skippedEvents) {
     const historicalTrack = historyById.get(event.track_id);
     if (!historicalTrack) continue;
@@ -248,14 +293,24 @@ export function recommendCandidates(
       genreSkipCounts.set(genre, (genreSkipCounts.get(genre) ?? 0) + 1);
     }
   }
-  for (const event of affinityEvents) {
-    const historicalTrack = historyById.get(event.track_id);
+
+  for (const trackId of likedTracks) {
+    const historicalTrack = historyById.get(trackId);
     if (!historicalTrack) continue;
-    const weight = event.event_type === 'like' ? 1 : 0.6;
     const artist = artistKey(historicalTrack);
-    if (artist) artistAffinity.set(artist, Math.max(artistAffinity.get(artist) ?? 0, weight));
+    if (artist) artistAffinity.set(artist, Math.max(artistAffinity.get(artist) ?? 0, 1));
     for (const genre of stringSet(historicalTrack, 'genres')) {
-      genreAffinity.set(genre, Math.max(genreAffinity.get(genre) ?? 0, weight));
+      genreAffinity.set(genre, Math.max(genreAffinity.get(genre) ?? 0, 1));
+    }
+  }
+
+  for (const trackId of completedTracks) {
+    const historicalTrack = historyById.get(trackId);
+    if (!historicalTrack) continue;
+    const artist = artistKey(historicalTrack);
+    if (artist) artistAffinity.set(artist, Math.max(artistAffinity.get(artist) ?? 0, 0.6));
+    for (const genre of stringSet(historicalTrack, 'genres')) {
+      genreAffinity.set(genre, Math.max(genreAffinity.get(genre) ?? 0, 0.6));
     }
   }
 
@@ -269,13 +324,17 @@ export function recommendCandidates(
         (total, genre) => total + Math.min(genreSkipCounts.get(genre) ?? 0, 3) * 0.08,
         0
       );
-    const behavior = Math.max(0, Math.min(1,
-      (likedTracks.has(track.id) ? 0.75 : 0) +
-        (completedTracks.has(track.id) ? 0.55 : 0) +
-        (artistAffinity.get(artist) ?? 0) * 0.35 +
-        [...genres].reduce((total, genre) => total + (genreAffinity.get(genre) ?? 0) * 0.2, 0) -
-        skipPenalty
-    ));
+    const behavior = Math.max(
+      0,
+      Math.min(
+        1,
+        (likedTracks.has(track.id) ? 0.75 : 0) +
+          (completedTracks.has(track.id) ? 0.55 : 0) +
+          (artistAffinity.get(artist) ?? 0) * 0.35 +
+          [...genres].reduce((total, genre) => total + (genreAffinity.get(genre) ?? 0) * 0.2, 0) -
+          skipPenalty
+      )
+    );
     const exploration =
       (!playedArtists.has(artist) ? 0.65 : 0) +
       (artist && artist !== artistKey(seed) ? 0.2 : 0) +
@@ -283,7 +342,7 @@ export function recommendCandidates(
         Math.log1p(Math.max(0, track.playCount ?? 0) + (localPlayCounts.get(track.id) ?? 0)) / 12,
         0.15
       );
-    const coldStart = events.length < 5;
+    const coldStart = chronologicalEvents.length < 5;
     const score = coldStart
       ? content * 0.75 + Math.min(Math.log1p(Math.max(0, track.playCount ?? 0)) / 12, 0.25)
       : content * 0.45 + behavior * 0.35 + Math.min(1, exploration) * 0.2;
@@ -292,7 +351,9 @@ export function recommendCandidates(
 
   scored.sort((a, b) => b.score - a.score);
   const resultLength = Math.min(limit, filtered.length);
-  const explorationSlots = events.length < 5 ? 0 : Math.ceil(resultLength * 0.25);
+  const maxExplorationSlots = chronologicalEvents.length < 5 ? 0 : Math.ceil(resultLength * 0.25);
+  let usedExplorationSlots = 0;
+
   const exploratory = [...scored].sort((a, b) => b.exploration - a.exploration);
   const selected: Track[] = [];
   const selectedIds = new Set<string>();
@@ -302,11 +363,15 @@ export function recommendCandidates(
 
   for (let index = 0; index < resultLength; index++) {
     const isExplorationSlot =
-      explorationSlots > 0 && ((index + 1) % 4 === 0 || index === resultLength - 1);
+      usedExplorationSlots < maxExplorationSlots &&
+      ((index + 1) % 4 === 0 || index === resultLength - 1);
+    if (isExplorationSlot) usedExplorationSlots++;
+
     const primary = isExplorationSlot ? exploratory : scored;
     const secondary = isExplorationSlot ? scored : exploratory;
     const lastTrack = selected[selected.length - 1];
     const lastArtist = lastTrack ? artistKey(lastTrack) : '';
+
     const pick = (ordered: typeof scored) =>
       ordered.find(
         ({ track }) =>
@@ -318,6 +383,7 @@ export function recommendCandidates(
         ({ track }) => !selectedIds.has(track.id) && (!lastArtist || artistKey(track) !== lastArtist)
       ) ??
       ordered.find(({ track }) => !selectedIds.has(track.id));
+
     const picked = pick(primary) ?? pick(secondary);
     if (!picked) break;
     selected.push(picked.track);
