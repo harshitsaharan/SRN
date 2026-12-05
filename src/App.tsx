@@ -216,6 +216,34 @@ function normalizeTitleKey(title: string): string {
     .trim();
 }
 
+function hasNonLatinScript(text: string): boolean {
+  return /[^\u0000-\u024F\u1E00-\u1EFF\s0-9.,!?'"()\-–—&+/\\:;@#%*]+/.test(text);
+}
+
+function isEnglishSeedTrack(track: Track): boolean {
+  const sample = `${track.title} ${track.artist} ${track.genre ?? ''}`.trim();
+  if (!sample) return false;
+  if (hasNonLatinScript(sample)) return false;
+  const latinLetters = (sample.match(/[a-zA-Z]/g) || []).length;
+  return latinLetters >= 3;
+}
+
+function isCompatibleWithSeedLanguage(seed: Track, candidate: Track): boolean {
+  const candText = `${candidate.title} ${candidate.artist}`.trim();
+  if (!candText) return false;
+
+  if (isEnglishSeedTrack(seed)) {
+    // Reject non-Latin scripts (Devanagari, Gurmukhi, Arabic, CJK, etc.) when seed is English
+    if (hasNonLatinScript(candText)) return false;
+    const latinLetters = (candText.match(/[a-zA-Z]/g) || []).length;
+    if (latinLetters < 2) return false;
+  } else if (hasNonLatinScript(`${seed.title} ${seed.artist}`)) {
+    if (!hasNonLatinScript(candText)) return false;
+  }
+
+  return true;
+}
+
 const VIBE_GROUPS: Record<string, string[]> = {
   late_night_dark: [
     'night',
@@ -317,18 +345,23 @@ function getTrackVibeProfile(track: Track): { groups: Set<string>; keywords: Set
 
 function scoreTrackVibeFit(seed: Track, candidate: Track): number {
   let score = 0;
+
+  if (!isCompatibleWithSeedLanguage(seed, candidate)) {
+    return -100;
+  }
+
   const seedArtist = (extractPrimaryArtistName(seed.artist) || seed.artist || '').toLowerCase().trim();
   const candArtist = (extractPrimaryArtistName(candidate.artist) || candidate.artist || '').toLowerCase().trim();
 
   if (seedArtist && candArtist) {
-    if (seedArtist === candArtist) score += 40;
-    else if (candArtist.includes(seedArtist) || seedArtist.includes(candArtist)) score += 30;
+    if (seedArtist === candArtist) score += 45;
+    else if (candArtist.includes(seedArtist) || seedArtist.includes(candArtist)) score += 32;
   }
 
   const seedGenre = (seed.genre || '').toLowerCase().trim();
   const candGenre = (candidate.genre || '').toLowerCase().trim();
   if (seedGenre && candGenre) {
-    if (seedGenre === candGenre) score += 22;
+    if (seedGenre === candGenre) score += 24;
     else if (candGenre.includes(seedGenre) || seedGenre.includes(candGenre)) score += 14;
   }
 
@@ -343,14 +376,14 @@ function scoreTrackVibeFit(seed: Track, candidate: Track): number {
     (seedVibe.groups.has('chill_soft_acoustic') && candVibe.groups.has('upbeat_hype_energy')) ||
     (seedVibe.groups.has('upbeat_hype_energy') && candVibe.groups.has('chill_soft_acoustic'))
   ) {
-    score -= 22;
+    score -= 28;
   }
 
   const candTitle = (candidate.title || '').toLowerCase();
   const seedTitle = (seed.title || '').toLowerCase();
   for (const tag of ['remix', 'sped up', 'slowed', '8d', 'nightcore', 'karaoke', 'instrumental']) {
     if (candTitle.includes(tag) && !seedTitle.includes(tag)) {
-      score -= 12;
+      score -= 14;
     }
   }
 
@@ -362,10 +395,9 @@ function scoreTrackVibeFit(seed: Track, candidate: Track): number {
     }
   }
 
-  return score + Math.random() * 8;
+  return score + Math.random() * 6;
 }
 
-// Spotify-style shuffle: shuffles cleanly while keeping artist & song vibe cohesive
 function spotifyStyleShuffleIds(
   ids: readonly string[],
   tracksById: Record<string, Track>,
@@ -376,8 +408,13 @@ function spotifyStyleShuffleIds(
   const unknownIds = ids.filter((id) => !tracksById[id]);
   const seedTrack = seedTrackId ? tracksById[seedTrackId] : undefined;
 
+  const filteredKnownIds = seedTrack
+    ? knownIds.filter((id) => isCompatibleWithSeedLanguage(seedTrack, tracksById[id]))
+    : knownIds;
+  const effectiveIds = filteredKnownIds.length > 0 ? filteredKnownIds : knownIds;
+
   const base = smartShuffle(
-    knownIds.map((id) => tracksById[id]),
+    effectiveIds.map((id) => tracksById[id]),
     recentHistory,
     Math.random,
     seedTrack
@@ -387,15 +424,13 @@ function spotifyStyleShuffleIds(
     return [...base.map((t) => t.id), ...fisherYatesShuffle(unknownIds)];
   }
 
-  // Blend vibe-ranked tracks with organic randomness so it feels natural like Spotify
   const ranked = [...base].sort((a, b) => scoreTrackVibeFit(seedTrack, b) - scoreTrackVibeFit(seedTrack, a));
-  const topHalf = fisherYatesShuffle(ranked.slice(0, Math.ceil(ranked.length * 0.6)));
-  const restHalf = fisherYatesShuffle(ranked.slice(Math.ceil(ranked.length * 0.6)));
+  const topHalf = fisherYatesShuffle(ranked.slice(0, Math.ceil(ranked.length * 0.65)));
+  const restHalf = fisherYatesShuffle(ranked.slice(Math.ceil(ranked.length * 0.65)));
 
   return [...topHalf, ...restHalf].map((t) => t.id).concat(fisherYatesShuffle(unknownIds));
 }
 
-// Spotify-style Smart Shuffle weave: 2 queue tracks followed by 1 matching vibe/artist recommendation
 function weaveSpotifySmartTail(
   userTailIds: readonly string[],
   smartPickIds: readonly string[],
@@ -403,16 +438,20 @@ function weaveSpotifySmartTail(
   recentHistory: string[],
   seedTrackId?: string
 ): string[] {
+  const seedTrack = seedTrackId ? tracksById[seedTrackId] : undefined;
+  const cleanPicks = seedTrack
+    ? smartPickIds.filter((id) => tracksById[id] && isCompatibleWithSeedLanguage(seedTrack, tracksById[id]))
+    : [...smartPickIds];
+
   const shuffledUserTail = spotifyStyleShuffleIds(userTailIds, tracksById, recentHistory, seedTrackId);
-  const picks = [...smartPickIds];
   const result: string[] = [];
 
   let u = 0;
   let s = 0;
-  while (u < shuffledUserTail.length || s < picks.length) {
+  while (u < shuffledUserTail.length || s < cleanPicks.length) {
     if (u < shuffledUserTail.length) result.push(shuffledUserTail[u++]);
     if (u < shuffledUserTail.length) result.push(shuffledUserTail[u++]);
-    if (s < picks.length) result.push(picks[s++]);
+    if (s < cleanPicks.length) result.push(cleanPicks[s++]);
   }
 
   return result;
@@ -471,6 +510,7 @@ export function App() {
   );
   const [smartShuffleLoading, setSmartShuffleLoading] = useState(false);
   const smartSeedRef = useRef<string | null>(null);
+  const lockedSeedTrackRef = useRef<Track | null>(null);
   const radioSeedTrackRef = useRef<Track | null>(null);
   const unshuffledQueueRef = useRef<string[] | null>(null);
   const smartWeaveAbortRef = useRef<AbortController | null>(null);
@@ -485,16 +525,13 @@ export function App() {
   const playedInCycleRef = useRef<Set<string>>(new Set());
   const playlistModeRef = useRef<boolean>(false);
 
-  // Deadline-based Sleep Timer state
   const [sleepDeadlineMs, setSleepDeadlineMs] = useState<number | null>(null);
   const [sleepAfterTrack, setSleepAfterTrack] = useState(false);
   const [sleepRemainingSec, setSleepRemainingSec] = useState<number | null>(null);
   const [sleepModalOpen, setSleepModalOpen] = useState(false);
 
-  // Search history state
   const [searchHistory, setSearchHistory] = useState<SearchHistoryItem[]>(() => loadSearchHistory());
 
-  // Navigation history + sub-view back stack (Android hardware Back & UI Back button)
   const [navHistory, setNavHistory] = useState<NavTab[]>([]);
   const subViewBackRef = useRef<(() => boolean) | null>(null);
   const [, setHasSubViewBack] = useState(false);
@@ -973,7 +1010,7 @@ export function App() {
     []
   );
 
-  // Builds a Spotify-style vibe-matched artist + related mix for any seed track
+  // Strict language + vibe + artist mix so English/vibe doesn't randomly jump to another language/vibe
   const fetchArtistAndRelatedMix = useCallback(
     async (
       seedTrack: Track,
@@ -982,12 +1019,13 @@ export function App() {
       limit = 14,
       signal?: AbortSignal
     ): Promise<Track[]> => {
+      const effectiveSeed = lockedSeedTrackRef.current ?? seedTrack;
       const { bannedIds: banned, settings: cfg, tracks: localTracks, tracksById: map } =
         stateRef.current;
-      const primaryArtist = (extractPrimaryArtistName(seedTrack.artist) || seedTrack.artist || '').trim();
+      const primaryArtist = (extractPrimaryArtistName(effectiveSeed.artist) || effectiveSeed.artist || '').trim();
       const seedArtistLower = primaryArtist.toLowerCase();
-      const seedGenre = (seedTrack.genre || '').trim();
-      const seedVibe = getTrackVibeProfile(seedTrack);
+      const seedGenre = (effectiveSeed.genre || '').trim();
+      const seedVibe = getTrackVibeProfile(effectiveSeed);
       const topVibeTag = Array.from(seedVibe.keywords).find((kw) =>
         Object.values(VIBE_GROUPS).some((list) => list.includes(kw))
       );
@@ -996,6 +1034,7 @@ export function App() {
         if (!candidate || !candidate.id || !candidate.title) return false;
         if (excludeIds.has(candidate.id) || banned.includes(candidate.id)) return false;
         if (cfg.aiStrictMode && isLikelyAiTrack(candidate)) return false;
+        if (!isCompatibleWithSeedLanguage(effectiveSeed, candidate)) return false;
         const normTitle = normalizeTitleKey(candidate.title);
         if (normTitle && excludeTitles.has(normTitle)) return false;
         return true;
@@ -1026,14 +1065,14 @@ export function App() {
             seedArtistLower.includes(itemArtist))
         ) {
           addUnique(item, artistPool);
-        } else if (scoreTrackVibeFit(seedTrack, item) >= 20) {
+        } else if (scoreTrackVibeFit(effectiveSeed, item) >= 18) {
           addUnique(item, relatedPool);
         }
       }
 
-      const q1 = !seedTrack.isBuiltIn && primaryArtist ? `${primaryArtist} Official Hits` : '';
+      const q1 = !effectiveSeed.isBuiltIn && primaryArtist ? `${primaryArtist} Official Hits` : '';
       const q2 =
-        !seedTrack.isBuiltIn && primaryArtist
+        !effectiveSeed.isBuiltIn && primaryArtist
           ? `${primaryArtist} ${topVibeTag || seedGenre || 'Songs'}`
           : '';
 
@@ -1042,8 +1081,8 @@ export function App() {
         q2 ? fetchStationMixFast(q2).catch(() => [] as Track[]) : Promise.resolve([] as Track[]),
         getRecommendedTracks({
           userId: stateRef.current.telemetryUserId,
-          currentTrackId: seedTrack.id,
-          currentTrack: seedTrack,
+          currentTrackId: effectiveSeed.id,
+          currentTrack: effectiveSeed,
           excludeTrackIds: [...excludeIds],
           excludeTrackTitles: [...excludeTitles],
           limit: Math.max(14, limit),
@@ -1056,6 +1095,7 @@ export function App() {
 
       const consume = (list: Track[]) => {
         for (const cand of list) {
+          if (!isCompatibleWithSeedLanguage(effectiveSeed, cand)) continue;
           const cArtist = (extractPrimaryArtistName(cand.artist) || cand.artist || '').toLowerCase();
           if (
             seedArtistLower &&
@@ -1076,13 +1116,12 @@ export function App() {
       if (resRecs.status === 'fulfilled') consume(resRecs.value);
 
       const rankedArtist = [...artistPool].sort(
-        (a, b) => scoreTrackVibeFit(seedTrack, b) - scoreTrackVibeFit(seedTrack, a)
+        (a, b) => scoreTrackVibeFit(effectiveSeed, b) - scoreTrackVibeFit(effectiveSeed, a)
       );
       const rankedRelated = [...relatedPool].sort(
-        (a, b) => scoreTrackVibeFit(seedTrack, b) - scoreTrackVibeFit(seedTrack, a)
+        (a, b) => scoreTrackVibeFit(effectiveSeed, b) - scoreTrackVibeFit(effectiveSeed, a)
       );
 
-      // Spotify-like blend: 1 artist song + 2 matching-vibe tracks so it feels natural and varied
       const blended: Track[] = [];
       let iA = 0;
       let iR = 0;
@@ -1097,7 +1136,7 @@ export function App() {
 
       if (blended.length < Math.min(4, limit)) {
         const fallbackLocal = [...localTracks].sort(
-          (a, b) => scoreTrackVibeFit(seedTrack, b) - scoreTrackVibeFit(seedTrack, a)
+          (a, b) => scoreTrackVibeFit(effectiveSeed, b) - scoreTrackVibeFit(effectiveSeed, a)
         );
         for (const t of fallbackLocal) {
           if (blended.length >= limit) break;
@@ -1423,6 +1462,7 @@ export function App() {
       }
 
       const activeTrack = idx >= 0 ? map[q[idx]] : undefined;
+      const seedForNext = lockedSeedTrackRef.current ?? activeTrack;
       const listenedSeconds = dspPipeline.getCurrentTime();
       if (isManualSkip && activeTrack && listenedSeconds < activeTrack.duration * 0.4) {
         setFlowStats((prev) => {
@@ -1473,15 +1513,14 @@ export function App() {
             nextIdx = 0;
           }
         } else if (
-          activeTrack &&
+          seedForNext &&
           (cfg.autoplaySimilar ||
             (!playlistModeRef.current &&
-              !activeTrack.isBuiltIn &&
+              !seedForNext.isBuiltIn &&
               ((cfg.shuffleEnabled && cfg.smartShuffleEnabled) ||
                 (workingQueue.length <= 2 && (cfg.shuffleEnabled || cfg.repeatMode === 'all'))))) &&
           !(playlistModeRef.current && workingQueue.length > 2 && cfg.repeatMode === 'all')
         ) {
-          const seed = activeTrack;
           const excludeIds = new Set<string>([...workingQueue]);
           const excludeTitles = new Set<string>(
             workingQueue
@@ -1489,7 +1528,7 @@ export function App() {
               .filter(Boolean)
           );
           setSmartShuffleLoading(true);
-          void fetchArtistAndRelatedMix(seed, excludeIds, excludeTitles, 12)
+          void fetchArtistAndRelatedMix(seedForNext, excludeIds, excludeTitles, 12)
             .then((recs) => {
               if (recs.length > 0) {
                 const smartRecs = recs.map((r) => ({ ...r, isSmartPick: true }));
@@ -1535,7 +1574,7 @@ export function App() {
               unplayed,
               map,
               stateRef.current.recentIds,
-              activeTrack?.id
+              seedForNext?.id
             );
             const nextQueue = [...playedSoFar, ...shuffledRemaining];
             workingQueue = nextQueue;
@@ -1548,7 +1587,7 @@ export function App() {
               workingQueue,
               map,
               stateRef.current.recentIds,
-              activeTrack?.id
+              seedForNext?.id
             );
             if (activeTrack && reshuffled[0] === activeTrack.id && reshuffled.length > 1) {
               [reshuffled[0], reshuffled[reshuffled.length - 1]] = [
@@ -1792,13 +1831,14 @@ export function App() {
 
   const weaveSmartShuffleForTrack = useCallback(
     async (seedTrack: Track, force = false) => {
-      if (!force && smartSeedRef.current === seedTrack.id) return;
+      const effectiveSeed = lockedSeedTrackRef.current ?? seedTrack;
+      if (!force && smartSeedRef.current === effectiveSeed.id) return;
       smartWeaveAbortRef.current?.abort();
       const controller = new AbortController();
       smartWeaveAbortRef.current = controller;
 
-      smartSeedRef.current = seedTrack.id;
-      radioSeedTrackRef.current = seedTrack;
+      smartSeedRef.current = effectiveSeed.id;
+      radioSeedTrackRef.current = effectiveSeed;
       setSmartShuffleLoading(true);
       try {
         const {
@@ -1822,7 +1862,7 @@ export function App() {
         );
 
         const recs = await fetchArtistAndRelatedMix(
-          seedTrack,
+          effectiveSeed,
           excludeIds,
           excludeTitles,
           12,
@@ -1832,11 +1872,6 @@ export function App() {
 
         const latest = stateRef.current;
         if (!latest.settings.shuffleEnabled || !latest.settings.smartShuffleEnabled) return;
-        const latestIdx = Math.max(0, latest.currentIndex);
-        const activeId = latest.queueIds[latestIdx];
-        if (activeId && activeId !== seedTrack.id && radioSeedTrackRef.current?.id !== seedTrack.id) {
-          return;
-        }
 
         const smartRecs = recs.map((r) => ({ ...r, isSmartPick: true }));
         const newMapEntries: Record<string, Track> = {};
@@ -1844,6 +1879,7 @@ export function App() {
         setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
         mergeOnlineIntoStateRef(newMapEntries);
 
+        const latestIdx = Math.max(0, latest.currentIndex);
         const latestHead = latest.queueIds.slice(0, latestIdx + 1);
         const latestUserTail = latest.queueIds
           .slice(latestIdx + 1)
@@ -1854,7 +1890,7 @@ export function App() {
           smartRecs.map((r) => r.id),
           stateRef.current.tracksById,
           stateRef.current.recentIds,
-          seedTrack.id
+          effectiveSeed.id
         );
 
         const nextQ = [...latestHead, ...wovenTail];
@@ -1878,7 +1914,7 @@ export function App() {
     async (seedTrack: Track) => {
       if (extendingQueueRef.current) return;
       extendingQueueRef.current = true;
-      const expectedSeedId = radioSeedTrackRef.current?.id ?? seedTrack.id;
+      const effectiveSeed = lockedSeedTrackRef.current ?? seedTrack;
       try {
         const { queueIds: curQ, tracksById: map, bannedIds: banned } = stateRef.current;
         const excludeIds = new Set<string>([...curQ, ...banned]);
@@ -1887,7 +1923,7 @@ export function App() {
             .map((id) => (map[id]?.title ? normalizeTitleKey(map[id].title) : ''))
             .filter(Boolean)
         );
-        const recs = await fetchArtistAndRelatedMix(seedTrack, excludeIds, excludeTitles, 12);
+        const recs = await fetchArtistAndRelatedMix(effectiveSeed, excludeIds, excludeTitles, 12);
         if (recs.length === 0) return;
 
         const latest = stateRef.current;
@@ -1898,8 +1934,6 @@ export function App() {
           !(playlistModeRef.current && latest.settings.repeatMode === 'all');
         if (!smartShuffleActive && !autoplayActive) return;
         if (playlistModeRef.current && latest.settings.repeatMode === 'all' && !smartShuffleActive) return;
-        const latestSeedId = radioSeedTrackRef.current?.id ?? latest.queueIds[latest.currentIndex];
-        if (latestSeedId && latestSeedId !== expectedSeedId) return;
 
         const smartRecs = recs.map((r) => ({ ...r, isSmartPick: true }));
         const newMap: Record<string, Track> = {};
@@ -1941,6 +1975,7 @@ export function App() {
       unshuffledQueueRef.current = null;
       playedInCycleRef.current.clear();
       smartSeedRef.current = null;
+      lockedSeedTrackRef.current = track;
       radioSeedTrackRef.current = track;
 
       const resolvedMode: PlayOnlineMode =
@@ -1995,6 +2030,7 @@ export function App() {
 
   const handleStartSongRadio = useCallback(
     (track: Track) => {
+      lockedSeedTrackRef.current = track;
       const nextRepeat = settings.repeatMode === 'off' ? 'all' : settings.repeatMode;
       updateSettings({
         shuffleEnabled: true,
@@ -2033,6 +2069,7 @@ export function App() {
       }
 
       const seedTrack = newMapEntries[shuffledIds[0]] ?? list[0];
+      lockedSeedTrackRef.current = seedTrack;
       radioSeedTrackRef.current = seedTrack;
 
       const keepSmart = stateRef.current.settings.shuffleEnabled
@@ -2056,8 +2093,13 @@ export function App() {
     [mergeOnlineIntoStateRef, playAtQueueIndex, showToast, updateSettings, weaveSmartShuffleForTrack]
   );
 
+  // Only top up upcoming queue using the locked seed track (never shifting seed per song)
   useEffect(() => {
     if (!currentTrack || currentTrack.isBuiltIn) return;
+    if (!lockedSeedTrackRef.current) {
+      lockedSeedTrackRef.current = currentTrack;
+    }
+    const anchorSeed = lockedSeedTrackRef.current;
     const smartActive = settings.shuffleEnabled && settings.smartShuffleEnabled;
     const autoplayActive =
       settings.autoplaySimilar &&
@@ -2066,17 +2108,17 @@ export function App() {
     if (!smartActive && !autoplayActive) return;
 
     const remainingUpcoming = Math.max(0, queueIds.length - 1 - currentIndex);
-    if (smartActive && !currentTrack.isSmartPick && smartSeedRef.current !== currentTrack.id) {
+    if (smartActive && smartSeedRef.current !== anchorSeed.id) {
       const timer = setTimeout(() => {
-        void weaveSmartShuffleForTrack(currentTrack, false);
+        void weaveSmartShuffleForTrack(anchorSeed, false);
       }, 200);
       return () => clearTimeout(timer);
     }
 
-    if (remainingUpcoming <= (smartActive ? 4 : 2)) {
+    if (remainingUpcoming <= 2) {
       const timer = setTimeout(() => {
-        void extendSmartQueueForTrack(currentTrack);
-      }, 300);
+        void extendSmartQueueForTrack(anchorSeed);
+      }, 350);
       return () => clearTimeout(timer);
     }
   }, [
@@ -2092,8 +2134,10 @@ export function App() {
   ]);
 
   const handleToggleShuffle = useCallback(() => {
-    // Spotify-style cycle: Off -> Smart Shuffle ON -> Standard Shuffle ON -> Off
     if (!settings.shuffleEnabled) {
+      if (currentTrack) {
+        lockedSeedTrackRef.current = currentTrack;
+      }
       unshuffledQueueRef.current = [...stateRef.current.queueIds];
       updateSettings({
         shuffleEnabled: true,
@@ -2121,11 +2165,12 @@ export function App() {
         const nonSmartTail = prev
           .slice(safeIdx + 1)
           .filter((id) => !stateRef.current.tracksById[id]?.isSmartPick);
+        const seedId = lockedSeedTrackRef.current?.id ?? prev[safeIdx];
         const tail = spotifyStyleShuffleIds(
           nonSmartTail,
           stateRef.current.tracksById,
           stateRef.current.recentIds,
-          prev[safeIdx]
+          seedId
         );
         const updated = [...head, ...tail];
         stateRef.current.queueIds = updated;
@@ -2135,6 +2180,7 @@ export function App() {
     } else {
       smartWeaveAbortRef.current?.abort();
       smartSeedRef.current = null;
+      lockedSeedTrackRef.current = null;
       setSmartShuffleLoading(false);
       updateSettings({ shuffleEnabled: false, smartShuffleEnabled: false });
 
@@ -2213,6 +2259,10 @@ export function App() {
       playlistModeRef.current = false;
       unshuffledQueueRef.current = null;
       playedInCycleRef.current.clear();
+      const pickedTrack = stateRef.current.tracksById[trackId] ?? null;
+      lockedSeedTrackRef.current = pickedTrack;
+      smartSeedRef.current = null;
+
       const shuffleOn = stateRef.current.settings.shuffleEnabled;
       const existingIdx = queueIds.indexOf(trackId);
       if (existingIdx >= 0 && !shuffleOn) {
@@ -2273,8 +2323,10 @@ export function App() {
         let ordered: string[];
         if (shuffleAll) {
           ordered = spotifyStyleShuffleIds(validIds, map, stateRef.current.recentIds);
+          lockedSeedTrackRef.current = map[ordered[0]] ?? null;
         } else {
           const picked = validIds[resolvedStartIdx];
+          lockedSeedTrackRef.current = map[picked] ?? null;
           const rest = spotifyStyleShuffleIds(
             validIds.filter((id) => id !== picked),
             map,
@@ -2289,6 +2341,7 @@ export function App() {
         return;
       }
 
+      lockedSeedTrackRef.current = map[validIds[resolvedStartIdx]] ?? null;
       unshuffledQueueRef.current = null;
       stateRef.current.queueIds = validIds;
       setQueueIds(validIds);
@@ -2312,6 +2365,7 @@ export function App() {
     playlistModeRef.current = false;
     unshuffledQueueRef.current = null;
     playedInCycleRef.current.clear();
+    lockedSeedTrackRef.current = null;
     stateRef.current.queueIds = ranked;
     setQueueIds(ranked);
     void playAtQueueIndex(0, false);
@@ -2437,11 +2491,12 @@ export function App() {
     setQueueIds((prev) => {
       if (currentIndex < 0 || currentIndex >= prev.length - 1) return prev;
       const head = prev.slice(0, currentIndex + 1);
+      const seedId = lockedSeedTrackRef.current?.id ?? prev[currentIndex];
       const tail = spotifyStyleShuffleIds(
         prev.slice(currentIndex + 1),
         stateRef.current.tracksById,
         stateRef.current.recentIds,
-        prev[currentIndex]
+        seedId
       );
       const updated = [...head, ...tail];
       stateRef.current.queueIds = updated;
@@ -3704,7 +3759,8 @@ export function App() {
     const idx = stateRef.current.currentIndex;
     const id = stateRef.current.queueIds[idx];
     const t = id ? stateRef.current.tracksById[id] : undefined;
-    if (t) void weaveSmartShuffleForTrack(t, true);
+    const seed = lockedSeedTrackRef.current ?? t;
+    if (seed) void weaveSmartShuffleForTrack(seed, true);
   }, [weaveSmartShuffleForTrack]);
   const handleRetryFetchLyrics = useCallback(() => {
     const idx = stateRef.current.currentIndex;
@@ -4811,7 +4867,8 @@ export function App() {
                 autoplaySimilar={settings.autoplaySimilar}
                 onToggleAutoplaySimilar={() => updateSettings({ autoplaySimilar: !settings.autoplaySimilar })}
                 onRefreshSmartShuffle={() => {
-                  if (currentTrack) void weaveSmartShuffleForTrack(currentTrack, true);
+                  const seed = lockedSeedTrackRef.current ?? currentTrack;
+                  if (seed) void weaveSmartShuffleForTrack(seed, true);
                 }}
                 onPlayAtIndex={(idx) => void playAtQueueIndex(idx, false)}
                 onReorderQueue={handleReorderQueue}
