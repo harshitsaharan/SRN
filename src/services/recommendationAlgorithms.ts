@@ -18,7 +18,14 @@ const primaryArtistKey = (track: Track) =>
 
 const artistKey = (track: Track) => primaryArtistKey(track);
 
-const GENERIC_ALBUMS = new Set(['', 'single', 'unknown', 'online stream', 'global music catalog', 'worldwide']);
+const GENERIC_ALBUMS = new Set([
+  '',
+  'single',
+  'unknown',
+  'online stream',
+  'global music catalog',
+  'worldwide',
+]);
 
 const albumKey = (track: Track) => {
   const key = normalize(track.albumId || track.album);
@@ -91,8 +98,21 @@ export function smartShuffle(
 ): Track[] {
   if (tracks.length < 2) return [...tracks];
 
+  // Deduplicate identical tracks / alternate IDs of the same song before shuffling
+  const uniqueTracks: Track[] = [];
+  const seenIds = new Set<string>();
+  const seenFingerprints = new Set<string>();
+  for (const track of tracks) {
+    const fp = trackContentFingerprint(track);
+    if (seenIds.has(track.id) || seenFingerprints.has(fp)) continue;
+    seenIds.add(track.id);
+    seenFingerprints.add(fp);
+    uniqueTracks.push(track);
+  }
+  if (uniqueTracks.length < 2) return uniqueTracks;
+
   const artistGroups = new Map<string, Track[]>();
-  for (const track of shuffle(tracks, random)) {
+  for (const track of shuffle(uniqueTracks, random)) {
     const key = artistKey(track) || track.id;
     const group = artistGroups.get(key) ?? [];
     group.push(track);
@@ -102,29 +122,43 @@ export function smartShuffle(
   const jitter = 0.35;
   const targetPositions = new Map<string, number[]>();
   for (const [artist, group] of artistGroups) {
-    const positions = group.map((_, index) =>
-      ((index + 0.5) / group.length) * tracks.length +
-      (random() * 2 - 1) * jitter
+    const positions = group.map(
+      (_, index) =>
+        ((index + 0.5) / group.length) * uniqueTracks.length +
+        (random() * 2 - 1) * jitter
     );
     targetPositions.set(artist, positions);
   }
 
-  const recent = new Set(recentHistory);
+  const recentSet = new Set(recentHistory);
+  const recentFingerprints = new Set(
+    uniqueTracks
+      .filter((t) => recentSet.has(t.id))
+      .map((t) => trackContentFingerprint(t))
+  );
+
   const remaining = new Map<string, Track[]>(
     [...artistGroups].map(([artist, group]) => [artist, shuffle(group, random)])
   );
-  const artistCounts = new Map([...artistGroups].map(([artist, group]) => [artist, group.length]));
+  const artistCounts = new Map(
+    [...artistGroups].map(([artist, group]) => [artist, group.length])
+  );
   const output: Track[] = [];
 
-  while (output.length < tracks.length) {
-    const previous = output[output.length - 1] ?? (output.length === 0 ? previousTrack : undefined);
+  while (output.length < uniqueTracks.length) {
+    const previous =
+      output[output.length - 1] ?? (output.length === 0 ? previousTrack : undefined);
     const position = output.length;
     let bestArtist = '';
     let bestScore = Number.POSITIVE_INFINITY;
-    const availableGroups = [...remaining.entries()].filter(([, group]) => group.length > 0);
+    const availableGroups = [...remaining.entries()].filter(
+      ([, group]) => group.length > 0
+    );
     const previousArtist = previous ? artistKey(previous) : '';
     const previousAlbum = previous ? albumKey(previous) : '';
-    const otherArtistAvailable = availableGroups.some(([artist]) => artist !== previousArtist);
+    const otherArtistAvailable = availableGroups.some(
+      ([artist]) => artist !== previousArtist
+    );
     const artistCandidates = otherArtistAvailable
       ? availableGroups.filter(([artist]) => artist !== previousArtist)
       : availableGroups;
@@ -135,16 +169,25 @@ export function smartShuffle(
     for (const [artist, group] of artistCandidates) {
       const candidate = group[0];
       const candidateAlbum = albumKey(candidate);
+      const candidateFp = trackContentFingerprint(candidate);
       const targets = targetPositions.get(artist) ?? [];
       const targetIndex = (artistCounts.get(artist) ?? group.length) - group.length;
       const target = targets[targetIndex] ?? position;
-      const artistPenalty = previousArtist && previousArtist === artist ? 1_000 : 0;
+
+      const artistPenalty =
+        previousArtist && previousArtist === artist ? 1_000 : 0;
       const albumPenalty =
-        otherAlbumAvailable && previousAlbum && candidateAlbum && previousAlbum === candidateAlbum
+        otherAlbumAvailable &&
+        previousAlbum &&
+        candidateAlbum &&
+        previousAlbum === candidateAlbum
           ? 1_000
           : 0;
-      const recentPenalty = recent.has(candidate.id) ? tracks.length * 0.75 : 0;
-      const score = Math.abs(position - target) + artistPenalty + albumPenalty + recentPenalty;
+      const isRecent = recentSet.has(candidate.id) || recentFingerprints.has(candidateFp);
+      const recentPenalty = isRecent ? uniqueTracks.length * 1.25 : 0;
+
+      const score =
+        Math.abs(position - target) + artistPenalty + albumPenalty + recentPenalty;
       if (score < bestScore) {
         bestScore = score;
         bestArtist = artist;
@@ -160,10 +203,19 @@ export function smartShuffle(
 }
 
 function stringSet(track: Track, field: 'genres' | 'moodTags'): Set<string> {
-  const values = track[field] ?? (field === 'genres' && track.genre ? [track.genre] : []);
-  const genericGenres = new Set(['online stream', 'worldwide', 'global stream', 'album', 'unknown']);
+  const values =
+    track[field] ?? (field === 'genres' && track.genre ? [track.genre] : []);
+  const genericGenres = new Set([
+    'online stream',
+    'worldwide',
+    'global stream',
+    'album',
+    'unknown',
+  ]);
   return new Set(
-    values.map(normalize).filter((value) => Boolean(value) && !genericGenres.has(value))
+    values
+      .map(normalize)
+      .filter((value) => Boolean(value) && !genericGenres.has(value))
   );
 }
 
@@ -175,19 +227,29 @@ function overlap(left: Set<string>, right: Set<string>): number {
 }
 
 function contentSimilarity(seed: Track, candidate: Track): number {
-  const genreScore = overlap(stringSet(seed, 'genres'), stringSet(candidate, 'genres'));
-  const moodScore = overlap(stringSet(seed, 'moodTags'), stringSet(candidate, 'moodTags'));
-  const sameArtist = artistKey(seed) && artistKey(seed) === artistKey(candidate) ? 1 : 0;
+  const genreScore = overlap(
+    stringSet(seed, 'genres'),
+    stringSet(candidate, 'genres')
+  );
+  const moodScore = overlap(
+    stringSet(seed, 'moodTags'),
+    stringSet(candidate, 'moodTags')
+  );
+  const sameArtist =
+    artistKey(seed) && artistKey(seed) === artistKey(candidate) ? 1 : 0;
   const seedLang = normalizedLanguage(seed);
   const candLang = normalizedLanguage(candidate);
+
+  // Stronger penalty when both languages are known and differ (unless same artist)
   const languageAdjustment =
     seedLang && candLang
       ? seedLang === candLang
-        ? 0.3
+        ? 0.25
         : sameArtist
-          ? 0
-          : -0.25
+          ? -0.05
+          : -0.45
       : 0;
+
   const yearScore =
     seed.releaseYear && candidate.releaseYear
       ? Math.max(0, 1 - Math.abs(seed.releaseYear - candidate.releaseYear) / 30)
@@ -200,6 +262,7 @@ function contentSimilarity(seed: Track, candidate: Track): number {
     typeof seed.tempo === 'number' && typeof candidate.tempo === 'number'
       ? Math.max(0, 1 - Math.abs(seed.tempo - candidate.tempo) / 120)
       : 0;
+
   const baseScore =
     genreScore * 0.35 +
     moodScore * 0.25 +
@@ -208,6 +271,7 @@ function contentSimilarity(seed: Track, candidate: Track): number {
     energyScore * 0.05 +
     tempoScore * 0.05 +
     languageAdjustment;
+
   return Math.max(0, Math.min(1, baseScore));
 }
 
@@ -232,7 +296,10 @@ export function recommendCandidates(
 
   const recentSkips = new Set(
     events
-      .filter((event) => event.event_type === 'skip_early' && event.created_at >= now - 7 * 86400000)
+      .filter(
+        (event) =>
+          event.event_type === 'skip_early' && event.created_at >= now - 7 * 86400000
+      )
       .map((event) => event.track_id)
   );
 
@@ -240,11 +307,18 @@ export function recommendCandidates(
   const seenFingerprints = new Set<string>();
   const filtered: Track[] = [];
   for (const track of candidates) {
-    if (excludedIds.has(track.id) || recentSkips.has(track.id) || seenIds.has(track.id)) {
+    if (
+      excludedIds.has(track.id) ||
+      recentSkips.has(track.id) ||
+      seenIds.has(track.id)
+    ) {
       continue;
     }
     const fingerprint = trackContentFingerprint(track);
-    if (excludedFingerprints.has(fingerprint) || seenFingerprints.has(fingerprint)) {
+    if (
+      excludedFingerprints.has(fingerprint) ||
+      seenFingerprints.has(fingerprint)
+    ) {
       continue;
     }
     seenIds.add(track.id);
@@ -253,8 +327,9 @@ export function recommendCandidates(
   }
   if (filtered.length === 0) return [];
 
-  // Resolve chronological like/unlike state so unliked tracks don't keep positive affinity
-  const chronologicalEvents = [...events].sort((a, b) => a.created_at - b.created_at);
+  const chronologicalEvents = [...events].sort(
+    (a, b) => a.created_at - b.created_at
+  );
   const likedTracks = new Set<string>();
   const completedTracks = new Set<string>();
   const localPlayCounts = new Map<string, number>();
@@ -268,11 +343,16 @@ export function recommendCandidates(
     } else if (eventType === 'play_completed') {
       completedTracks.add(event.track_id);
     } else if (eventType === 'play_start') {
-      localPlayCounts.set(event.track_id, (localPlayCounts.get(event.track_id) ?? 0) + 1);
+      localPlayCounts.set(
+        event.track_id,
+        (localPlayCounts.get(event.track_id) ?? 0) + 1
+      );
     }
   }
 
-  const skippedEvents = chronologicalEvents.filter((event) => event.event_type === 'skip_early');
+  const skippedEvents = chronologicalEvents.filter(
+    (event) => event.event_type === 'skip_early'
+  );
   const playedArtists = new Set(
     chronologicalEvents
       .map((event) => historyById.get(event.track_id))
@@ -288,7 +368,8 @@ export function recommendCandidates(
     const historicalTrack = historyById.get(event.track_id);
     if (!historicalTrack) continue;
     const artist = artistKey(historicalTrack);
-    if (artist) artistSkipCounts.set(artist, (artistSkipCounts.get(artist) ?? 0) + 1);
+    if (artist)
+      artistSkipCounts.set(artist, (artistSkipCounts.get(artist) ?? 0) + 1);
     for (const genre of stringSet(historicalTrack, 'genres')) {
       genreSkipCounts.set(genre, (genreSkipCounts.get(genre) ?? 0) + 1);
     }
@@ -298,7 +379,8 @@ export function recommendCandidates(
     const historicalTrack = historyById.get(trackId);
     if (!historicalTrack) continue;
     const artist = artistKey(historicalTrack);
-    if (artist) artistAffinity.set(artist, Math.max(artistAffinity.get(artist) ?? 0, 1));
+    if (artist)
+      artistAffinity.set(artist, Math.max(artistAffinity.get(artist) ?? 0, 1));
     for (const genre of stringSet(historicalTrack, 'genres')) {
       genreAffinity.set(genre, Math.max(genreAffinity.get(genre) ?? 0, 1));
     }
@@ -308,7 +390,8 @@ export function recommendCandidates(
     const historicalTrack = historyById.get(trackId);
     if (!historicalTrack) continue;
     const artist = artistKey(historicalTrack);
-    if (artist) artistAffinity.set(artist, Math.max(artistAffinity.get(artist) ?? 0, 0.6));
+    if (artist)
+      artistAffinity.set(artist, Math.max(artistAffinity.get(artist) ?? 0, 0.6));
     for (const genre of stringSet(historicalTrack, 'genres')) {
       genreAffinity.set(genre, Math.max(genreAffinity.get(genre) ?? 0, 0.6));
     }
@@ -321,7 +404,8 @@ export function recommendCandidates(
     const skipPenalty =
       Math.min(artistSkipCounts.get(artist) ?? 0, 3) * 0.12 +
       [...genres].reduce(
-        (total, genre) => total + Math.min(genreSkipCounts.get(genre) ?? 0, 3) * 0.08,
+        (total, genre) =>
+          total + Math.min(genreSkipCounts.get(genre) ?? 0, 3) * 0.08,
         0
       );
     const behavior = Math.max(
@@ -331,7 +415,10 @@ export function recommendCandidates(
         (likedTracks.has(track.id) ? 0.75 : 0) +
           (completedTracks.has(track.id) ? 0.55 : 0) +
           (artistAffinity.get(artist) ?? 0) * 0.35 +
-          [...genres].reduce((total, genre) => total + (genreAffinity.get(genre) ?? 0) * 0.2, 0) -
+          [...genres].reduce(
+            (total, genre) => total + (genreAffinity.get(genre) ?? 0) * 0.2,
+            0
+          ) -
           skipPenalty
       )
     );
@@ -339,19 +426,25 @@ export function recommendCandidates(
       (!playedArtists.has(artist) ? 0.65 : 0) +
       (artist && artist !== artistKey(seed) ? 0.2 : 0) +
       Math.min(
-        Math.log1p(Math.max(0, track.playCount ?? 0) + (localPlayCounts.get(track.id) ?? 0)) / 12,
+        Math.log1p(
+          Math.max(0, track.playCount ?? 0) + (localPlayCounts.get(track.id) ?? 0)
+        ) / 12,
         0.15
       );
     const coldStart = chronologicalEvents.length < 5;
     const score = coldStart
-      ? content * 0.75 + Math.min(Math.log1p(Math.max(0, track.playCount ?? 0)) / 12, 0.25)
-      : content * 0.45 + behavior * 0.35 + Math.min(1, exploration) * 0.2;
+      ? content * 0.75 +
+        Math.min(Math.log1p(Math.max(0, track.playCount ?? 0)) / 12, 0.25)
+      : content * 0.45 +
+        behavior * 0.35 +
+        Math.min(1, exploration) * 0.2;
     return { track, score, exploration };
   });
 
   scored.sort((a, b) => b.score - a.score);
   const resultLength = Math.min(limit, filtered.length);
-  const maxExplorationSlots = chronologicalEvents.length < 5 ? 0 : Math.ceil(resultLength * 0.25);
+  const maxExplorationSlots =
+    chronologicalEvents.length < 5 ? 0 : Math.ceil(resultLength * 0.25);
   let usedExplorationSlots = 0;
 
   const exploratory = [...scored].sort((a, b) => b.exploration - a.exploration);
@@ -359,7 +452,14 @@ export function recommendCandidates(
   const selectedIds = new Set<string>();
   const artistPickCounts = new Map<string, number>();
   const uniqueArtistCount = new Set(filtered.map(artistKey)).size;
-  const maxPerArtist = uniqueArtistCount >= 4 ? Math.max(2, Math.ceil(resultLength / 4)) : resultLength;
+
+  // Tighter cap so one artist doesn't flood a single batch
+  const maxPerArtist =
+    uniqueArtistCount >= 5
+      ? Math.max(2, Math.ceil(resultLength / 5))
+      : uniqueArtistCount >= 3
+        ? 2
+        : resultLength;
 
   for (let index = 0; index < resultLength; index++) {
     const isExplorationSlot =
@@ -380,7 +480,9 @@ export function recommendCandidates(
           (artistPickCounts.get(artistKey(track)) ?? 0) < maxPerArtist
       ) ??
       ordered.find(
-        ({ track }) => !selectedIds.has(track.id) && (!lastArtist || artistKey(track) !== lastArtist)
+        ({ track }) =>
+          !selectedIds.has(track.id) &&
+          (!lastArtist || artistKey(track) !== lastArtist)
       ) ??
       ordered.find(({ track }) => !selectedIds.has(track.id));
 
@@ -389,7 +491,10 @@ export function recommendCandidates(
     selected.push(picked.track);
     selectedIds.add(picked.track.id);
     const pickedArtist = artistKey(picked.track);
-    artistPickCounts.set(pickedArtist, (artistPickCounts.get(pickedArtist) ?? 0) + 1);
+    artistPickCounts.set(
+      pickedArtist,
+      (artistPickCounts.get(pickedArtist) ?? 0) + 1
+    );
   }
   return selected;
 }
