@@ -1848,7 +1848,14 @@ export function App() {
         ]);
         if (isStale()) return;
 
-        const alt = altRes.status === 'fulfilled' ? altRes.value : null;
+        const alt = (
+          altRes.status === 'fulfilled' ? altRes.value : null
+        ) as {
+          audioUrl?: string;
+          ytVideoId?: string;
+          coverUrl?: string;
+          album?: string;
+        } | null;
         const altStream = altStreamRes.status === 'fulfilled' ? altStreamRes.value : null;
 
         const candidateUrl = alt?.audioUrl || altStream || '';
