@@ -980,10 +980,6 @@ function makeYtGlobalTrack(params: {
   };
 }
 
-/**
-- Queries Piped public music search API across resilient instances for full global coverage
-- (English, K-Pop, Latin, Hindi, Punjabi, J-Pop, Arabic, Afrobeats, etc.).
- */
 async function searchPipedCatalog(
   cleanQuery: string,
   limit = 16,
@@ -1041,9 +1037,6 @@ async function searchPipedCatalog(
   return winner ?? [];
 }
 
-/**
-- Invidious public search fallback across instances (parallel race).
- */
 async function searchInvidiousCatalog(
   cleanQuery: string,
   limit = 14,
@@ -1230,10 +1223,6 @@ function awaitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T
   });
 }
 
-/**
-- Resolves a playable direct audio URL for any track across multi-provider fallback endpoints
-- (cached direct CDN -> Piped audioStreams -> Invidious adaptiveFormats), supporting AbortSignal.
- */
 export async function resolveTrackStreamUrl(
   track: Track,
   signal?: AbortSignal
@@ -1247,7 +1236,6 @@ export async function resolveTrackStreamUrl(
     return cached.url;
   }
 
-  // Deduplicate concurrent resolutions for the same videoId without binding the shared task to one caller's signal
   const existingPromise = inFlightStreamResolutions.get(videoId);
   if (existingPromise) {
     return awaitWithAbort(existingPromise, signal);
@@ -1305,7 +1293,6 @@ export async function resolveTrackStreamUrl(
       return audioOnly[0]?.url ?? null;
     });
 
-    // Also race direct catalog audio match (JioSaavn / Audius) so English/global tracks can use Web Audio DSP + EQ + Offline Save
     const directCatalogPromise = (async (): Promise<string | null> => {
       if (!cleanTitle || cleanTitle.length < 2) return null;
       const q = `${cleanTitle} ${primaryArtist}`.trim();
@@ -1397,9 +1384,6 @@ export async function resolveTrackStreamUrl(
   return awaitWithAbort(task, signal);
 }
 
-/**
-- Pre-fetches and caches the upcoming track's direct audio stream URL without decoding audio yet.
- */
 export async function prefetchTrackStream(
   track: Track | undefined,
   signal?: AbortSignal
@@ -1493,10 +1477,6 @@ async function searchAppleOfficialSongs(
   return out;
 }
 
-/**
-- Fallback lookup for tracks without direct URLs or with expired CDN URLs:
-- enforces title + artist + duration sanity so official studio singles never match fan compilations.
- */
 export async function resolveAlternateTrackSource(
   track: Track,
   signal?: AbortSignal
@@ -1633,10 +1613,6 @@ function scoreTrackRelevance(track: Track, queryLower: string): number {
   return score;
 }
 
-/**
-- Searches worldwide music across JioSaavn 320k, Official Apple Catalog, Piped/YouTube Music, Invidious, and Audius in parallel,
-- filtering out fan compilations and ranking authentic artist tracks first.
- */
 export async function searchOnlineCatalogPage(
   rawQuery: string,
   startPage = 1,
@@ -2061,10 +2037,6 @@ async function findPlayableChartTrack(
   };
 }
 
-/**
-- Loads Apple's current country charts and resolves each entry to a playable catalog stream.
-- The worldwide list is a rank-weighted aggregate of several country charts, not a single-country list.
- */
 export async function fetchCurrentChartTracks(
   chart: 'global' | 'india',
   signal?: AbortSignal,
@@ -2190,16 +2162,30 @@ function splitArtistCredits(rawArtist: string): string[] {
     );
 }
 
+function inferLanguageFromText(text: string): string {
+  const lower = text.toLowerCase();
+  if (/[\u0A00-\u0A7F]/.test(text)) return 'punjabi';
+  if (/[\u0900-\u097F]/.test(text)) return 'hindi';
+  if (/[\u0B80-\u0BFF]/.test(text)) return 'tamil';
+  if (/[\u0C00-\u0C7F]/.test(text)) return 'telugu';
+  if (/[\u0C80-\u0CFF]/.test(text)) return 'kannada';
+  if (/[\u0D00-\u0D7F]/.test(text)) return 'malayalam';
+  if (/[\u0980-\u09FF]/.test(text)) return 'bengali';
+  if (/[\uAC00-\uD7AF]/.test(text)) return 'korean';
+
+  for (const entry of RADIO_LANGUAGE_PATTERNS) {
+    if (entry.pattern.test(lower)) return entry.lang;
+  }
+  return '';
+}
+
 function inferTrackLanguageHint(track: Track): string {
   const direct = (track.language || '').trim().toLowerCase();
   if (direct && !['unknown', 'instrumental', 'none'].includes(direct)) return direct;
   const text = `${track.genre || ''} ${(track.genres ?? []).join(' ')} ${track.album || ''} ${
     track.title || ''
-  }`;
-  for (const entry of RADIO_LANGUAGE_PATTERNS) {
-    if (entry.pattern.test(text)) return entry.lang;
-  }
-  return '';
+  } ${track.artist || ''}`;
+  return inferLanguageFromText(text);
 }
 
 function detectRadioMoods(track: Track): string[] {
@@ -2417,10 +2403,98 @@ function isCredibleSeedMatch(cand: Track, seedTitleKey: string, seedArtistKey: s
   return candArtist.includes(seedArtistKey) || seedArtistKey.includes(candArtist);
 }
 
-/**
-- Spotify-style Smart Shuffle discovery: analyzes the seed track's language,
-- artist scene, moods, and collaborating artists to assemble a diverse online radio pool.
- */
+function scoreShuffleVibeMatch(params: {
+  candidate: Track;
+  seedTrack: Track;
+  resolvedArtist: string;
+  coArtists: string[];
+  effectiveLanguage: string;
+  effectiveMoods: string[];
+}): number {
+  const {
+    candidate,
+    seedTrack,
+    resolvedArtist,
+    coArtists,
+    effectiveLanguage,
+    effectiveMoods,
+  } = params;
+
+  let score = 0;
+  const candArtistNorm = normalizeTitleKey(candidate.artist);
+  const seedArtistNorm = normalizeTitleKey(resolvedArtist);
+  const candTitleLower = candidate.title.toLowerCase();
+  const candMoods = detectRadioMoods(candidate);
+  const candLang =
+    candidate.language ||
+    inferTrackLanguageHint(candidate) ||
+    inferLanguageFromText(`${candidate.title} ${candidate.album} ${candidate.artist}`);
+
+  if (seedArtistNorm && candArtistNorm.includes(seedArtistNorm)) {
+    score += 36;
+  } else if (
+    coArtists.some((peer) => {
+      const pNorm = normalizeTitleKey(peer);
+      return pNorm && candArtistNorm.includes(pNorm);
+    })
+  ) {
+    score += 28;
+  }
+
+  if (effectiveLanguage) {
+    if (candLang === effectiveLanguage) {
+      score += 42;
+    } else if (candLang && candLang !== effectiveLanguage) {
+      score -= 85;
+    } else {
+      score -= 10;
+    }
+  }
+
+  if (effectiveMoods.length > 0) {
+    const moodOverlap = effectiveMoods.filter((m) => candMoods.includes(m)).length;
+    if (moodOverlap > 0) {
+      score += moodOverlap * 24;
+    }
+    if (
+      effectiveMoods.includes('romantic') &&
+      (candMoods.includes('devotional') || candMoods.includes('sad'))
+    ) {
+      score -= 30;
+    }
+    if (
+      effectiveMoods.includes('devotional') &&
+      !candMoods.includes('devotional') &&
+      !/\b(bhajan|aarti|shabad|gurbani|sufi|kirtan)\b/i.test(candTitleLower)
+    ) {
+      score -= 40;
+    }
+  }
+
+  if ((candidate.playCount ?? 0) > 0) {
+    score += Math.min(15, Math.log10(Math.max(1, candidate.playCount ?? 1)) * 2);
+  }
+  if (candidate.audioUrl && candidate.bitrateKbps >= 160) {
+    score += 8;
+  }
+  if (candidate.sourceLabel === 'Official Global Catalog') {
+    score += 10;
+  }
+
+  const seedGenreNorm = normalizeTitleKey(seedTrack.genre || '');
+  const candGenreNorm = normalizeTitleKey(candidate.genre || '');
+  if (
+    seedGenreNorm &&
+    candGenreNorm &&
+    !['online stream', 'worldwide', 'album', 'unknown'].includes(seedGenreNorm) &&
+    (candGenreNorm.includes(seedGenreNorm) || seedGenreNorm.includes(candGenreNorm))
+  ) {
+    score += 15;
+  }
+
+  return score;
+}
+
 export async function fetchSmartShuffleRecommendations(
   seedTrack: Track,
   excludeIds: Set<string>,
@@ -2473,7 +2547,12 @@ export async function fetchSmartShuffleRecommendations(
     artistCtx === artistCtxInitial || !matchedArtist ? primaryArtist : matchedArtist;
 
   const effectiveLanguage =
-    initialLanguage || matchedSeedTrack?.language || artistCtx?.inferredLanguage || '';
+    initialLanguage ||
+    matchedSeedTrack?.language ||
+    artistCtx?.inferredLanguage ||
+    inferLanguageFromText(
+      `${seedTrack.title} ${seedTrack.album} ${seedTrack.genre} ${primaryArtist}`
+    );
 
   const effectiveMoods =
     moodHints.length > 0
@@ -2632,8 +2711,11 @@ export async function fetchSmartShuffleRecommendations(
       continue;
     }
 
-    const candLang = candidate.language || inferTrackLanguageHint(candidate) || effectiveLanguage;
-    // Avoid cross-language drift when both seed and candidate have clear, different languages
+    const candLang =
+      candidate.language ||
+      inferTrackLanguageHint(candidate) ||
+      inferLanguageFromText(`${candidate.title} ${candidate.album} ${candidate.artist}`) ||
+      effectiveLanguage;
     if (
       effectiveLanguage &&
       candLang &&
@@ -2675,14 +2757,43 @@ export async function fetchSmartShuffleRecommendations(
     });
   }
 
-  // Cap primary artist occurrences so one artist doesn't dominate the recommended pool
+  const scoredUnique = unique
+    .map((candidate) => ({
+      track: candidate,
+      vibeScore: scoreShuffleVibeMatch({
+        candidate,
+        seedTrack,
+        resolvedArtist,
+        coArtists,
+        effectiveLanguage,
+        effectiveMoods,
+      }),
+    }))
+    .filter((entry) => {
+      const candLang =
+        entry.track.language ||
+        inferTrackLanguageHint(entry.track) ||
+        inferLanguageFromText(`${entry.track.title} ${entry.track.album}`);
+      if (
+        effectiveLanguage &&
+        candLang &&
+        candLang !== effectiveLanguage &&
+        normalizeTitleKey(entry.track.artist) !== normalizeTitleKey(resolvedArtist)
+      ) {
+        return false;
+      }
+      return entry.vibeScore > -45;
+    })
+    .sort((a, b) => b.vibeScore - a.vibeScore)
+    .map((entry) => entry.track);
+
   const diversified: Track[] = [];
   const overflow: Track[] = [];
   const artistCounts = new Map<string, number>();
-  for (const t of unique) {
+  for (const t of scoredUnique) {
     const pArtist = (splitArtistCredits(t.artist)[0] || t.artist).toLowerCase();
     const count = artistCounts.get(pArtist) ?? 0;
-    if (count < 3) {
+    if (count < 2) {
       artistCounts.set(pArtist, count + 1);
       diversified.push(t);
     } else if (overflow.length < 6) {
@@ -2691,13 +2802,9 @@ export async function fetchSmartShuffleRecommendations(
     }
   }
 
-  return [...diversified, ...overflow].slice(0, Math.max(limit * 2, 30));
+  return [...diversified, ...overflow].slice(0, Math.max(limit * 2, 24));
 }
 
-/**
-- Fetches a station / mood / radio mix across JioSaavn 320k and Global Music Providers,
-- ranking by relevance & track quality without letting unrelated bootlegs jump ahead.
- */
 export async function fetchStationMixFast(
   rawQuery: string,
   signal?: AbortSignal
@@ -2812,11 +2919,6 @@ function dedupeArtistMixPool(
   return out;
 }
 
-/**
-- Builds an authentic Artist Mix or multi-artist Vibe Station:
-- - Single artist: ~65-70% of that artist's real top songs + ~30-35% same-language scene & collaborator tracks.
-- - Multi-artist station: balanced round-robin mix of official songs from each named artist.
- */
 export async function fetchArtistStationMix(
   artistNames: string[],
   signal?: AbortSignal,
@@ -2829,7 +2931,6 @@ export async function fetchArtistStationMix(
   const cached = stationMixCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) return cached.tracks.slice(0, limit);
 
-  // Case 1: Single-artist Mix / Radio
   if (artists.length === 1) {
     const artist = artists[0];
     const [artistCtx, saavnSearch] = await Promise.all([
@@ -2952,7 +3053,6 @@ export async function fetchArtistStationMix(
     return mix.slice(0, limit);
   }
 
-  // Case 2: Multi-artist Vibe Station / Radio
   const perArtistCap = Math.max(4, Math.ceil(limit / artists.length) + 2);
   const groups = await Promise.all(
     artists.map(async (artist) => {
@@ -3011,9 +3111,6 @@ export async function fetchArtistStationMix(
   return tracks;
 }
 
-/**
-- Silently pre-warms station queries in the background so Vibe Stations start instantaneously on click.
- */
 export function prewarmStationMixes(queries: string[]): void {
   const unique = Array.from(new Set(queries.map((q) => q.trim()).filter(Boolean)));
   unique.forEach((q, idx) => {
@@ -3026,7 +3123,6 @@ export function prewarmStationMixes(queries: string[]): void {
   });
 }
 
-// Persistent Artist PFP Cache
 const ARTIST_PFP_CACHE_KEY = 'srn_artist_pfp_cache_v1';
 const artistPfpMemCache = new Map<string, ArtistMatch>();
 
@@ -3231,9 +3327,6 @@ function artistNameMatches(candidate: string, target: string): boolean {
   return words.length > 0 && words.every((w) => c.includes(w));
 }
 
-/**
-- Fetches official Albums + "Fans Also Like" similar artists for an Artist Page.
- */
 export async function fetchArtistShowcase(
   artist: ArtistMatch,
   tracksHint: Track[] = [],
