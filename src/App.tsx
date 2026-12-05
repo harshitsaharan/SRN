@@ -2020,11 +2020,9 @@ export function App() {
     (trackId: string) => {
       persistOnlineTrackMeta(trackId);
       const currentlyLiked = stateRef.current.favoriteIds.includes(trackId);
-      recordPlaybackEvent(
-        stateRef.current.telemetryUserId,
-        trackId,
-        currentlyLiked ? 'unlike' : 'like'
-      );
+      if (!currentlyLiked) {
+        recordPlaybackEvent(stateRef.current.telemetryUserId, trackId, 'like');
+      }
       setFavoriteIds((prev) => {
         const exists = prev.includes(trackId);
         const next = exists ? prev.filter((id) => id !== trackId) : [...prev, trackId];
