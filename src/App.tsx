@@ -10,16 +10,13 @@ import {
   Moon,
   Palette,
   Plus,
-  PlaySquare,
   Radio,
   Search,
   Settings,
   Sliders,
-  Sparkles,
   Trash2,
   User,
   UserCheck,
-  UserPlus,
   WifiOff,
 } from 'lucide-react';
 import { dspPipeline } from './audio/dspPipeline';
@@ -219,6 +216,188 @@ function normalizeTitleKey(title: string): string {
     .trim();
 }
 
+const VIBE_CLUSTERS: Record<string, string[]> = {
+  dark_late_night: [
+    'night',
+    'midnight',
+    'after hours',
+    'dark',
+    'shadow',
+    'ghost',
+    'phantom',
+    'sin',
+    'bleed',
+    'blood',
+    'cold',
+    'alone',
+    'lonely',
+    'tears',
+    'cry',
+    'dead',
+    'die',
+    'grave',
+    'moon',
+    'starboy',
+    'save your tears',
+    'blinding',
+    'r&b',
+    'rb',
+    'trap',
+    'moody',
+    'nocturnal',
+  ],
+  chill_acoustic_soft: [
+    'soft',
+    'slow',
+    'acoustic',
+    'piano',
+    'guitar',
+    'lofi',
+    'lo-fi',
+    'chill',
+    'ocean',
+    'sky',
+    'rain',
+    'cloud',
+    'dream',
+    'drift',
+    'calm',
+    'peace',
+    'love',
+    'heart',
+    'sweet',
+    'honey',
+    'warm',
+    'amber',
+    'blue',
+    'golden',
+    'summer',
+    'indie',
+    'folk',
+  ],
+  hype_energy_upbeat: [
+    'fire',
+    'burn',
+    'wild',
+    'fast',
+    'rush',
+    'kick',
+    'bass',
+    'drop',
+    'party',
+    'club',
+    'dance',
+    'pump',
+    'power',
+    'king',
+    'boss',
+    'flex',
+    'money',
+    'lit',
+    'up',
+    'high',
+    'rock',
+    'punk',
+    'anthem',
+    'beast',
+  ],
+};
+
+function extractVibeTags(track: Track): { clusters: Set<string>; tokens: Set<string> } {
+  const text = `${track.title} ${track.artist} ${track.album ?? ''} ${track.genre ?? ''}`.toLowerCase();
+  const clusters = new Set<string>();
+  const tokens = new Set<string>();
+
+  for (const [clusterName, keywords] of Object.entries(VIBE_CLUSTERS)) {
+    for (const kw of keywords) {
+      if (text.includes(kw)) {
+        clusters.add(clusterName);
+        tokens.add(kw);
+      }
+    }
+  }
+
+  for (const word of text.replace(/[^a-z0-9\s]/g, ' ').split(/\s+/)) {
+    if (word.length >= 4) tokens.add(word);
+  }
+
+  return { clusters, tokens };
+}
+
+function computeVibeSimilarity(seed: Track, candidate: Track): number {
+  let score = 0;
+
+  const seedArtist = (extractPrimaryArtistName(seed.artist) || seed.artist || '').toLowerCase().trim();
+  const candArtist = (extractPrimaryArtistName(candidate.artist) || candidate.artist || '').toLowerCase().trim();
+
+  if (seedArtist && candArtist) {
+    if (seedArtist === candArtist) {
+      score += 45;
+    } else if (candArtist.includes(seedArtist) || seedArtist.includes(candArtist)) {
+      score += 35;
+    }
+  }
+
+  const seedGenre = (seed.genre || '').toLowerCase().trim();
+  const candGenre = (candidate.genre || '').toLowerCase().trim();
+  if (seedGenre && candGenre) {
+    if (seedGenre === candGenre) {
+      score += 25;
+    } else if (seedGenre.includes(candGenre) || candGenre.includes(seedGenre)) {
+      score += 16;
+    }
+  }
+
+  const seedVibe = extractVibeTags(seed);
+  const candVibe = extractVibeTags(candidate);
+
+  let sharedClusters = 0;
+  for (const c of seedVibe.clusters) {
+    if (candVibe.clusters.has(c)) {
+      sharedClusters += 1;
+      score += 22;
+    }
+  }
+
+  // Penalize clashing energy clusters (e.g., chill/soft vs heavy hype/party)
+  if (
+    (seedVibe.clusters.has('chill_acoustic_soft') && candVibe.clusters.has('hype_energy_upbeat')) ||
+    (seedVibe.clusters.has('hype_energy_upbeat') && candVibe.clusters.has('chill_acoustic_soft'))
+  ) {
+    score -= 24;
+  }
+
+  // Penalize unwanted remix/sped-up/8d clutter unless seed itself has those tags
+  const candTitleLower = (candidate.title || '').toLowerCase();
+  const seedTitleLower = (seed.title || '').toLowerCase();
+  for (const clutterWord of ['remix', 'sped up', 'slowed', '8d', 'nightcore', 'karaoke', 'instrumental']) {
+    if (candTitleLower.includes(clutterWord) && !seedTitleLower.includes(clutterWord)) {
+      score -= 14;
+    }
+  }
+
+  let sharedTokens = 0;
+  for (const tok of seedVibe.tokens) {
+    if (candVibe.tokens.has(tok)) {
+      sharedTokens += 1;
+      if (sharedTokens <= 5) score += 4;
+    }
+  }
+
+  // Subtle duration closeness bonus (tracks within 45s often share pacing/mood)
+  if (seed.duration > 0 && candidate.duration > 0) {
+    const diff = Math.abs(seed.duration - candidate.duration);
+    if (diff <= 30) score += 6;
+    else if (diff <= 60) score += 3;
+  }
+
+  if (sharedClusters === 0 && sharedTokens === 0 && score === 0) {
+    score += 2;
+  }
+
+  return score + Math.random() * 6;
+}
+
 function smartShuffleIds(
   ids: readonly string[],
   tracksById: Record<string, Track>,
@@ -227,15 +406,25 @@ function smartShuffleIds(
 ): string[] {
   const knownIds = ids.filter((id) => Boolean(tracksById[id]));
   const unknownIds = ids.filter((id) => !tracksById[id]);
-  return [
-    ...smartShuffle(
-      knownIds.map((id) => tracksById[id]),
-      recentHistory,
-      Math.random,
-      previousTrackId ? tracksById[previousTrackId] : undefined
-    ).map((track) => track.id),
-    ...fisherYatesShuffle(unknownIds),
-  ];
+  const seedTrack = previousTrackId ? tracksById[previousTrackId] : undefined;
+
+  const baseShuffled = smartShuffle(
+    knownIds.map((id) => tracksById[id]),
+    recentHistory,
+    Math.random,
+    seedTrack
+  );
+
+  if (!seedTrack) {
+    return [...baseShuffled.map((track) => track.id), ...fisherYatesShuffle(unknownIds)];
+  }
+
+  // Re-rank within smooth windows so the highest-vibe tracks for the artist & song lead naturally
+  const ranked = [...baseShuffled].sort(
+    (a, b) => computeVibeSimilarity(seedTrack, b) - computeVibeSimilarity(seedTrack, a)
+  );
+
+  return [...ranked.map((track) => track.id), ...fisherYatesShuffle(unknownIds)];
 }
 
 function getTimeGreeting(): string {
@@ -799,7 +988,7 @@ export function App() {
     []
   );
 
-  // Builds a rich, artist-aware + related-songs list for ANY track & ANY artist worldwide
+  // Builds a vibe-matched, artist-aware + related-songs list for ANY track & ANY artist worldwide
   const fetchArtistAndRelatedMix = useCallback(
     async (
       seedTrack: Track,
@@ -812,6 +1001,11 @@ export function App() {
         stateRef.current;
       const primaryArtist = (extractPrimaryArtistName(seedTrack.artist) || seedTrack.artist || '').trim();
       const seedArtistLower = primaryArtist.toLowerCase();
+      const seedGenre = (seedTrack.genre || '').trim();
+      const seedVibe = extractVibeTags(seedTrack);
+      const topVibeKeyword = Array.from(seedVibe.tokens).find((tok) =>
+        Object.values(VIBE_CLUSTERS).some((list) => list.includes(tok))
+      );
 
       const isAllowed = (candidate: Track): boolean => {
         if (!candidate || !candidate.id || !candidate.title) return false;
@@ -837,23 +1031,40 @@ export function App() {
         bucket.push(candidate);
       };
 
-      // 1. Collect tracks by the same artist from known tracks & local library first
+      // 1. Collect tracks by the same artist or matching vibe from known tracks & local library first
       const knownPool = [...Object.values(map), ...localTracks];
-      if (seedArtistLower) {
-        for (const t of knownPool) {
-          const tArtist = (extractPrimaryArtistName(t.artist) || t.artist || '').toLowerCase();
-          if (tArtist && (tArtist === seedArtistLower || tArtist.includes(seedArtistLower) || seedArtistLower.includes(tArtist))) {
-            pushCandidate(t, artistMatches);
-          }
+      for (const t of knownPool) {
+        const tArtist = (extractPrimaryArtistName(t.artist) || t.artist || '').toLowerCase();
+        if (
+          seedArtistLower &&
+          tArtist &&
+          (tArtist === seedArtistLower || tArtist.includes(seedArtistLower) || seedArtistLower.includes(tArtist))
+        ) {
+          pushCandidate(t, artistMatches);
+        } else if (computeVibeSimilarity(seedTrack, t) >= 22) {
+          pushCandidate(t, relatedMatches);
         }
       }
 
-      // 2. Fetch artist station mix + recommendation engine in parallel
-      const [artistStationRes, recsRes] = await Promise.allSettled([
-        !seedTrack.isBuiltIn && primaryArtist
-          ? fetchStationMixFast(`${primaryArtist} Official Hits`).catch(() =>
-              fetchStationMixFast(`${primaryArtist} Songs`).catch(() => [])
-            )
+      // 2. Fetch artist & vibe-aligned station mixes + recommendation engine in parallel
+      const stationQueries: string[] = [];
+      if (!seedTrack.isBuiltIn && primaryArtist) {
+        stationQueries.push(`${primaryArtist} Official Hits`);
+        if (topVibeKeyword) {
+          stationQueries.push(`${primaryArtist} ${topVibeKeyword}`);
+        } else if (seedGenre) {
+          stationQueries.push(`${primaryArtist} ${seedGenre}`);
+        } else {
+          stationQueries.push(`${primaryArtist} Songs`);
+        }
+      }
+
+      const [artistStationRes, vibeStationRes, recsRes] = await Promise.allSettled([
+        stationQueries[0]
+          ? fetchStationMixFast(stationQueries[0]).catch(() => [] as Track[])
+          : Promise.resolve([] as Track[]),
+        stationQueries[1]
+          ? fetchStationMixFast(stationQueries[1]).catch(() => [] as Track[])
           : Promise.resolve([] as Track[]),
         getRecommendedTracks({
           userId: stateRef.current.telemetryUserId,
@@ -861,7 +1072,7 @@ export function App() {
           currentTrack: seedTrack,
           excludeTrackIds: [...excludeIds],
           excludeTrackTitles: [...excludeTitles],
-          limit: Math.max(12, limit),
+          limit: Math.max(14, limit),
           historyTracks: knownPool,
           signal,
         }),
@@ -869,8 +1080,8 @@ export function App() {
 
       if (signal?.aborted) return [];
 
-      if (artistStationRes.status === 'fulfilled') {
-        for (const cand of artistStationRes.value) {
+      const ingestList = (list: Track[]) => {
+        for (const cand of list) {
           const cArtist = (extractPrimaryArtistName(cand.artist) || cand.artist || '').toLowerCase();
           if (
             seedArtistLower &&
@@ -882,32 +1093,25 @@ export function App() {
             pushCandidate(cand, relatedMatches);
           }
         }
-      }
+      };
 
-      if (recsRes.status === 'fulfilled') {
-        for (const cand of recsRes.value) {
-          const cArtist = (extractPrimaryArtistName(cand.artist) || cand.artist || '').toLowerCase();
-          if (
-            seedArtistLower &&
-            cArtist &&
-            (cArtist === seedArtistLower || cArtist.includes(seedArtistLower) || seedArtistLower.includes(cArtist))
-          ) {
-            pushCandidate(cand, artistMatches);
-          } else {
-            pushCandidate(cand, relatedMatches);
-          }
-        }
-      }
+      if (artistStationRes.status === 'fulfilled') ingestList(artistStationRes.value);
+      if (vibeStationRes.status === 'fulfilled') ingestList(vibeStationRes.value);
+      if (recsRes.status === 'fulfilled') ingestList(recsRes.value);
 
-      // 3. Interleave artist songs + related songs so queue has real artist songs + related songs
-      const orderedArtist = fisherYatesShuffle(artistMatches);
-      const orderedRelated = fisherYatesShuffle(relatedMatches);
+      // 3. Rank both buckets by vibe similarity to the seed track & interleave smoothly
+      const orderedArtist = [...artistMatches].sort(
+        (a, b) => computeVibeSimilarity(seedTrack, b) - computeVibeSimilarity(seedTrack, a)
+      );
+      const orderedRelated = [...relatedMatches].sort(
+        (a, b) => computeVibeSimilarity(seedTrack, b) - computeVibeSimilarity(seedTrack, a)
+      );
+
       const blended: Track[] = [];
       let a = 0;
       let r = 0;
 
       while (blended.length < limit && (a < orderedArtist.length || r < orderedRelated.length)) {
-        // Put 2 songs by the artist, then 1-2 related songs, and repeat
         for (let k = 0; k < 2 && a < orderedArtist.length && blended.length < limit; k++) {
           blended.push(orderedArtist[a++]);
         }
@@ -916,9 +1120,12 @@ export function App() {
         }
       }
 
-      // 4. Fallback to local tracks if still short
+      // 4. Fallback to vibe-scored local tracks if still short
       if (blended.length < Math.min(4, limit)) {
-        for (const t of fisherYatesShuffle(localTracks)) {
+        const scoredLocal = [...localTracks].sort(
+          (x, y) => computeVibeSimilarity(seedTrack, y) - computeVibeSimilarity(seedTrack, x)
+        );
+        for (const t of scoredLocal) {
           if (blended.length >= limit) break;
           if (!seenIds.has(t.id) && isAllowed(t)) {
             seenIds.add(t.id);
@@ -1672,7 +1879,7 @@ export function App() {
             .filter((id) => !stateRef.current.tracksById[id]?.isSmartPick && !latest.bannedIds.includes(id)),
           stateRef.current.tracksById,
           stateRef.current.recentIds,
-          latestHead[latestHead.length - 1]
+          seedTrack.id
         );
 
         const wovenTail: string[] = [];
@@ -1783,7 +1990,6 @@ export function App() {
 
       const { shuffleEnabled, smartShuffleEnabled } = stateRef.current.settings;
 
-      // Playing a track from Search or Song Radio builds a fresh artist + related tracks queue
       if (resolvedMode === 'search' || (resolvedMode === 'radio' && !contextTracks)) {
         const nextQ = [track.id];
         stateRef.current.queueIds = nextQ;
@@ -1873,7 +2079,7 @@ export function App() {
       void playAtQueueIndex(0, false);
       if (keepSmart && seedTrack) {
         void weaveSmartShuffleForTrack(seedTrack, true);
-        showToast(`Smart Shuffle ✨ Radio from "${seedTrack.title}"`);
+        showToast(`Smart Shuffle ✨ Vibe mix from "${seedTrack.title}"`);
       } else {
         showToast(`Shuffling ${shuffledIds.length} songs`);
       }
@@ -1928,7 +2134,7 @@ export function App() {
       });
       if (currentTrack) {
         void weaveSmartShuffleForTrack(currentTrack, true);
-        showToast(`Smart Shuffle ✨ Artist & Related mix for "${currentTrack.title}"`);
+        showToast(`Smart Shuffle ✨ Artist & Vibe mix for "${currentTrack.title}"`);
       } else {
         showToast('Smart Shuffle ✨ ON');
       }
@@ -1957,7 +2163,7 @@ export function App() {
         stateRef.current.queueIds = updated;
         return updated;
       });
-      showToast('Standard Shuffle ON');
+      showToast('Standard Vibe Shuffle ON');
     } else {
       smartWeaveAbortRef.current?.abort();
       smartSeedRef.current = null;
