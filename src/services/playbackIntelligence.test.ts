@@ -73,24 +73,47 @@ test('smart shuffle separates artists and adjacent albums when possible', () => 
   assert.notEqual(afterCurrent[0].artist, 'A');
 });
 
-test('smart shuffle handles empty, tiny, and single-artist queues', () => {
+test('smart shuffle handles empty, tiny, single-artist, and generic-album queues', () => {
   assert.deepEqual(smartShuffle([]), []);
   assert.deepEqual(smartShuffle([track('one', 'A')]).map(({ id }) => id), ['one']);
   const tiny = smartShuffle([track('one', 'A'), track('two', 'A')], [], () => 0.5);
   assert.deepEqual(new Set(tiny.map(({ id }) => id)), new Set(['one', 'two']));
-  assert.equal(smartShuffle(
-    [track('one', 'A'), track('two', 'A'), track('three', 'A')],
+  assert.equal(
+    smartShuffle(
+      [track('one', 'A'), track('two', 'A'), track('three', 'A')],
+      [],
+      () => 0.5
+    ).length,
+    3
+  );
+
+  const singles = smartShuffle(
+    [
+      track('s1', 'A', { album: 'Single' }),
+      track('s2', 'B', { album: 'Single' }),
+      track('s3', 'C', { album: '' }),
+    ],
     [],
     () => 0.5
-  ).length, 3);
+  );
+  assert.equal(singles.length, 3);
+  for (let index = 1; index < singles.length; index++) {
+    assert.notEqual(singles[index].artist, singles[index - 1].artist);
+  }
 });
 
-test('recommendations omit recent early skips and duplicate queue IDs', () => {
+test('recommendations omit recent early skips, excluded queue IDs, and duplicate songs', () => {
   const seed = track('seed', 'A');
   const recommendations = recommendCandidates(
     seed,
-    [track('okay', 'B'), track('skip', 'C'), track('okay', 'D')],
-    [event('skip', 'skip_early')],
+    [
+      track('okay', 'B', { title: 'Same Song' }),
+      track('skip', 'C'),
+      track('okay', 'D'),
+      track('yt-duplicate', 'B', { title: 'Same Song (Official Audio)' }),
+      track('already-queued', 'E'),
+    ],
+    [event('skip', 'skip_early', 1500)],
     ['already-queued'],
     10,
     2000
@@ -110,11 +133,11 @@ test('likes influence recommendations and artist streaks are avoided', () => {
     seed,
     candidates,
     [
-      event('liked', 'like'),
-      event('liked-two', 'play_completed'),
-      event('other', 'like'),
-      event('liked', 'play_start'),
-      event('similar', 'play_start'),
+      event('liked', 'like', 1001),
+      event('liked-two', 'play_completed', 1002),
+      event('other', 'like', 1003),
+      event('liked', 'play_start', 1004),
+      event('similar', 'play_start', 1005),
     ],
     [],
     3,
