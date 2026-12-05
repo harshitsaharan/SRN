@@ -5,7 +5,8 @@ import {
   savePlaybackEvent,
 } from '../storage/indexedDb';
 import { loadSavedOnlineTracks } from '../storage/localSettings';
-import { fetchSmartShuffleRecommendations } from './ytMusicCatalog';
+import { extractPrimaryArtistName } from '../storage/followedArtists';
+import { fetchSmartShuffleRecommendations, fetchStationMixFast } from './ytMusicCatalog';
 import { recommendCandidates } from './recommendationAlgorithms';
 
 const EVENT_DEBOUNCE_MS = 500;
@@ -18,6 +19,10 @@ function pruneStaleDebounceEntries(now: number): void {
       recentEventWrites.delete(key);
     }
   }
+}
+
+function normalizeTitleKey(title: string): string {
+  return title.toLowerCase().replace(/\(.*?\)|\[.*?\]/g, '').trim();
 }
 
 export async function getRecommendedTracks({
@@ -50,19 +55,38 @@ export async function getRecommendedTracks({
   if (!currentTrack || signal?.aborted) return [];
 
   const excluded = new Set([currentTrackId, ...excludeTrackIds]);
+  const excludedTitleSet = new Set(excludeTrackTitles.map((title) => normalizeTitleKey(title)));
   const since = Date.now() - 7 * 86400000;
-  const [events, candidates] = await Promise.all([
+  const primaryArtist = extractPrimaryArtistName(currentTrack.artist);
+
+  const [events, smartCandidates, artistRadioTracks] = await Promise.all([
     loadPlaybackEvents(effectiveUserId, since),
     fetchSmartShuffleRecommendations(
       currentTrack,
       excluded,
-      new Set(excludeTrackTitles.map((title) => title.toLocaleLowerCase())),
+      excludedTitleSet,
       Math.max(limit * 3, 24),
       signal
     ),
+    !currentTrack.isBuiltIn && primaryArtist
+      ? fetchStationMixFast(`${primaryArtist} Hits`, signal).catch(() => [] as Track[])
+      : Promise.resolve([] as Track[]),
   ]);
   if (signal?.aborted) return [];
 
+  // Merge smart shuffle recommendations + primary artist hits without duplicate IDs or titles
+  const candidateMap = new Map<string, Track>();
+  const seenTitles = new Set<string>(excludedTitleSet);
+
+  for (const track of [...smartCandidates, ...artistRadioTracks]) {
+    if (excluded.has(track.id) || candidateMap.has(track.id)) continue;
+    const titleKey = normalizeTitleKey(track.title);
+    if (titleKey && seenTitles.has(titleKey)) continue;
+    if (titleKey) seenTitles.add(titleKey);
+    candidateMap.set(track.id, track);
+  }
+
+  const candidates = Array.from(candidateMap.values());
   const recentEvents = events.filter((event) => event.created_at >= since);
 
   // Merge caller history, saved online tracks, current track, and candidates so behavioral affinity resolves past events
