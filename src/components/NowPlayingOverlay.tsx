@@ -168,19 +168,49 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
     return () => clearTimeout(tid);
   }, [heartBurstKey]);
 
-  const activeLyricText = useMemo(() => {
-    if (!track || track.lyrics.length === 0) return null;
-    const effective = currentTime + settings.lyricOffset;
-    let found: string | null = null;
-    for (let i = 0; i < track.lyrics.length; i++) {
-      if (effective >= track.lyrics[i].time) {
-        found = track.lyrics[i].text;
+  useEffect(() => {
+    setMoreMenuOpen(false);
+    setArtSwipeOffsetX(0);
+  }, [track?.id]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (lyricCardOpen) {
+        setLyricCardOpen(false);
+      } else if (moreMenuOpen) {
+        setMoreMenuOpen(false);
+      } else if (mobileSubPane !== 'none') {
+        setMobileSubPane('none');
       } else {
-        break;
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, lyricCardOpen, moreMenuOpen, mobileSubPane, onClose]);
+
+  const activeLyricText = useMemo(() => {
+    const lyrics = track?.lyrics;
+    if (!lyrics || lyrics.length === 0) return null;
+    const effective = currentTime + settings.lyricOffset;
+    let low = 0;
+    let high = lyrics.length - 1;
+    let bestIdx = -1;
+
+    while (low <= high) {
+      const mid = (low + high) >> 1;
+      if (lyrics[mid].time <= effective) {
+        bestIdx = mid;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
       }
     }
-    return found ?? track.lyrics[0]?.text ?? null;
-  }, [track, currentTime, settings.lyricOffset]);
+
+    return bestIdx >= 0 ? lyrics[bestIdx].text : lyrics[0]?.text ?? null;
+  }, [track?.lyrics, currentTime, settings.lyricOffset]);
 
   if (!isOpen || !track) return null;
 
@@ -416,15 +446,14 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
               onTouchMove={handleArtworkTouchMove}
               onTouchEnd={handleArtworkTouchEnd}
               onTouchCancel={handleArtworkTouchCancel}
-              style={
-                artSwipeOffsetX !== 0
-                  ? {
-                      transform: `translateX(${artSwipeOffsetX}px)`,
-                      opacity: Math.max(0.75, 1 - Math.abs(artSwipeOffsetX) / 140),
-                      transition: 'none',
-                    }
-                  : undefined
-              }
+              style={{
+                transform: artSwipeOffsetX !== 0 ? `translateX(${artSwipeOffsetX}px)` : 'translateX(0px)',
+                opacity: artSwipeOffsetX !== 0 ? Math.max(0.75, 1 - Math.abs(artSwipeOffsetX) / 140) : 1,
+                transition:
+                  artSwipeOffsetX !== 0
+                    ? 'none'
+                    : 'transform 180ms ease-out, opacity 180ms ease-out',
+              }}
               title="Swipe artwork to skip • Double-tap to favorite"
               className="relative aspect-square rounded-3xl overflow-hidden shadow-2xl border border-white/15 cursor-pointer select-none srn-card-interactive touch-pan-y"
             >
