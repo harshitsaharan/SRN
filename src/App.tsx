@@ -197,7 +197,7 @@ function loadLocalProfileBootstrap() {
   };
 }
 
-function fisherYatesShuffle<T>(items: readonly T[]): T[] {
+function gentleSwapShuffle<T>(items: readonly T[]): T[] {
   const arr = [...items];
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -228,7 +228,12 @@ function getNormalizedArtistKey(track?: Track | null): string {
 }
 
 type TrackLanguageBucket = 'english' | 'hindi' | 'punjabi' | 'other';
-type VibeCluster = 'hiphop_rap' | 'late_night_dark' | 'chill_soft_acoustic' | 'upbeat_hype_energy' | 'pop_rb';
+type VibeCluster =
+  | 'hiphop_rap'
+  | 'late_night_dark'
+  | 'chill_soft_acoustic'
+  | 'upbeat_hype_energy'
+  | 'pop_rb';
 
 const PUNJABI_MARKERS = [
   'punjabi',
@@ -297,6 +302,37 @@ const HINDI_MARKERS = [
   'dhol',
   'bhajan',
   'aarti',
+];
+
+const ENGLISH_EXPLICIT_MARKERS = [
+  'english',
+  'hip hop',
+  'hip-hop',
+  'trap',
+  'drill',
+  'r&b',
+  'rnb',
+  'eminem',
+  'kendrick',
+  'drake',
+  'travis scott',
+  '21 savage',
+  'j. cole',
+  'j cole',
+  'future',
+  'lil baby',
+  'tyler',
+  'kanye',
+  'playboi carti',
+  'metro boomin',
+  'weeknd',
+  'dua lipa',
+  'bruno mars',
+  'ariana',
+  'post malone',
+  'sza',
+  'frank ocean',
+  'taylor swift',
 ];
 
 const VIBE_KEYWORDS: Record<VibeCluster, string[]> = {
@@ -453,6 +489,11 @@ function containsToken(haystack: string, marker: string): boolean {
 }
 
 export function detectTrackLanguageBucket(track: Track): TrackLanguageBucket {
+  const direct = (track.language || '').trim().toLowerCase();
+  if (direct === 'punjabi' || direct === 'pa') return 'punjabi';
+  if (direct === 'hindi' || direct === 'hi') return 'hindi';
+  if (direct === 'english' || direct === 'en') return 'english';
+
   const raw = `${track.title} ${track.artist} ${track.album ?? ''} ${track.genre ?? ''}`;
   const lower = raw.toLowerCase();
 
@@ -465,9 +506,11 @@ export function detectTrackLanguageBucket(track: Track): TrackLanguageBucket {
   if (hasNonLatinScript(raw)) {
     return 'other';
   }
+  if (ENGLISH_EXPLICIT_MARKERS.some((m) => containsToken(lower, m))) {
+    return 'english';
+  }
 
-  const latinLetters = (raw.match(/[a-zA-Z]/g) || []).length;
-  return latinLetters >= 2 ? 'english' : 'other';
+  return 'other';
 }
 
 export function getTrackVibeClusters(track: Track): Set<VibeCluster> {
@@ -476,7 +519,7 @@ export function getTrackVibeClusters(track: Track): Set<VibeCluster> {
 
   for (const [cluster, words] of Object.entries(VIBE_KEYWORDS) as [VibeCluster, string[]][]) {
     for (const word of words) {
-      if (hay.includes(word)) {
+      if (containsToken(hay, word)) {
         clusters.add(cluster);
         break;
       }
@@ -492,7 +535,7 @@ export function isCompatibleWithSessionAnchor(anchor: Track | null, candidate: T
   const anchorLang = detectTrackLanguageBucket(anchor);
   const candLang = detectTrackLanguageBucket(candidate);
 
-  if (anchorLang !== 'other' && candLang !== anchorLang) {
+  if (anchorLang !== 'other' && candLang !== 'other' && candLang !== anchorLang) {
     return false;
   }
 
@@ -553,25 +596,33 @@ export function scoreTrackAgainstContext(
     const recentIdx = ctx?.recentHistory ? ctx.recentHistory.indexOf(candidate.id) : -1;
     if (recentIdx >= 0) score -= Math.max(12, 35 - recentIdx * 2);
     if (candArtistKey && ctx?.sessionPlayedArtists?.has(candArtistKey)) score -= 22;
-    return score + Math.random() * 24;
+    return score + Math.random() * 4;
+  }
+
+  const refLang = detectTrackLanguageBucket(reference);
+  const candLang = detectTrackLanguageBucket(candidate);
+  if (refLang !== 'other' && candLang === refLang) {
+    score += 22;
+  } else if (refLang !== 'other' && candLang !== 'other' && candLang !== refLang) {
+    score -= 45;
   }
 
   const refArtist = getNormalizedArtistKey(reference);
   const anchorArtist = getNormalizedArtistKey(anchor);
 
   if (refArtist && candArtistKey) {
-    if (candArtistKey === refArtist) score += 28;
-    else if (candArtistKey.includes(refArtist) || refArtist.includes(candArtistKey)) score += 18;
+    if (candArtistKey === refArtist) score += 30;
+    else if (candArtistKey.includes(refArtist) || refArtist.includes(candArtistKey)) score += 20;
   }
 
   if (anchor && anchor.id !== reference.id && anchorArtist && candArtistKey) {
     if (candArtistKey === anchorArtist || candArtistKey.includes(anchorArtist)) {
-      score += 10;
+      score += 14;
     }
   }
 
   if (candArtistKey && candArtistKey !== refArtist && ctx?.sessionPlayedArtists?.has(candArtistKey)) {
-    score -= 20;
+    score -= 18;
   }
 
   const recentIdx = ctx?.recentHistory ? ctx.recentHistory.indexOf(candidate.id) : -1;
@@ -589,18 +640,18 @@ export function scoreTrackAgainstContext(
   const refVibes = getTrackVibeClusters(reference);
   const candVibes = getTrackVibeClusters(candidate);
   for (const v of refVibes) {
-    if (candVibes.has(v)) score += 16;
+    if (candVibes.has(v)) score += 18;
   }
 
   const candTitle = (candidate.title || '').toLowerCase();
   const refTitle = (reference.title || '').toLowerCase();
   for (const tag of ['remix', 'sped up', 'slowed', '8d', 'nightcore', 'karaoke', 'instrumental']) {
     if (candTitle.includes(tag) && !refTitle.includes(tag)) {
-      score -= 18;
+      score -= 22;
     }
   }
 
-  return score + Math.random() * 20;
+  return score + Math.random() * 4;
 }
 
 function spotifyStyleShuffleIds(
@@ -646,23 +697,40 @@ function spotifyStyleShuffleIds(
 
     const ranked = [...base].sort(
       (a, b) =>
-        scoreTrackAgainstContext(anchorTrack ?? null, activeTrack ?? anchorTrack ?? undefined, b, ctxOpts) -
-        scoreTrackAgainstContext(anchorTrack ?? null, activeTrack ?? anchorTrack ?? undefined, a, ctxOpts)
+        scoreTrackAgainstContext(
+          anchorTrack ?? null,
+          activeTrack ?? anchorTrack ?? undefined,
+          b,
+          ctxOpts
+        ) -
+        scoreTrackAgainstContext(
+          anchorTrack ?? null,
+          activeTrack ?? anchorTrack ?? undefined,
+          a,
+          ctxOpts
+        )
     );
 
-    const tier1 = fisherYatesShuffle(ranked.slice(0, Math.max(1, Math.ceil(ranked.length * 0.45))));
-    const tier2 = fisherYatesShuffle(
-      ranked.slice(Math.max(1, Math.ceil(ranked.length * 0.45)), Math.ceil(ranked.length * 0.8))
-    );
-    const tier3 = fisherYatesShuffle(ranked.slice(Math.ceil(ranked.length * 0.8)));
+    const topCutoff = Math.max(1, Math.ceil(ranked.length * 0.45));
+    const topTier = [...ranked.slice(0, topCutoff)];
+    for (let i = 0; i < topTier.length - 1; i += 2) {
+      if (Math.random() < 0.35) {
+        [topTier[i], topTier[i + 1]] = [topTier[i + 1], topTier[i]];
+      }
+    }
 
-    return [...tier1, ...tier2, ...tier3].map((t) => t.id);
+    const midTier = gentleSwapShuffle(
+      ranked.slice(topCutoff, Math.ceil(ranked.length * 0.8))
+    );
+    const tailTier = gentleSwapShuffle(ranked.slice(Math.ceil(ranked.length * 0.8)));
+
+    return [...topTier, ...midTier, ...tailTier].map((t) => t.id);
   };
 
   return [
     ...rankBucket(unplayedInSession),
     ...rankBucket(alreadyPlayedInSession),
-    ...fisherYatesShuffle(unknownIds),
+    ...gentleSwapShuffle(unknownIds),
   ];
 }
 
@@ -677,8 +745,15 @@ function weaveSpotifySmartTail(
   sessionPlayedTitles?: ReadonlySet<string>,
   sessionPlayedArtists?: ReadonlySet<string>
 ): string[] {
-  const cleanPicks = fisherYatesShuffle(
-    smartPickIds.filter((id) => {
+  const ctxOpts: ShuffleContextOptions = {
+    sessionPlayedIds,
+    sessionPlayedTitles,
+    sessionPlayedArtists,
+    recentHistory,
+  };
+
+  const cleanPicks = smartPickIds
+    .filter((id) => {
       const track = tracksById[id];
       if (!track) return false;
       if (anchorTrack && !isCompatibleWithSessionAnchor(anchorTrack, track)) return false;
@@ -687,7 +762,21 @@ function weaveSpotifySmartTail(
       if (tKey && sessionPlayedTitles?.has(tKey)) return false;
       return true;
     })
-  );
+    .sort(
+      (a, b) =>
+        scoreTrackAgainstContext(
+          anchorTrack ?? null,
+          activeTrack ?? anchorTrack ?? undefined,
+          tracksById[b],
+          ctxOpts
+        ) -
+        scoreTrackAgainstContext(
+          anchorTrack ?? null,
+          activeTrack ?? anchorTrack ?? undefined,
+          tracksById[a],
+          ctxOpts
+        )
+    );
 
   const shuffledUserTail = spotifyStyleShuffleIds(
     userTailIds,
@@ -1138,7 +1227,9 @@ export function App() {
           restoredIdx = Math.max(0, Math.min(validQueue.length - 1, restoredIdx));
           const restoredTrack = fullMap[validQueue[restoredIdx]];
           const resumeSec =
-            restoredTrack && savedPlayback.currentTime > 0 && savedPlayback.currentTime < restoredTrack.duration - 1
+            restoredTrack &&
+            savedPlayback.currentTime > 0 &&
+            savedPlayback.currentTime < restoredTrack.duration - 1
               ? savedPlayback.currentTime
               : 0;
 
@@ -1268,9 +1359,15 @@ export function App() {
   }, []);
 
   const buildFlowRanking = useCallback((excludeIds: string[] = []): string[] => {
-    const { tracks: allTracks, bannedIds: banned, favoriteIds: favs, flowStats: stats, settings: cfg } =
-      stateRef.current;
+    const {
+      tracks: allTracks,
+      bannedIds: banned,
+      favoriteIds: favs,
+      flowStats: stats,
+      settings: cfg,
+    } = stateRef.current;
 
+    const anchor = sessionAnchorTrackRef.current ?? null;
     const favGenres = new Set(
       allTracks.filter((t) => favs.includes(t.id)).map((t) => t.genre.toLowerCase())
     );
@@ -1285,7 +1382,8 @@ export function App() {
         !excludeIds.includes(t.id) &&
         !sessionPlayedIdsRef.current.has(t.id) &&
         !excludedGenres.has(t.genre.toLowerCase()) &&
-        !(cfg.aiStrictMode && isLikelyAiTrack(t))
+        !(cfg.aiStrictMode && isLikelyAiTrack(t)) &&
+        (!anchor || isCompatibleWithSessionAnchor(anchor, t))
     );
 
     const discoveryRatio = cfg.flowTuner.discoveryLevel / 100;
@@ -1293,7 +1391,7 @@ export function App() {
 
     const scored = candidates.map((t) => {
       const st = stats[t.id];
-      let score = Math.random() * (22 + discoveryRatio * 24);
+      let score = Math.random() * (6 + discoveryRatio * 8);
       const famWeight = 1.2 - discoveryRatio * 0.6;
       if (favs.includes(t.id)) score += 22 * famWeight;
       if (favGenres.has(t.genre.toLowerCase())) score += 12 * famWeight;
@@ -1338,7 +1436,11 @@ export function App() {
       const { bannedIds: banned, settings: cfg, tracks: localTracks, tracksById: map } =
         stateRef.current;
 
-      const activeArtist = (extractPrimaryArtistName(activeTrack.artist) || activeTrack.artist || '').trim();
+      const activeArtist = (
+        extractPrimaryArtistName(activeTrack.artist) ||
+        activeTrack.artist ||
+        ''
+      ).trim();
       const activeArtistLower = getNormalizedArtistKey(activeTrack);
       const anchorArtistLower = getNormalizedArtistKey(anchor);
 
@@ -1354,7 +1456,10 @@ export function App() {
         if (cfg.aiStrictMode && isLikelyAiTrack(candidate)) return false;
         if (!isCompatibleWithSessionAnchor(anchor, candidate)) return false;
         const normTitle = normalizeTitleKey(candidate.title);
-        if (normTitle && (excludeTitles.has(normTitle) || sessionPlayedTitlesRef.current.has(normTitle))) {
+        if (
+          normTitle &&
+          (excludeTitles.has(normTitle) || sessionPlayedTitlesRef.current.has(normTitle))
+        ) {
           return false;
         }
         return true;
@@ -1417,12 +1522,15 @@ export function App() {
           ? `${activeArtist} ${langPrefix} ${isHipHopContext ? 'Hip Hop' : 'Official'}`.trim()
           : '';
       const q2 =
-        !activeTrack.isBuiltIn
+        !activeTrack.isBuiltIn && (langPrefix || isHipHopContext)
           ? isHipHopContext
             ? `${langPrefix} Hip Hop Rap mix`.trim()
             : `${langPrefix} ${activeTrack.genre || 'Music'} mix`.trim()
           : '';
-      const q3 = !activeTrack.isBuiltIn && activeArtist ? `${activeArtist} songs`.trim() : '';
+      const q3 =
+        !activeTrack.isBuiltIn && activeArtist
+          ? `${activeArtist} ${langPrefix} songs`.trim()
+          : '';
 
       const [resArtist, resVibe, resArtistBroad, resRecs] = await Promise.allSettled([
         q1
@@ -1475,12 +1583,12 @@ export function App() {
       if (resVibe.status === 'fulfilled') consume(resVibe.value);
       if (resRecs.status === 'fulfilled') consume(resRecs.value);
 
-      const rankedArtist = fisherYatesShuffle(artistPool).sort(
+      const rankedArtist = [...artistPool].sort(
         (a, b) =>
           scoreTrackAgainstContext(anchor, activeTrack, b, ctxOpts) -
           scoreTrackAgainstContext(anchor, activeTrack, a, ctxOpts)
       );
-      const rankedRelated = fisherYatesShuffle(relatedPool).sort(
+      const rankedRelated = [...relatedPool].sort(
         (a, b) =>
           scoreTrackAgainstContext(anchor, activeTrack, b, ctxOpts) -
           scoreTrackAgainstContext(anchor, activeTrack, a, ctxOpts)
@@ -2107,7 +2215,10 @@ export function App() {
           dur > cfg.automixDuration + 2 &&
           dur - time <= cfg.automixDuration &&
           crossfadeTriggeredForIndexRef.current !== idx &&
-          (idx + 1 < q.length || cfg.repeatMode === 'all' || stateRef.current.flowActive || cfg.autoplaySimilar)
+          (idx + 1 < q.length ||
+            cfg.repeatMode === 'all' ||
+            stateRef.current.flowActive ||
+            cfg.autoplaySimilar)
         ) {
           crossfadeTriggeredForIndexRef.current = idx;
           advanceNext(true, false);
@@ -2162,7 +2273,14 @@ export function App() {
         setIsPlaying(true);
       }
     }
-  }, [currentIndex, currentTrack, isPlaying, persistCurrentPlaybackState, playAtQueueIndex, queueIds.length]);
+  }, [
+    currentIndex,
+    currentTrack,
+    isPlaying,
+    persistCurrentPlaybackState,
+    playAtQueueIndex,
+    queueIds.length,
+  ]);
 
   const weaveSmartShuffleForTrack = useCallback(
     async (activeTrack: Track, force = false) => {
@@ -2285,7 +2403,9 @@ export function App() {
           latest.settings.autoplaySimilar &&
           !(playlistModeRef.current && latest.settings.repeatMode === 'all');
         if (!smartShuffleActive && !autoplayActive) return;
-        if (playlistModeRef.current && latest.settings.repeatMode === 'all' && !smartShuffleActive) return;
+        if (playlistModeRef.current && latest.settings.repeatMode === 'all' && !smartShuffleActive) {
+          return;
+        }
 
         const smartRecs = recs.map((r) => ({ ...r, isSmartPick: true }));
         const newMap: Record<string, Track> = {};
@@ -2420,31 +2540,40 @@ export function App() {
   );
 
   const handleShuffleOnlineTracks = useCallback(
-    (list: Track[]) => {
+    (list: Track[], preferredAnchor?: Track | null) => {
       if (list.length === 0) return;
       setFlowActive(false);
       playlistModeRef.current = false;
       unshuffledQueueRef.current = null;
       smartSeedKeyRef.current = null;
-      resetCurrentSessionMemory(null);
 
       const newMapEntries: Record<string, Track> = {};
       for (const t of list) newMapEntries[t.id] = t;
       setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
       mergeOnlineIntoStateRef(newMapEntries);
 
+      const resolvedAnchor =
+        preferredAnchor ??
+        list.find((t) => detectTrackLanguageBucket(t) !== 'other') ??
+        list[0];
+
+      const compatibleList = resolvedAnchor
+        ? list.filter((t) => isCompatibleWithSessionAnchor(resolvedAnchor, t))
+        : list;
+      const poolToShuffle = compatibleList.length > 0 ? compatibleList : list;
+
       const shuffledIds = spotifyStyleShuffleIds(
-        list.map((t) => t.id),
+        poolToShuffle.map((t) => t.id),
         newMapEntries,
         stateRef.current.recentIds,
-        null,
-        null,
+        resolvedAnchor,
+        resolvedAnchor,
         new Set<string>(),
         new Set<string>(),
         new Set<string>()
       );
 
-      const seedTrack = newMapEntries[shuffledIds[0]] ?? list[0];
+      const seedTrack = newMapEntries[shuffledIds[0]] ?? resolvedAnchor ?? list[0];
       sessionAnchorTrackRef.current = seedTrack;
       radioSeedTrackRef.current = seedTrack;
       resetCurrentSessionMemory(seedTrack);
@@ -2539,7 +2668,8 @@ export function App() {
         const nonSmartTail = prev
           .slice(safeIdx + 1)
           .filter((id) => !stateRef.current.tracksById[id]?.isSmartPick);
-        const anchor = sessionAnchorTrackRef.current ?? stateRef.current.tracksById[prev[safeIdx]] ?? null;
+        const anchor =
+          sessionAnchorTrackRef.current ?? stateRef.current.tracksById[prev[safeIdx]] ?? null;
         const tail = spotifyStyleShuffleIds(
           nonSmartTail,
           stateRef.current.tracksById,
@@ -2892,7 +3022,8 @@ export function App() {
     setQueueIds((prev) => {
       if (currentIndex < 0 || currentIndex >= prev.length - 1) return prev;
       const head = prev.slice(0, currentIndex + 1);
-      const anchor = sessionAnchorTrackRef.current ?? stateRef.current.tracksById[prev[currentIndex]] ?? null;
+      const anchor =
+        sessionAnchorTrackRef.current ?? stateRef.current.tracksById[prev[currentIndex]] ?? null;
       const tail = spotifyStyleShuffleIds(
         prev.slice(currentIndex + 1),
         stateRef.current.tracksById,
@@ -2912,7 +3043,9 @@ export function App() {
   const handleSaveQueueAsPlaylist = useCallback(
     (name: string) => {
       const start = Math.max(0, currentIndex);
-      const trackIds = Array.from(new Set(queueIds.slice(start))).filter((id) => Boolean(tracksById[id]));
+      const trackIds = Array.from(new Set(queueIds.slice(start))).filter((id) =>
+        Boolean(tracksById[id])
+      );
       if (trackIds.length === 0) {
         showToast('There are no playable tracks in the queue to save');
         return;
@@ -2998,7 +3131,9 @@ export function App() {
               return t;
             })
           );
-          showToast(matched > 0 ? `Loaded .LRC lyrics onto ${matched} track(s)` : 'No matching track for .LRC');
+          showToast(
+            matched > 0 ? `Loaded .LRC lyrics onto ${matched} track(s)` : 'No matching track for .LRC'
+          );
           return;
         }
 
@@ -3214,7 +3349,12 @@ export function App() {
             setFollowedArtists((prev) => {
               const updated = prev.map((a) =>
                 a.name.trim().toLowerCase() === payload.name.trim().toLowerCase()
-                  ? { ...a, id: resolved.id || a.id, imageUrl: resolved.imageUrl, token: resolved.token || a.token }
+                  ? {
+                      ...a,
+                      id: resolved.id || a.id,
+                      imageUrl: resolved.imageUrl,
+                      token: resolved.token || a.token,
+                    }
                   : a
               );
               saveFollowedArtists(updated);
@@ -3232,7 +3372,10 @@ export function App() {
       void fetchStationMixFast(`${artistName} Hits`)
         .then((tracksList) => {
           if (tracksList.length > 0) {
-            handleShuffleOnlineTracks(tracksList);
+            const artistLower = artistName.trim().toLowerCase();
+            const artistSeed =
+              tracksList.find((t) => t.artist.toLowerCase().includes(artistLower)) ?? tracksList[0];
+            handleShuffleOnlineTracks(tracksList, artistSeed);
           }
         })
         .catch(() => {});
@@ -3353,7 +3496,17 @@ export function App() {
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 4000);
     showToast('Exported SRN backup JSON');
-  }, [bannedIds, favoriteIds, flowStats, folders, playlists, recentIds, searchHistory, settings, showToast]);
+  }, [
+    bannedIds,
+    favoriteIds,
+    flowStats,
+    folders,
+    playlists,
+    recentIds,
+    searchHistory,
+    settings,
+    showToast,
+  ]);
 
   const handleImportBackup = useCallback(
     async (jsonText: string) => {
@@ -3379,7 +3532,11 @@ export function App() {
           'searchHistory',
         ];
         if (!backupKeys.some(has)) throw new Error('The file contains no SRN backup data.');
-        if (backup.schemaVersion !== undefined && backup.schemaVersion !== 1 && backup.schemaVersion !== 2) {
+        if (
+          backup.schemaVersion !== undefined &&
+          backup.schemaVersion !== 1 &&
+          backup.schemaVersion !== 2
+        ) {
           throw new Error('This backup version is not supported.');
         }
 
@@ -3525,7 +3682,8 @@ export function App() {
         ].filter(Boolean);
         showToast(`Backup restored: ${summary.join(', ') || 'settings updated'}`);
       } catch (error) {
-        const message = error instanceof Error ? error.message : 'Check the file and available storage.';
+        const message =
+          error instanceof Error ? error.message : 'Check the file and available storage.';
         showToast(`Could not restore backup: ${message}`);
       }
     },
@@ -3724,7 +3882,9 @@ export function App() {
     if (downloadBatchBusyRef.current) return;
 
     const ids = Array.from(new Set(queueIds.slice(Math.max(0, currentIndex + 1))));
-    const batch = ids.map((id) => tracksById[id]).filter((track): track is Track => Boolean(track));
+    const batch = ids
+      .map((id) => tracksById[id])
+      .filter((track): track is Track => Boolean(track));
     if (batch.length === 0) {
       showToast('There are no upcoming tracks to download');
       return;
@@ -3769,15 +3929,16 @@ export function App() {
                     status: controller.signal.aborted
                       ? 'cancelled'
                       : result.ok
-                        ? 'started'
-                        : 'failed',
+                      ? 'started'
+                      : 'failed',
                     message: result.message,
                   }
                 : job
             )
           );
         } catch (error) {
-          const message = error instanceof Error ? error.message : 'Download could not be started';
+          const message =
+            error instanceof Error ? error.message : 'Download could not be started';
           setDownloadJobs((current) =>
             current.map((job) =>
               job.id === jobId ? { ...job, status: 'failed', message } : job
@@ -4142,7 +4303,10 @@ export function App() {
           Math.round(dur * 1000),
           stateRef.current.settings.playbackRate || 1
         );
-      } else if ('mediaSession' in navigator && typeof navigator.mediaSession.setPositionState === 'function') {
+      } else if (
+        'mediaSession' in navigator &&
+        typeof navigator.mediaSession.setPositionState === 'function'
+      ) {
         if (dur > 0 && Number.isFinite(dur)) {
           try {
             navigator.mediaSession.setPositionState({
@@ -4184,7 +4348,12 @@ export function App() {
   const handleOpenSearchTab = useCallback(() => navigateTab('search'), [navigateTab]);
 
   const handleExplicitPlay = useCallback(async () => {
-    const { queueIds: q, currentIndex: idx, tracksById: map, currentTime: resumeSec } = stateRef.current;
+    const {
+      queueIds: q,
+      currentIndex: idx,
+      tracksById: map,
+      currentTime: resumeSec,
+    } = stateRef.current;
     const active = idx >= 0 ? map[q[idx]] : undefined;
     if (!active) {
       if (q.length > 0) await playAtQueueIndex(0);
@@ -4369,7 +4538,10 @@ export function App() {
   }, [advanceNext, handleExplicitPause, handleExplicitPlay, handlePrev, handleSeekTrack]);
 
   useEffect(() => {
-    if (!('mediaSession' in navigator) || typeof navigator.mediaSession.setPositionState !== 'function') {
+    if (
+      !('mediaSession' in navigator) ||
+      typeof navigator.mediaSession.setPositionState !== 'function'
+    ) {
       return;
     }
     const dur = duration > 0 ? duration : currentTrack?.duration ?? 0;
@@ -4449,7 +4621,12 @@ export function App() {
     ? 'bg-black/95 border-white/10'
     : 'bg-zinc-950/75 border-white/10';
 
-  const navItems: { id: NavTab; label: string; shortLabel: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  const navItems: {
+    id: NavTab;
+    label: string;
+    shortLabel: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = [
     { id: 'home', label: 'Home', shortLabel: 'Home', icon: Home },
     { id: 'search', label: 'Search', shortLabel: 'Search', icon: Search },
     { id: 'library', label: 'Library', shortLabel: 'Library', icon: Library },
@@ -4494,9 +4671,13 @@ export function App() {
             profile={userProfile}
             theme={settings.theme}
             followedArtists={followedArtists}
-            favoriteTracks={favoriteIds.map((id) => tracksById[id]).filter((track): track is Track => Boolean(track))}
+            favoriteTracks={favoriteIds
+              .map((id) => tracksById[id])
+              .filter((track): track is Track => Boolean(track))}
             favoriteCount={favoriteIds.length}
-            recentTracks={recentIds.map((id) => tracksById[id]).filter((track): track is Track => Boolean(track))}
+            recentTracks={recentIds
+              .map((id) => tracksById[id])
+              .filter((track): track is Track => Boolean(track))}
             playlists={playlists}
             tracksById={tracksById}
             totalPlays={Object.values(flowStats).reduce((total, stats) => total + (stats.plays || 0), 0)}
@@ -4569,7 +4750,9 @@ export function App() {
                 <SrnLogo size={30} animated playing={isPlaying} className="shrink-0 drop-shadow-lg" />
               )}
               <div>
-                <div className="text-base font-black tracking-tight group-hover:text-[var(--ink-primary)] transition-colors">SRN</div>
+                <div className="text-base font-black tracking-tight group-hover:text-[var(--ink-primary)] transition-colors">
+                  SRN
+                </div>
                 <div className="text-[10px] uppercase tracking-widest opacity-55 flex items-center gap-1.5">
                   <span>{userProfile ? userProfile.name : 'Pro Stream'}</span>
                 </div>
@@ -4710,7 +4893,11 @@ export function App() {
             aria-label="Account and Settings"
           >
             {userProfile.avatarUrl ? (
-              <img src={userProfile.avatarUrl} alt={userProfile.name} className="w-full h-full object-cover" />
+              <img
+                src={userProfile.avatarUrl}
+                alt={userProfile.name}
+                className="w-full h-full object-cover"
+              />
             ) : userProfile.name !== 'Listener' ? (
               <span>{userProfile.name[0]?.toUpperCase()}</span>
             ) : (
@@ -4744,7 +4931,11 @@ export function App() {
                     style={{ background: userProfile.accentColor || '#fa2d48', color: '#fff' }}
                   >
                     {userProfile.avatarUrl ? (
-                      <img src={userProfile.avatarUrl} alt={userProfile.name} className="h-full w-full object-cover" />
+                      <img
+                        src={userProfile.avatarUrl}
+                        alt={userProfile.name}
+                        className="h-full w-full object-cover"
+                      />
                     ) : (
                       userProfile.name[0]?.toUpperCase() || 'S'
                     )}
@@ -4784,7 +4975,9 @@ export function App() {
                       <div
                         key={profile.id ?? profile.name}
                         className={`flex items-center gap-1.5 rounded-2xl border px-2 py-1.5 transition ${
-                          active ? 'border-white/25 bg-white/[0.1]' : 'border-white/10 bg-white/[0.035]'
+                          active
+                            ? 'border-white/25 bg-white/[0.1]'
+                            : 'border-white/10 bg-white/[0.035]'
                         }`}
                       >
                         <button
@@ -4885,7 +5078,9 @@ export function App() {
                       <span>Audio DSP &amp; 10-Band EQ</span>
                     </span>
                     {settings.singMode !== 'off' && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--ink-primary)]">SING</span>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--ink-primary)]">
+                        SING
+                      </span>
                     )}
                   </button>
                   <button
@@ -4901,7 +5096,9 @@ export function App() {
                     </span>
                     {(sleepRemainingSec !== null || sleepAfterTrack) && (
                       <span className="text-[10px] font-mono text-[var(--ink-primary)]">
-                        {sleepAfterTrack ? '1 Track' : `${Math.floor((sleepRemainingSec ?? 0) / 60)}m`}
+                        {sleepAfterTrack
+                          ? '1 Track'
+                          : `${Math.floor((sleepRemainingSec ?? 0) / 60)}m`}
                       </span>
                     )}
                   </button>
@@ -5031,7 +5228,11 @@ export function App() {
           )}
 
           {activeTab === 'ytmusic' && (
-            <Suspense fallback={<div className="py-16 text-center text-xs text-white/50">Loading Explore...</div>}>
+            <Suspense
+              fallback={
+                <div className="py-16 text-center text-xs text-white/50">Loading Explore...</div>
+              }
+            >
               <YtMusicView
                 currentTrackId={currentTrack?.id ?? null}
                 favoriteIds={favoriteIds}
@@ -5049,7 +5250,11 @@ export function App() {
           )}
 
           {activeTab === 'search' && (
-            <Suspense fallback={<div className="py-16 text-center text-xs text-white/50">Loading Search...</div>}>
+            <Suspense
+              fallback={
+                <div className="py-16 text-center text-xs text-white/50">Loading Search...</div>
+              }
+            >
               <SearchView
                 tracks={tracks}
                 tracksById={tracksById}
@@ -5085,7 +5290,11 @@ export function App() {
           )}
 
           {activeTab === 'library' && (
-            <Suspense fallback={<div className="py-16 text-center text-xs text-white/50">Loading Library...</div>}>
+            <Suspense
+              fallback={
+                <div className="py-16 text-center text-xs text-white/50">Loading Library...</div>
+              }
+            >
               <LibraryView
                 tracks={tracks}
                 tracksById={tracksById}
@@ -5119,7 +5328,11 @@ export function App() {
           )}
 
           {activeTab === 'classipod' && (
-            <Suspense fallback={<div className="py-16 text-center text-xs text-white/50">Loading ClassiPod...</div>}>
+            <Suspense
+              fallback={
+                <div className="py-16 text-center text-xs text-white/50">Loading ClassiPod...</div>
+              }
+            >
               <ClassipodView
                 tracks={tracks}
                 playlists={playlists}
@@ -5230,7 +5443,9 @@ export function App() {
           onRemoveOffline={handleRemoveOfflineTrack}
           isSavingOffline={currentTrack ? Boolean(savingOfflineIds[currentTrack.id]) : false}
           autoplaySimilar={settings.autoplaySimilar}
-          onToggleAutoplaySimilar={() => updateSettings({ autoplaySimilar: !settings.autoplaySimilar })}
+          onToggleAutoplaySimilar={() =>
+            updateSettings({ autoplaySimilar: !settings.autoplaySimilar })
+          }
           onNotify={showToast}
           lyricsLoading={lyricsLoading}
           onRetryFetchLyrics={handleRetryFetchLyrics}
@@ -5240,7 +5455,9 @@ export function App() {
       {profileModalOpen && (
         <Suspense fallback={null}>
           <WelcomeLoginPage
-            key={`${profileEditorMode}:${profileEditingProfile?.id ?? profileEditingProfile?.name ?? 'new'}`}
+            key={`${profileEditorMode}:${
+              profileEditingProfile?.id ?? profileEditingProfile?.name ?? 'new'
+            }`}
             initialProfile={profileEditingProfile}
             initialName={profileEditingProfile?.name ?? ''}
             initialAccent={profileEditingProfile?.accentColor ?? settings.manualInk.accent}
@@ -5248,7 +5465,9 @@ export function App() {
             initialAudioQuality={profileEditingProfile?.audioQuality ?? settings.audioQuality}
             initialDataMode={profileEditingProfile?.dataNetworkMode ?? settings.dataNetworkMode}
             initialInkMode={profileEditingProfile?.inkMode ?? settings.inkMode}
-            initialFavoriteArtists={profileEditingProfile?.favoriteArtists ?? settings.favoriteArtists}
+            initialFavoriteArtists={
+              profileEditingProfile?.favoriteArtists ?? settings.favoriteArtists
+            }
             previewTrack={currentTrack}
             profileMode={profileEditorMode}
             required={profileSetupRequired}
@@ -5287,7 +5506,9 @@ export function App() {
                 smartShuffleEnabled={settings.shuffleEnabled && settings.smartShuffleEnabled}
                 smartShuffleLoading={smartShuffleLoading}
                 autoplaySimilar={settings.autoplaySimilar}
-                onToggleAutoplaySimilar={() => updateSettings({ autoplaySimilar: !settings.autoplaySimilar })}
+                onToggleAutoplaySimilar={() =>
+                  updateSettings({ autoplaySimilar: !settings.autoplaySimilar })
+                }
                 onRefreshSmartShuffle={() => {
                   if (currentTrack) void weaveSmartShuffleForTrack(currentTrack, true);
                 }}
@@ -5497,7 +5718,10 @@ export function App() {
         isLiked={actionModalTrack ? favoriteIds.includes(actionModalTrack.id) : false}
         isArtistFollowed={
           actionModalTrack
-            ? isArtistFollowed(followedArtists, extractPrimaryArtistName(actionModalTrack.artist))
+            ? isArtistFollowed(
+                followedArtists,
+                extractPrimaryArtistName(actionModalTrack.artist)
+              )
             : false
         }
         onClose={() => setActionModalTrack(null)}
@@ -5563,7 +5787,6 @@ export function App() {
           )}
         </div>
       )}
-
     </div>
   );
 }
