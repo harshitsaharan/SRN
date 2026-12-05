@@ -22,7 +22,58 @@ function pruneStaleDebounceEntries(now: number): void {
 }
 
 function normalizeTitleKey(title: string): string {
-  return title.toLowerCase().replace(/\(.*?\)|\[.*?\]/g, '').trim();
+  return title
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/\(.*?\)|\[.*?\]/g, '')
+    .replace(/\b(slowed|reverb|lofi|lo fi|remix|unplugged|acoustic|karaoke|instrumental|live|sped up|nightcore|8d|official|version|edit)\b/g, '')
+    .replace(/[^\p{L}\p{N}\s]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const LANGUAGE_PATTERNS: Array<{ lang: string; pattern: RegExp }> = [
+  { lang: 'punjabi', pattern: /\bpunjabi\b/i },
+  { lang: 'haryanvi', pattern: /\bharyanvi\b/i },
+  { lang: 'hindi', pattern: /\b(hindi|bollywood)\b/i },
+  { lang: 'bhojpuri', pattern: /\bbhojpuri\b/i },
+  { lang: 'tamil', pattern: /\btamil\b/i },
+  { lang: 'telugu', pattern: /\btelugu\b/i },
+  { lang: 'malayalam', pattern: /\bmalayalam\b/i },
+  { lang: 'kannada', pattern: /\bkannada\b/i },
+  { lang: 'marathi', pattern: /\bmarathi\b/i },
+  { lang: 'gujarati', pattern: /\bgujarati\b/i },
+  { lang: 'bengali', pattern: /\bbengali\b/i },
+  { lang: 'rajasthani', pattern: /\brajasthani\b/i },
+  { lang: 'urdu', pattern: /\burdu\b/i },
+  { lang: 'korean', pattern: /\b(korean|k-?pop)\b/i },
+  { lang: 'spanish', pattern: /\b(spanish|latin|reggaeton)\b/i },
+  { lang: 'japanese', pattern: /\b(japanese|anime|j-?pop)\b/i },
+  { lang: 'arabic', pattern: /\barabic\b/i },
+  { lang: 'english', pattern: /\b(english|international|pop)\b/i },
+];
+
+function inferTrackLanguage(track: Track): string {
+  const direct = (track.language || '').trim().toLowerCase();
+  if (direct && !['unknown', 'instrumental', 'none'].includes(direct)) {
+    return direct === 'kpop' ? 'korean' : direct;
+  }
+  const combined = `${track.genre || ''} ${(track.genres ?? []).join(' ')} ${track.album || ''} ${track.title || ''} ${track.artist || ''}`;
+  if (/[\u0A00-\u0A7F]/.test(combined)) return 'punjabi';
+  if (/[\u0900-\u097F]/.test(combined)) return 'hindi';
+  if (/[\u0B80-\u0BFF]/.test(combined)) return 'tamil';
+  if (/[\u0C00-\u0C7F]/.test(combined)) return 'telugu';
+  if (/[\u0C80-\u0CFF]/.test(combined)) return 'kannada';
+  if (/[\u0D00-\u0D7F]/.test(combined)) return 'malayalam';
+  if (/[\u0980-\u09FF]/.test(combined)) return 'bengali';
+  if (/[\uAC00-\uD7AF]/.test(combined)) return 'korean';
+
+  const lower = combined.toLowerCase();
+  for (const entry of LANGUAGE_PATTERNS) {
+    if (entry.pattern.test(lower)) return entry.lang;
+  }
+  return '';
 }
 
 export async function getRecommendedTracks({
@@ -55,9 +106,16 @@ export async function getRecommendedTracks({
   if (!currentTrack || signal?.aborted) return [];
 
   const excluded = new Set([currentTrackId, ...excludeTrackIds]);
-  const excludedTitleSet = new Set(excludeTrackTitles.map((title) => normalizeTitleKey(title)));
+  const excludedTitleSet = new Set(
+    excludeTrackTitles.map((title) => normalizeTitleKey(title)).filter(Boolean)
+  );
+  const seedVariantKey = normalizeTitleKey(currentTrack.title);
+  if (seedVariantKey) excludedTitleSet.add(seedVariantKey);
+
   const since = Date.now() - 7 * 86400000;
   const primaryArtist = extractPrimaryArtistName(currentTrack.artist);
+  const seedLang = inferTrackLanguage(currentTrack);
+  const seedArtistNorm = normalizeTitleKey(primaryArtist);
 
   const [events, smartCandidates, artistRadioTracks] = await Promise.all([
     loadPlaybackEvents(effectiveUserId, since),
@@ -69,16 +127,32 @@ export async function getRecommendedTracks({
       signal
     ),
     !currentTrack.isBuiltIn && primaryArtist
-      ? fetchStationMixFast(`${primaryArtist} Hits`, signal).catch(() => [] as Track[])
+      ? fetchStationMixFast(
+          `${primaryArtist} ${seedLang || 'Hits'}`.trim(),
+          signal
+        ).catch(() => [] as Track[])
       : Promise.resolve([] as Track[]),
   ]);
   if (signal?.aborted) return [];
 
-  // Merge smart shuffle recommendations + primary artist hits without duplicate IDs or titles
+  const filteredRadioTracks = artistRadioTracks.filter((track) => {
+    const candLang = inferTrackLanguage(track);
+    const candArtistNorm = normalizeTitleKey(track.artist);
+    if (
+      seedLang &&
+      candLang &&
+      candLang !== seedLang &&
+      (!seedArtistNorm || !candArtistNorm.includes(seedArtistNorm))
+    ) {
+      return false;
+    }
+    return true;
+  });
+
   const candidateMap = new Map<string, Track>();
   const seenTitles = new Set<string>(excludedTitleSet);
 
-  for (const track of [...smartCandidates, ...artistRadioTracks]) {
+  for (const track of [...smartCandidates, ...filteredRadioTracks]) {
     if (excluded.has(track.id) || candidateMap.has(track.id)) continue;
     const titleKey = normalizeTitleKey(track.title);
     if (titleKey && seenTitles.has(titleKey)) continue;
@@ -89,7 +163,6 @@ export async function getRecommendedTracks({
   const candidates = Array.from(candidateMap.values());
   const recentEvents = events.filter((event) => event.created_at >= since);
 
-  // Merge caller history, saved online tracks, current track, and candidates so behavioral affinity resolves past events
   const mergedHistoryMap = new Map<string, Track>();
   for (const track of Object.values(savedTracksMap)) {
     mergedHistoryMap.set(track.id, track);
