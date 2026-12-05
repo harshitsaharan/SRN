@@ -11,6 +11,15 @@ import { recommendCandidates } from './recommendationAlgorithms';
 const EVENT_DEBOUNCE_MS = 500;
 const recentEventWrites = new Map<string, number>();
 
+function pruneStaleDebounceEntries(now: number): void {
+  if (recentEventWrites.size <= 100) return;
+  for (const [key, timestamp] of recentEventWrites) {
+    if (now - timestamp >= EVENT_DEBOUNCE_MS) {
+      recentEventWrites.delete(key);
+    }
+  }
+}
+
 export async function getRecommendedTracks({
   userId,
   currentTrackId,
@@ -19,6 +28,7 @@ export async function getRecommendedTracks({
   limit = 15,
   currentTrack: providedTrack,
   historyTracks = [],
+  signal,
 }: {
   userId: string;
   currentTrackId: string;
@@ -27,27 +37,49 @@ export async function getRecommendedTracks({
   limit?: number;
   currentTrack?: Track;
   historyTracks?: Track[];
+  signal?: AbortSignal;
 }): Promise<Track[]> {
-  if (!userId || limit <= 0) return [];
-  const savedTrack = loadSavedOnlineTracks()[currentTrackId];
+  if (limit <= 0 || signal?.aborted) return [];
+  const effectiveUserId = userId.trim() || 'local-user';
+  const savedTracksMap = loadSavedOnlineTracks();
+  const savedTrack = savedTracksMap[currentTrackId];
   const currentTrack =
     providedTrack?.id === currentTrackId
       ? providedTrack
       : savedTrack ?? (await loadImportedTrackMetadata(currentTrackId));
-  if (!currentTrack) return [];
+  if (!currentTrack || signal?.aborted) return [];
 
   const excluded = new Set([currentTrackId, ...excludeTrackIds]);
   const since = Date.now() - 7 * 86400000;
   const [events, candidates] = await Promise.all([
-    loadPlaybackEvents(userId, since),
+    loadPlaybackEvents(effectiveUserId, since),
     fetchSmartShuffleRecommendations(
       currentTrack,
       excluded,
       new Set(excludeTrackTitles.map((title) => title.toLocaleLowerCase())),
-      Math.max(limit * 3, 24)
+      Math.max(limit * 3, 24),
+      signal
     ),
   ]);
+  if (signal?.aborted) return [];
+
   const recentEvents = events.filter((event) => event.created_at >= since);
+
+  // Merge caller history, saved online tracks, current track, and candidates so behavioral affinity resolves past events
+  const mergedHistoryMap = new Map<string, Track>();
+  for (const track of Object.values(savedTracksMap)) {
+    mergedHistoryMap.set(track.id, track);
+  }
+  for (const track of historyTracks) {
+    mergedHistoryMap.set(track.id, track);
+  }
+  mergedHistoryMap.set(currentTrack.id, currentTrack);
+  for (const track of candidates) {
+    if (!mergedHistoryMap.has(track.id)) {
+      mergedHistoryMap.set(track.id, track);
+    }
+  }
+
   return recommendCandidates(
     currentTrack,
     candidates,
@@ -55,7 +87,7 @@ export async function getRecommendedTracks({
     [...excluded],
     limit,
     Date.now(),
-    historyTracks.length > 0 ? historyTracks : candidates
+    Array.from(mergedHistoryMap.values())
   );
 }
 
@@ -64,15 +96,20 @@ export function recordPlaybackEvent(
   trackId: string,
   eventType: PlaybackEvent['event_type']
 ): void {
+  if (!trackId) return;
+  const effectiveUserId = userId.trim() || 'local-user';
   const now = Date.now();
-  const debounceKey = `${userId}:${trackId}:${eventType}`;
-  if (eventType === 'like') {
-    if (now - (recentEventWrites.get(debounceKey) ?? 0) < EVENT_DEBOUNCE_MS) return;
-    recentEventWrites.set(debounceKey, now);
+  const debounceKey = `${effectiveUserId}:${trackId}:${eventType}`;
+
+  if (now - (recentEventWrites.get(debounceKey) ?? 0) < EVENT_DEBOUNCE_MS) {
+    return;
   }
+  recentEventWrites.set(debounceKey, now);
+  pruneStaleDebounceEntries(now);
+
   const event: PlaybackEvent = {
-    id: `${userId}:${trackId}:${eventType}:${now}:${Math.random().toString(36).slice(2)}`,
-    user_id: userId,
+    id: `${effectiveUserId}:${trackId}:${eventType}:${now}:${Math.random().toString(36).slice(2)}`,
+    user_id: effectiveUserId,
     track_id: trackId,
     event_type: eventType,
     created_at: now,
