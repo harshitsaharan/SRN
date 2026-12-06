@@ -147,6 +147,16 @@ function inferMoodsFromTrack(track: Track): Set<string> {
   if (/\b(bhajan|aarti|chalisa|kirtan|sufi|gurbani|shabad|devotional|bhakti)\b/.test(haystack)) {
     moods.add('devotional');
   }
+
+  if (typeof track.energy === 'number' && Number.isFinite(track.energy)) {
+    if (track.energy >= 0.72) moods.add('party');
+    else if (track.energy <= 0.32) moods.add('chill');
+  }
+  if (typeof track.tempo === 'number' && Number.isFinite(track.tempo)) {
+    if (track.tempo >= 122) moods.add('party');
+    else if (track.tempo <= 82) moods.add('chill');
+  }
+
   return moods;
 }
 
@@ -387,6 +397,8 @@ export function recommendCandidates(
   const seenIds = new Set<string>();
   const seenFingerprints = new Set<string>();
   const filtered: Track[] = [];
+  const languageFallback: Track[] = [];
+
   for (const track of candidates) {
     if (
       excludedIds.has(track.id) ||
@@ -402,6 +414,9 @@ export function recommendCandidates(
     ) {
       continue;
     }
+    seenIds.add(track.id);
+    seenFingerprints.add(fingerprint);
+
     const candLang = normalizedLanguage(track);
     if (
       seedLang &&
@@ -409,13 +424,17 @@ export function recommendCandidates(
       candLang !== seedLang &&
       artistKey(track) !== seedArtist
     ) {
+      languageFallback.push(track);
       continue;
     }
-    seenIds.add(track.id);
-    seenFingerprints.add(fingerprint);
     filtered.push(track);
   }
-  if (filtered.length === 0) return [];
+
+  const pool =
+    filtered.length >= Math.min(limit, 4)
+      ? filtered
+      : [...filtered, ...languageFallback].slice(0, Math.max(limit * 2, 12));
+  if (pool.length === 0) return [];
 
   const chronologicalEvents = [...events].sort(
     (a, b) => a.created_at - b.created_at
@@ -487,7 +506,7 @@ export function recommendCandidates(
     }
   }
 
-  const scored = filtered.map((track) => {
+  const scored = pool.map((track) => {
     const artist = artistKey(track);
     const genres = stringSet(track, 'genres');
     const content = contentSimilarity(seed, track);
@@ -532,7 +551,7 @@ export function recommendCandidates(
   });
 
   scored.sort((a, b) => b.score - a.score);
-  const resultLength = Math.min(limit, filtered.length);
+  const resultLength = Math.min(limit, pool.length);
   const maxExplorationSlots =
     chronologicalEvents.length < 5 ? 0 : Math.ceil(resultLength * 0.25);
   let usedExplorationSlots = 0;
@@ -541,7 +560,7 @@ export function recommendCandidates(
   const selected: Track[] = [];
   const selectedIds = new Set<string>();
   const artistPickCounts = new Map<string, number>();
-  const uniqueArtistCount = new Set(filtered.map(artistKey)).size;
+  const uniqueArtistCount = new Set(pool.map(artistKey)).size;
 
   const maxPerArtist =
     uniqueArtistCount >= 5
@@ -644,11 +663,6 @@ export function buildSpotifyShuffleQueue(
     const fp = trackContentFingerprint(track);
     if (seenFingerprints.has(fp)) return;
 
-    const prev = merged[merged.length - 1] ?? currentTrack;
-    if (prev && artistKey(prev) === artistKey(track) && merged.length < limit - 1) {
-      // Allow same artist only if no other unique candidate remains
-    }
-
     seenIds.add(track.id);
     seenFingerprints.add(fp);
     merged.push(track);
@@ -660,7 +674,6 @@ export function buildSpotifyShuffleQueue(
     merged.length < limit &&
     (recCursor < recs.length || baseCursor < baseShuffled.length)
   ) {
-    // Every 3rd slot introduces a smart/online recommendation so the queue feels fresh
     if (recCursor < recs.length && (merged.length + 1) % 3 === 0) {
       const candidate = recs[recCursor++];
       const prev = merged[merged.length - 1] ?? currentTrack;
