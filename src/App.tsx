@@ -649,10 +649,12 @@ export function isCompatibleWithSessionAnchor(anchor: Track | null, candidate: T
   const candLang = detectTrackLanguageBucket(candidate);
 
   if (anchorLang === 'english') {
-    if (candLang !== 'english' && candLang !== 'other') return false;
-  } else if (anchorLang === 'punjabi' || anchorLang === 'hindi') {
-    if (candLang !== 'punjabi' && candLang !== 'hindi' && candLang !== 'other') return false;
-  } else if (candLang !== anchorLang && candLang !== 'other') {
+    if (candLang !== 'english') return false;
+  } else if (anchorLang === 'punjabi') {
+    if (candLang !== 'punjabi') return false;
+  } else if (anchorLang === 'hindi') {
+    if (candLang !== 'hindi') return false;
+  } else if (candLang !== anchorLang) {
     return false;
   }
 
@@ -2447,6 +2449,7 @@ export function App() {
       const controller = new AbortController();
       smartWeaveAbortRef.current = controller;
       smartSeedKeyRef.current = weaveKey;
+      extendingQueueRef.current = true;
       setSmartShuffleLoading(true);
 
       try {
@@ -2487,19 +2490,20 @@ export function App() {
           12,
           controller.signal
         );
-        if (controller.signal.aborted || recs.length === 0) return;
+        if (controller.signal.aborted) return;
 
         const latest = stateRef.current;
         if (!latest.settings.shuffleEnabled || !latest.settings.smartShuffleEnabled) return;
 
         const filteredRecs = recs.filter((r) => isCompatibleWithSessionAnchor(anchor, r));
-        const usableRecs = filteredRecs.length > 0 ? filteredRecs : recs;
-        const smartRecs = usableRecs.map((r) => sanitizeTrack({ ...r, isSmartPick: true }));
+        const smartRecs = filteredRecs.map((r) => sanitizeTrack({ ...r, isSmartPick: true }));
 
         const newMapEntries: Record<string, Track> = {};
         for (const r of smartRecs) newMapEntries[r.id] = r;
-        setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
-        mergeOnlineIntoStateRef(newMapEntries);
+        if (Object.keys(newMapEntries).length > 0) {
+          setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
+          mergeOnlineIntoStateRef(newMapEntries);
+        }
 
         const latestIdx =
           latest.currentIndex >= 0 && latest.currentIndex < latest.queueIds.length
@@ -2522,20 +2526,26 @@ export function App() {
         const compatibleTail = userTailTracks.filter((t) =>
           isCompatibleWithSessionAnchor(anchor, t)
         );
-        const tailPool = compatibleTail.length >= 2 ? compatibleTail : userTailTracks;
+        const tailPool = compatibleTail.length > 0 ? compatibleTail : [];
 
         const builtQueue = buildSpotifyShuffleQueue({
           currentTrack: activeTrack,
           tracks: tailPool,
           recentHistory: stateRef.current.recentIds,
           onlineRecommendations: smartRecs,
-          limit: Math.max(20, tailPool.length + smartRecs.length),
+          limit: Math.max(16, tailPool.length + smartRecs.length),
           historyTracks: Object.values(stateRef.current.tracksById),
         });
 
         const wovenTail = builtQueue
           .map((t) => t.id)
-          .filter((id) => !latestHeadSet.has(id) && !failedStreamTrackIdsRef.current.has(id));
+          .filter(
+            (id) =>
+              !latestHeadSet.has(id) &&
+              !failedStreamTrackIdsRef.current.has(id) &&
+              stateRef.current.tracksById[id] &&
+              isCompatibleWithSessionAnchor(anchor, stateRef.current.tracksById[id])
+          );
 
         const nextQ = [...latestHead, ...wovenTail];
         stateRef.current.queueIds = nextQ;
@@ -2547,6 +2557,7 @@ export function App() {
           console.warn('Could not load Smart Shuffle recommendations', error);
         }
       } finally {
+        extendingQueueRef.current = false;
         if (!controller.signal.aborted) {
           setSmartShuffleLoading(false);
         }
@@ -2557,7 +2568,7 @@ export function App() {
 
   const extendSmartQueueForTrack = useCallback(
     async (activeTrack: Track) => {
-      if (extendingQueueRef.current) return;
+      if (extendingQueueRef.current || smartShuffleLoading) return;
       extendingQueueRef.current = true;
       try {
         const anchor = sessionAnchorTrackRef.current ?? activeTrack;
@@ -2583,9 +2594,6 @@ export function App() {
           latest.settings.autoplaySimilar &&
           !(playlistModeRef.current && latest.settings.repeatMode === 'all');
         if (!smartShuffleActive && !autoplayActive) return;
-        if (playlistModeRef.current && latest.settings.repeatMode === 'all' && !smartShuffleActive) {
-          return;
-        }
 
         const smartRecs = compatibleRecs.map((r) => sanitizeTrack({ ...r, isSmartPick: true }));
         const newMap: Record<string, Track> = {};
@@ -2625,7 +2633,7 @@ export function App() {
         extendingQueueRef.current = false;
       }
     },
-    [fetchArtistAndRelatedMix, mergeOnlineIntoStateRef]
+    [fetchArtistAndRelatedMix, mergeOnlineIntoStateRef, smartShuffleLoading]
   );
 
   const handlePlayOnlineTrack = useCallback(
