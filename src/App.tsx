@@ -367,7 +367,6 @@ function spotifyStyleShuffleIds(
       return sB - sA;
     });
 
-    // Apply artist/album separation WITHOUT scrambling top vibe tracks into lower/clashing tiers
     const topBandSize = Math.min(scored.length, Math.max(6, Math.ceil(scored.length * 0.4)));
     const spacedTop = smartShuffle(
       scored.slice(0, topBandSize),
@@ -1084,16 +1083,18 @@ export function App() {
 
       if (signal?.aborted) return [];
 
-      // Only pull broad station fallback if Smart Recommendations returned very few results
       const fallbackStation =
         resRecs.length < 4
-          ? await withTimeout(fetchStationMixFast(vibePhrase, signal).catch(() => [] as Track[]), 3200, [] as Track[])
+          ? await withTimeout(
+              fetchStationMixFast(vibePhrase, signal).catch(() => [] as Track[]),
+              3200,
+              [] as Track[]
+            )
           : ([] as Track[]);
 
       if (signal?.aborted) return [];
 
       const rawCandidates: Track[] = [...resRecs, ...fallbackStation];
-      // Append known offline/library pool last so network vibe mixes always lead
       rawCandidates.push(...knownPool);
 
       const dedupedPool: Track[] = [];
@@ -1145,7 +1146,6 @@ export function App() {
       if (inFlightExtendRef.current && inFlightExtendRef.current.trackId === activeTrack.id) {
         return inFlightExtendRef.current.promise;
       }
-      // Abort stale recommendation requests from previous tracks immediately
       smartExtendAbortRef.current?.abort();
       const ctrl = new AbortController();
       smartExtendAbortRef.current = ctrl;
@@ -1157,8 +1157,12 @@ export function App() {
 
       const run = (async () => {
         try {
-          const { queueIds: curQ, currentIndex: curIdx, tracksById: map, bannedIds: banned } =
-            stateRef.current;
+          const {
+            queueIds: curQ,
+            currentIndex: curIdx,
+            tracksById: map,
+            bannedIds: banned,
+          } = stateRef.current;
           const safeCurIdx = Math.max(0, curIdx);
           const curHead = curQ.slice(0, safeCurIdx + 1);
           const curManualTail = curQ
@@ -1200,14 +1204,30 @@ export function App() {
                 .filter((id) => !stateRef.current.tracksById[id]?.isSmartPick)
             : latest.queueIds.slice(latestIdx + 1);
 
+          const usedInQueue = new Set([...latestHead, ...latestKeepTail]);
+
           if (recs.length === 0) {
-            if (replaceSmartPicks && latestKeepTail.length !== latest.queueIds.slice(latestIdx + 1).length) {
-              const cleaned = [...latestHead, ...latestKeepTail];
-              stateRef.current.queueIds = cleaned;
-              setQueueIds(cleaned);
+            const fallbackIds = Object.values(latest.tracksById)
+              .filter(
+                (t) =>
+                  !isAiOrJunkTrack(t) &&
+                  !usedInQueue.has(t.id) &&
+                  !latest.bannedIds.includes(t.id) &&
+                  !failedStreamTrackIdsRef.current.has(t.id)
+              )
+              .slice(0, 10)
+              .map((t) => t.id);
+
+            if (fallbackIds.length > 0) {
+              const expanded = [...latestHead, ...latestKeepTail, ...fallbackIds];
+              stateRef.current.queueIds = expanded;
+              setQueueIds(expanded);
+              setSmartMatchNotice(null);
+              return fallbackIds;
             }
+
             setSmartMatchNotice(
-              `No sufficiently similar tracks found for “${activeTrack.title}”. Keeping queue clean.`
+              `No more similar tracks found for “${activeTrack.title}”.`
             );
             return [];
           }
@@ -1224,23 +1244,16 @@ export function App() {
           setOnlineTracksMap((prev) => ({ ...prev, ...newMap }));
           mergeOnlineIntoStateRef(newMap);
 
-          const existingSet = new Set([...latestHead, ...latestKeepTail]);
           const newIds = cleanRecs
             .filter((r) => {
               if (failedStreamTrackIdsRef.current.has(r.id)) return false;
-              if (existingSet.has(r.id)) return false;
+              if (usedInQueue.has(r.id)) return false;
               return true;
             })
             .map((r) => r.id);
+
           if (newIds.length === 0) {
-            if (replaceSmartPicks && latestKeepTail.length !== latest.queueIds.slice(latestIdx + 1).length) {
-              const cleaned = [...latestHead, ...latestKeepTail];
-              stateRef.current.queueIds = cleaned;
-              setQueueIds(cleaned);
-            }
-            setSmartMatchNotice(
-              `No sufficiently similar tracks found for “${activeTrack.title}”. Keeping queue clean.`
-            );
+            setSmartMatchNotice(null);
             return [];
           }
 
@@ -1267,7 +1280,7 @@ export function App() {
 
   const playAtQueueIndex = useCallback(
     async (idx: number, useCrossfade = false, seekAfterLoad?: number, retryCount = 0) => {
-      const { queueIds: q, tracksById: map, settings: cfg } = stateRef.current;
+      const { queueIds: q, tracksById: map } = stateRef.current;
       if (idx < 0 || idx >= q.length) return;
       const rawTrack = map[q[idx]];
       if (!rawTrack || isAiOrJunkTrack(rawTrack)) {
@@ -1339,6 +1352,7 @@ export function App() {
         completed: false,
       };
 
+      const cfg = stateRef.current.settings;
       window.setTimeout(() => {
         if (isStale()) return;
         persistCurrentPlaybackState(seekAfterLoad ?? 0);
@@ -1960,12 +1974,10 @@ export function App() {
         stateRef.current.queueIds = nextQ;
         setQueueIds(nextQ);
         void playAtQueueIndex(0, false);
-        if (autoplaySimilar || smartShuffleEnabled) {
-          window.setTimeout(
-            () => void extendSmartQueueForTrack(track, smartShuffleEnabled),
-            200
-          );
-        }
+        window.setTimeout(
+          () => void extendSmartQueueForTrack(track, smartShuffleEnabled || autoplaySimilar, false),
+          150
+        );
         return;
       }
 
@@ -1992,7 +2004,7 @@ export function App() {
 
       if (nextQ.length < 8 && (autoplaySimilar || smartShuffleEnabled)) {
         window.setTimeout(
-          () => void extendSmartQueueForTrack(track, smartShuffleEnabled),
+          () => void extendSmartQueueForTrack(track, smartShuffleEnabled, false),
           200
         );
       }
@@ -2023,7 +2035,7 @@ export function App() {
       handlePlayOnlineTrack(track, undefined, 'radio');
       showToast(`Playing radio mix from "${track.title}"`);
     },
-    [handlePlayOnlineTrack, resetCurrentSessionMemory, settings.repeatMode, showToast, updateSettings]
+    [handlePlayOnlineTrack, resetCurrentSessionMemory, showToast, updateSettings]
   );
 
   const handleShuffleOnlineTracks = useCallback(
@@ -2082,7 +2094,6 @@ export function App() {
   useEffect(() => {
     if (!currentTrack || currentTrack.isBuiltIn) return;
     if (playlistModeRef.current) return;
-    // Keep anchor anchored to the user-selected song across Autoplay tracks to avoid vibe drift
     if (!currentTrack.isSmartPick || !sessionAnchorTrackRef.current) {
       sessionAnchorTrackRef.current = currentTrack;
     }
@@ -2090,14 +2101,14 @@ export function App() {
     const shouldRefill = settings.autoplaySimilar || settings.smartShuffleEnabled;
     if (!shouldRefill) return;
 
-    const trackChanged = lastAutoplayRefreshedIdRef.current !== currentTrack.id;
     const remainingUpcoming = Math.max(0, queueIds.length - 1 - currentIndex);
-    if (!trackChanged && remainingUpcoming > 3) return;
+    if (remainingUpcoming > 3) return;
 
+    const trackChanged = lastAutoplayRefreshedIdRef.current !== currentTrack.id;
     const timer = window.setTimeout(() => {
       lastAutoplayRefreshedIdRef.current = currentTrack.id;
-      void extendSmartQueueForTrack(currentTrack, settings.smartShuffleEnabled, trackChanged);
-    }, trackChanged ? 320 : 450);
+      void extendSmartQueueForTrack(currentTrack, settings.smartShuffleEnabled, false);
+    }, trackChanged ? 280 : 450);
     return () => window.clearTimeout(timer);
   }, [
     currentIndex,
@@ -2139,7 +2150,7 @@ export function App() {
       });
       if (currentTrack && !currentTrack.isBuiltIn && !playlistModeRef.current) {
         lastAutoplayRefreshedIdRef.current = currentTrack.id;
-        void extendSmartQueueForTrack(currentTrack, true, true);
+        void extendSmartQueueForTrack(currentTrack, true, false);
       }
       showToast('Vibe Shuffle ON');
     } else {
@@ -2181,7 +2192,6 @@ export function App() {
     currentIndex,
     currentTrack,
     extendSmartQueueForTrack,
-    settings.repeatMode,
     settings.shuffleEnabled,
     showToast,
     updateSettings,
@@ -3849,7 +3859,7 @@ export function App() {
     const active = idx >= 0 ? stateRef.current.tracksById[stateRef.current.queueIds[idx]] : undefined;
     const remaining = Math.max(0, stateRef.current.queueIds.length - 1 - idx);
     if (active && !active.isBuiltIn && remaining <= 2) {
-      void extendSmartQueueForTrack(active, stateRef.current.settings.smartShuffleEnabled);
+      void extendSmartQueueForTrack(active, stateRef.current.settings.smartShuffleEnabled, false);
     }
   }, [extendSmartQueueForTrack, showToast, updateSettings]);
   const handleRetryFetchLyrics = useCallback(() => {
