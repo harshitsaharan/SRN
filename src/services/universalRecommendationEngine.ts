@@ -233,6 +233,15 @@ const HARYANVI_ARTIST_HINTS = [
   'kp kundu',
   'amit saini rohtakiya',
   'billa sonipat aala',
+  'sandeep pandit rohtakiya',
+  'sandeep pandit',
+  'mintu bhardwaj',
+  'dhanda nyoliwala',
+  'ajay hooda',
+  'kd desirock',
+  'pardeep boora',
+  'subhash foji',
+  'veer sahu',
 ];
 
 const URDU_ARTIST_HINTS = [
@@ -425,6 +434,15 @@ const ENGLISH_ARTIST_HINTS = [
   'miley cyrus',
   'katy perry',
   'maroon 5',
+  'hanumankind',
+  'kalmi',
+  'rema',
+  'busta rhymes',
+  'lil pump',
+  'teriyaki boyz',
+  'ynw melly',
+  'lil skies',
+  'iann dior',
 ];
 
 const PURE_WESTERN_GENRE_REGEX =
@@ -557,7 +575,7 @@ export function inferLanguageCode(track?: Track | null): string {
   if (/[\u0A00-\u0A7F]/.test(combined) || /\b(punjabi|bhangra|pollywood)\b/i.test(combined)) return 'pa';
   if (/\bbhojpuri\b/i.test(combined)) return 'bho';
   if (/[\u0900-\u097F]/.test(combined) || /\b(hindi|bollywood|filmi|indipop|ghazal|qawwali|marathi)\b/i.test(combined)) return 'hi';
-  if (/\bharyanvi\b/i.test(combined)) return 'hr';
+  if (/\b(haryanvi|hariyanvi|rohtakiya|sonipat\s*aala|chhaniwala|nyoliwala|kharkiya)\b/i.test(combined)) return 'hr';
   if (/\b(urdu|coke\s*studio)\b/i.test(combined)) return 'ur';
   if (/[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]/.test(combined) || /\b(japanese|j-?pop)\b/i.test(combined)) return 'ja';
   if (/[\uac00-\ud7af]/.test(combined) || /\b(korean|k-?pop)\b/i.test(combined)) return 'ko';
@@ -958,8 +976,11 @@ export function scoreUniversalCandidate(
       } else {
         score -= 400;
       }
-    } else if (targetLang !== 'en') {
-      score -= 10;
+    } else if (
+      !extractAllArtistKeys(candidate.artist).includes(activeArtistProfile.artistKey) &&
+      (!anchorProfile || !extractAllArtistKeys(candidate.artist).includes(anchorProfile.artistKey))
+    ) {
+      score -= targetLang === 'en' ? 28 : 38;
     }
   }
 
@@ -995,9 +1016,18 @@ export function scoreUniversalCandidate(
   }
 
   const seedRef = anchorTrack ?? referenceTrack;
-  const seedGenres = extractGenreTokens(seedRef);
+  const seedSamples = [
+    ...(seedRef ? [seedRef] : []),
+    ...activeArtistProfile.sampleTracks.slice(0, 6),
+    ...(anchorProfile?.sampleTracks.slice(0, 6) ?? []),
+  ];
+  const seedGenres = new Set<string>();
+  const seedFamilies = new Set<GenreFamily>();
+  for (const sTrack of seedSamples) {
+    extractGenreTokens(sTrack).forEach((g) => seedGenres.add(g));
+    extractGenreFamilies(sTrack).forEach((f) => seedFamilies.add(f));
+  }
   const candGenres = extractGenreTokens(candidate);
-  const seedFamilies = extractGenreFamilies(seedRef);
   const candFamilies = extractGenreFamilies(candidate);
 
   let sharedGenres = 0;
@@ -1055,16 +1085,16 @@ export function scoreUniversalCandidate(
 
   const stat = ctx.flowStats?.[candidate.id];
   if (stat) {
-    score += Math.min(18, (stat.plays || 0) * 3);
-    score -= (stat.skips || 0) * 16;
+    score += Math.min(6, (stat.plays || 0) * 1.5);
+    score -= (stat.skips || 0) * 18;
   }
   if (ctx.favoriteIds?.includes(candidate.id)) {
-    score += 16;
+    score += 6;
   }
 
   const recentIdx = ctx.recentIds ? ctx.recentIds.indexOf(candidate.id) : -1;
   if (recentIdx >= 0) {
-    score -= Math.max(12, 36 - recentIdx * 2);
+    score -= Math.max(45, 130 - recentIdx * 5);
   }
 
   return score;
