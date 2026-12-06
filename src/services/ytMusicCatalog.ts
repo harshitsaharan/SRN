@@ -2539,7 +2539,6 @@ function scoreShuffleVibeMatch(params: {
     inferTrackLanguageHint(candidate) ||
     inferLanguageFromText(`${candidate.title} ${candidate.album} ${candidate.artist}`);
 
-  // Mood compatibility is prioritized above artist and language identity
   if (effectiveMoods.length > 0) {
     const moodOverlap = effectiveMoods.filter((m) => candMoods.includes(m)).length;
     if (moodOverlap > 0) {
@@ -2566,12 +2565,10 @@ function scoreShuffleVibeMatch(params: {
     }
   }
 
-  // Reward collaborative radio & genuine seed-artist scenes over generic SEO keyword matches
   if (candidate.smartReason === 'Related track radio') {
     score += 24;
   }
 
-  // Secondary artist affinity so cross-artist vibe matches can compete
   if (seedArtistNorm && candArtistNorm.includes(seedArtistNorm)) {
     score += 18;
   } else if (
@@ -2585,7 +2582,6 @@ function scoreShuffleVibeMatch(params: {
     score += 8;
   }
 
-  // Soft language preference; cross-language songs with matching mood/vibe are welcome
   if (effectiveLanguage) {
     if (candLang === effectiveLanguage) {
       score += 12;
@@ -2617,7 +2613,6 @@ function scoreShuffleVibeMatch(params: {
     score += 16;
   }
 
-  // Direct musical & audio-feature similarity from the unified vibe model
   score += computeVibeSimilarityScore(seedTrack, candidate) * 65;
 
   return score;
@@ -2857,38 +2852,57 @@ export async function fetchSmartShuffleRecommendations(
     const remainder = unique.slice(enrichedCandidates.length);
     const rankingPool = [...enrichedCandidates, ...remainder];
 
-    // Strict quality gate: never lower similarity threshold just to fill the queue
-    const qualified = rankingPool
-      .map((candidate) => {
-        const match = evaluateMusicalMatch(seedTrack, candidate, DEFAULT_VIBE_WEIGHTS, 0.5);
-        const isYtRadioMatch = candidate.smartReason === 'Related track radio';
-        const passesRadioFallback =
-          isYtRadioMatch &&
-          !match.rejectionReason?.startsWith('vibe_clash') &&
-          !match.rejectionReason?.startsWith('audio_feature_clash') &&
-          !match.rejectionReason?.startsWith('language_mismatch');
-        const accepted = match.accepted || passesRadioFallback;
-        const vibeScore = scoreShuffleVibeMatch({
-          candidate,
-          seedTrack,
-          resolvedArtist: primaryArtist,
-          coArtists: featuredArtists,
-          effectiveLanguage,
-          effectiveMoods: moodHints,
-        });
-        return { track: candidate, match, accepted, vibeScore };
-      })
-      .filter((entry) => entry.accepted && entry.vibeScore > 0)
-      .sort((a, b) => b.vibeScore - a.vibeScore)
-      .map((entry) => ({
-        ...entry.track,
+    const strictQualified: { track: Track; vibeScore: number }[] = [];
+    const softFallbackPool: { track: Track; vibeScore: number }[] = [];
+
+    for (const candidate of rankingPool) {
+      const match = evaluateMusicalMatch(seedTrack, candidate, DEFAULT_VIBE_WEIGHTS, 0.5);
+      const isYtRadioMatch = candidate.smartReason === 'Related track radio';
+      const passesRadioFallback =
+        isYtRadioMatch &&
+        !match.rejectionReason?.startsWith('vibe_clash') &&
+        !match.rejectionReason?.startsWith('audio_feature_clash') &&
+        !match.rejectionReason?.startsWith('language_mismatch');
+      const accepted = match.accepted || passesRadioFallback;
+
+      const vibeScore = scoreShuffleVibeMatch({
+        candidate,
+        seedTrack,
+        resolvedArtist: primaryArtist,
+        coArtists: featuredArtists,
+        effectiveLanguage,
+        effectiveMoods: moodHints,
+      });
+
+      const formattedTrack: Track = {
+        ...candidate,
         smartReason:
-          entry.match.matchedCharacteristics.length > 0
-            ? `${entry.match.matchedCharacteristics.slice(0, 3).join(', ')} (${Math.round(
-                entry.match.similarity * 100
+          match.matchedCharacteristics.length > 0
+            ? `${match.matchedCharacteristics.slice(0, 3).join(', ')} (${Math.round(
+                match.similarity * 100
               )}%)`
-            : entry.track.smartReason || `${Math.round(entry.match.similarity * 100)}% vibe match`,
-      }));
+            : candidate.smartReason || `${Math.round(match.similarity * 100)}% vibe match`,
+      };
+
+      if (accepted && vibeScore > 0) {
+        strictQualified.push({ track: formattedTrack, vibeScore });
+      } else {
+        softFallbackPool.push({ track: formattedTrack, vibeScore });
+      }
+    }
+
+    strictQualified.sort((a, b) => b.vibeScore - a.vibeScore);
+    softFallbackPool.sort((a, b) => b.vibeScore - a.vibeScore);
+
+    const qualified =
+      strictQualified.length >= Math.min(6, targetLimit)
+        ? strictQualified.map((entry) => entry.track)
+        : [
+            ...strictQualified.map((entry) => entry.track),
+            ...softFallbackPool
+              .slice(0, Math.max(0, targetLimit * 2 - strictQualified.length))
+              .map((entry) => entry.track),
+          ];
 
     const diversified: Track[] = [];
     const overflow: Track[] = [];
@@ -3026,7 +3040,6 @@ export async function fetchSmartShuffleRecommendations(
   }
   const coArtists = [...relatedArtistsSet].slice(0, 2);
 
-  // Build vibe-specific queries (prefer authentic rap/artist-radio queries over SEO literal-title keywords)
   const sceneQueries: string[] = [];
   if (seedVibeBucket === 'hiphop_urban') {
     if (effectiveLanguage === 'hindi' || effectiveLanguage === 'punjabi') {
