@@ -32,9 +32,9 @@ import { submitListenBrainz } from './services/listenBrainz';
 import { getRecommendedTracks, recordPlaybackEvent } from './services/playbackIntelligence';
 import { smartShuffle } from './services/recommendationAlgorithms';
 import {
-  buildArtistIdentityProfile,
   isGenericJunkTrack,
   isMusicallyCoherent,
+  isOriginalSeedArtistTrack,
   normalizeArtistKey,
   normalizeSongTitleKey,
   rankUniversalRecommendations,
@@ -103,7 +103,6 @@ import {
   SearchHistoryItem,
   Track,
 } from './types/music';
-import { isLikelyAiTrack } from './utils/aiBadge';
 import { extractInkPaletteFromCover, generateProceduralCover } from './utils/artworkEngine';
 import { parseLocalAudioFile } from './utils/audioMetadata';
 import { parseLrc } from './utils/lrcParser';
@@ -194,7 +193,7 @@ function cleanDisplayTitle(rawTitle?: string, artistName?: string): string {
     .replace(/\(\(.*?\)\)/g, ' ')
     .replace(/\[.*?\]|\(.*?\)|\{.*?\}/g, ' ')
     .replace(
-      /\b(official\s*(music\s*)?(video|audio|lyric\s*video)|hd|4k|hq|explicit|clean|audio\s*only|hip\s*hop\s*mix|remix|sped\s*up|slowed(?:\s*\+\s*reverb)?)\b/gi,
+      /\b(official\s*(music\s*)?(video|audio|lyric\s*video)|hd|4k|hq|explicit|clean|audio\s*only|hip\s*hop\s*mix|remix|sped\s*up|slowed(?:\s*\+\s*reverb)?|ai\s*(song|cover|music)?)\b/gi,
       ' '
     )
     .replace(/\s+/g, ' ')
@@ -242,6 +241,7 @@ function sanitizeTrack(track: Track): Track {
     album: cleanAlbum ?? '',
     coverUrl: safeCover,
     audioUrl: isValidMediaUrl(track.audioUrl) ? track.audioUrl.trim() : '',
+    isSmartPick: false,
   };
 }
 
@@ -291,6 +291,7 @@ function gentleSwapShuffle<T>(items: readonly T[]): T[] {
   return arr;
 }
 
+// Sirf seed/anchor artist ke original gaano ko shuffle karta hai — cross-artist/AI jumps nahi
 function spotifyStyleShuffleIds(
   ids: readonly string[],
   tracksById: Record<string, Track>,
@@ -414,7 +415,15 @@ export function App() {
   const [tracks, setTracks] = useState<Track[]>([]);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [folders, setFolders] = useState<CustomFolder[]>([]);
-  const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const [settings, setSettings] = useState<AppSettings>(() => {
+    const base = loadSettings();
+    // Smart Shuffle hamesha band rakhenge taaki random/cross-artist mix na bane
+    return {
+      ...base,
+      smartShuffleEnabled: false,
+      autoplaySimilar: false,
+    };
+  });
 
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => loadFavorites());
   const [bannedIds, setBannedIds] = useState<string[]>(() => loadBanned());
@@ -462,7 +471,7 @@ export function App() {
     }
     return cleaned;
   });
-  const [smartShuffleLoading, setSmartShuffleLoading] = useState(false);
+  const [smartShuffleLoading] = useState(false);
   const smartSeedKeyRef = useRef<string | null>(null);
   const sessionAnchorTrackRef = useRef<Track | null>(null);
   const unshuffledQueueRef = useRef<string[] | null>(null);
@@ -786,7 +795,7 @@ export function App() {
       } catch {}
 
       if (!mounted) return;
-      const userImported = imported.filter((t) => !t.isBuiltIn).map(sanitizeTrack);
+      const userImported = imported.filter((t) => !t.isBuiltIn && !isGenericJunkTrack(t)).map(sanitizeTrack);
       setTracks(userImported);
       setPlaylists(savedPlaylists);
       setFolders(savedFolders);
@@ -903,7 +912,13 @@ export function App() {
 
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
     setSettings((prev) => {
-      const next = { ...prev, ...patch };
+      // Smart Shuffle aur autoplaySimilar ko forced OFF rakhte hain taaki original seed catalog hi chale
+      const next: AppSettings = {
+        ...prev,
+        ...patch,
+        smartShuffleEnabled: false,
+        autoplaySimilar: false,
+      };
       stateRef.current.settings = next;
       saveSettings(next);
       if (patch.volume !== undefined || patch.muted !== undefined) {
@@ -974,7 +989,6 @@ export function App() {
         !failedStreamTrackIdsRef.current.has(t.id) &&
         !sessionPlayedIdsRef.current.has(t.id) &&
         !excludedGenres.has(t.genre.toLowerCase()) &&
-        !(cfg.aiStrictMode && isLikelyAiTrack(t)) &&
         (!anchor || isMusicallyCoherent(anchor, t))
     );
 
@@ -991,13 +1005,14 @@ export function App() {
       sessionPlayedTitles: sessionPlayedTitlesRef.current,
       sessionPlayedArtists: sessionPlayedArtistsRef.current,
       failedStreamIds: failedStreamTrackIdsRef.current,
-      preferDiscovery: cfg.flowTuner.mood === 'discovery',
+      preferDiscovery: false,
       strictRelevance: Boolean(anchor),
       limit: Math.max(12, candidates.length),
     }).map((t) => t.id);
   }, []);
 
- const fetchArtistAndRelatedMix = useCallback(
+  // Sirf anchor/seed artist ke apne gaane nikalta hai — cross-artist/AI jumps kabhi nahi
+  const fetchArtistAndRelatedMix = useCallback(
     async (
       activeTrack: Track,
       excludeIds: Set<string>,
@@ -1006,9 +1021,14 @@ export function App() {
       signal?: AbortSignal
     ): Promise<Track[]> => {
       const anchor = sessionAnchorTrackRef.current ?? activeTrack;
+      const seedArtistName = (
+        extractPrimaryArtistName(anchor.artist || '') ||
+        anchor.artist ||
+        ''
+      ).trim();
+
       const {
         bannedIds: banned,
-        settings: cfg,
         tracks: localTracks,
         tracksById: map,
         recentIds: recent,
@@ -1017,79 +1037,18 @@ export function App() {
       } = stateRef.current;
 
       const knownPool = [...Object.values(map), ...localTracks].filter(
-        (t) => !isGenericJunkTrack(t) && (!t.isBuiltIn || anchor.isBuiltIn)
+        (t) => !isGenericJunkTrack(t) && isOriginalSeedArtistTrack(anchor, t)
       );
-      const anchorProfile = buildArtistIdentityProfile(anchor, knownPool);
-      const activeProfile = buildArtistIdentityProfile(activeTrack, knownPool);
 
-      const topStyleTerms = Array.from(activeProfile.styleTokens.entries())
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 3)
-        .map(([tok]) => tok)
-        .join(' ');
+      const q1 = seedArtistName ? `${seedArtistName} official audio` : '';
+      const q2 = seedArtistName ? `${seedArtistName} songs` : '';
 
-      const seedArtist = activeProfile.displayName || anchorProfile.displayName || '';
-      const langLabelMap: Record<string, string> = {
-        hi: 'hindi',
-        pa: 'punjabi',
-        hr: 'haryanvi',
-        ur: 'urdu',
-        ta: 'tamil',
-        te: 'telugu',
-        ml: 'malayalam',
-        kn: 'kannada',
-        bn: 'bengali',
-        ko: 'kpop',
-        ja: 'jpop',
-        es: 'latin',
-      };
-      const langHint =
-        anchorProfile.primaryLanguage &&
-        anchorProfile.primaryLanguage !== 'en' &&
-        anchorProfile.primaryLanguage !== 'unknown'
-          ? (langLabelMap[anchorProfile.primaryLanguage] ?? anchorProfile.primaryLanguage)
-          : '';
-      const genreLangHint =
-        langHint || (anchorProfile.primaryLanguage === 'en' ? 'english' : '');
-
-      const rawGenre = (activeTrack.genre || anchor.genre || '').trim();
-      const validGenre =
-        rawGenre && !/^(unknown|general|music|online|other)$/i.test(rawGenre) ? rawGenre : '';
-
-      const topCollaborator =
-        Array.from(anchorProfile.collaborators.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ||
-        '';
-
-      const q1 =
-        !anchor.isBuiltIn && seedArtist
-          ? `${seedArtist} ${anchor.title} ${langHint}`.trim()
-          : '';
-      const q2 =
-        !anchor.isBuiltIn && topCollaborator
-          ? `${topCollaborator} ${validGenre || genreLangHint} songs`.trim()
-          : !anchor.isBuiltIn && seedArtist
-          ? `${seedArtist} ${validGenre || topStyleTerms} ${genreLangHint} songs`.trim()
-          : '';
-      const q3 =
-        !anchor.isBuiltIn && validGenre
-          ? `${validGenre} ${genreLangHint} hit songs`.trim()
-          : !activeTrack.isBuiltIn &&
-            activeProfile.displayName &&
-            activeProfile.displayName.toLowerCase() !== seedArtist.toLowerCase()
-          ? `${activeProfile.displayName} ${activeTrack.title} ${langHint}`.trim()
-          : seedArtist
-          ? `${seedArtist} similar artists ${langHint}`.trim()
-          : '';
-
-      const [resArtist, resVibe, resArtistBroad, resRecs] = await Promise.allSettled([
+      const [resArtist, resArtistBroad, resRecs] = await Promise.allSettled([
         q1
-          ? withTimeout(fetchStationMixFast(q1).catch(() => [] as Track[]), 3200, [] as Track[])
+          ? withTimeout(fetchStationMixFast(q1).catch(() => [] as Track[]), 2000, [] as Track[])
           : Promise.resolve([] as Track[]),
         q2
-          ? withTimeout(fetchStationMixFast(q2).catch(() => [] as Track[]), 3200, [] as Track[])
-          : Promise.resolve([] as Track[]),
-        q3
-          ? withTimeout(fetchStationMixFast(q3).catch(() => [] as Track[]), 3200, [] as Track[])
+          ? withTimeout(fetchStationMixFast(q2).catch(() => [] as Track[]), 2000, [] as Track[])
           : Promise.resolve([] as Track[]),
         withTimeout(
           getRecommendedTracks({
@@ -1098,42 +1057,31 @@ export function App() {
             currentTrack: anchor,
             excludeTrackIds: [...excludeIds, ...sessionPlayedIdsRef.current],
             excludeTrackTitles: [...excludeTitles, ...sessionPlayedTitlesRef.current],
-            limit: Math.max(16, limit),
+            limit: Math.max(14, limit),
             signal,
           }).catch(() => [] as Track[]),
-          4500,
+          1600,
           [] as Track[]
         ),
       ]);
 
       if (signal?.aborted) return [];
 
-     const fetchedOnline: Track[] = [];
-      for (const res of [resArtist, resVibe, resArtistBroad, resRecs]) {
+      const rawCandidates: Track[] = [...knownPool];
+      for (const res of [resArtist, resArtistBroad, resRecs]) {
         if (res.status === 'fulfilled') {
-          fetchedOnline.push(...res.value);
+          rawCandidates.push(...res.value);
         }
       }
-   const compatibleLocal = localTracks.filter(
-        (t) => !isGenericJunkTrack(t) && (!t.isBuiltIn || anchor.isBuiltIn)
-      );
-      const rawCandidates: Track[] = anchor.isBuiltIn
-        ? [...knownPool]
-        : fetchedOnline.length > 0
-          ? fetchedOnline
-          : compatibleLocal.length > 0
-            ? compatibleLocal
-            : [...knownPool];
 
       const sanitizedPool = rawCandidates
         .filter((tr) => {
           if (!tr || !tr.id || !tr.title) return false;
-          if (tr.isBuiltIn && !anchor.isBuiltIn) return false;
           if (isGenericJunkTrack(tr)) return false;
+          if (!isOriginalSeedArtistTrack(anchor, tr)) return false;
           if (failedStreamTrackIdsRef.current.has(tr.id)) return false;
           if (excludeIds.has(tr.id) || banned.includes(tr.id)) return false;
           if (sessionPlayedIdsRef.current.has(tr.id)) return false;
-          if (cfg.aiStrictMode && isLikelyAiTrack(tr)) return false;
           const tKey = normalizeSongTitleKey(tr.title);
           if (tKey && (excludeTitles.has(tKey) || sessionPlayedTitlesRef.current.has(tKey))) {
             return false;
@@ -1144,7 +1092,7 @@ export function App() {
 
       return rankUniversalRecommendations({
         anchorTrack: anchor,
-        currentTrack: activeTrack,
+        currentTrack: anchor,
         candidatePool: sanitizedPool,
         historyTracks: [...knownPool, ...sanitizedPool],
         recentIds: recent,
@@ -1155,13 +1103,14 @@ export function App() {
         sessionPlayedTitles: sessionPlayedTitlesRef.current,
         sessionPlayedArtists: sessionPlayedArtistsRef.current,
         failedStreamIds: failedStreamTrackIdsRef.current,
-        preferDiscovery: cfg.flowTuner.mood === 'discovery',
+        preferDiscovery: false,
         strictRelevance: true,
         limit,
       });
     },
     []
   );
+
   const playAtQueueIndex = useCallback(
     async (idx: number, useCrossfade = false, seekAfterLoad?: number, retryCount = 0) => {
       const { queueIds: q, tracksById: map, settings: cfg } = stateRef.current;
@@ -1179,15 +1128,6 @@ export function App() {
         sessionAnchorTrackRef.current = track;
       }
 
-      if (cfg.aiStrictMode && isLikelyAiTrack(track)) {
-        if (idx + 1 < q.length) {
-          void playAtQueueIndex(idx + 1, false, undefined, retryCount + 1);
-        } else {
-          setIsPlaying(false);
-        }
-        return;
-      }
-
       const isOfflinePlayable = (candidate: Track): boolean =>
         Boolean(
           candidate.cachedOffline ||
@@ -1199,7 +1139,7 @@ export function App() {
         let nextOfflineIdx = -1;
         for (let scanIdx = idx + 1; scanIdx < q.length; scanIdx += 1) {
           const cand = map[q[scanIdx]];
-          if (cand && isOfflinePlayable(cand) && !(cfg.aiStrictMode && isLikelyAiTrack(cand))) {
+          if (cand && isOfflinePlayable(cand)) {
             nextOfflineIdx = scanIdx;
             break;
           }
@@ -1444,7 +1384,7 @@ export function App() {
 
       if (q.length === 0) return;
 
-     if (!isManualSkip && sleepAfterTrack) {
+      if (!isManualSkip && sleepAfterTrack) {
         dspPipeline.pause();
         setIsPlaying(false);
         setSleepAfterTrack(false);
@@ -1466,7 +1406,10 @@ export function App() {
       while (
         nextIdx < workingQueue.length &&
         (failedStreamTrackIdsRef.current.has(workingQueue[nextIdx]) ||
-          (map[workingQueue[nextIdx]] && isGenericJunkTrack(map[workingQueue[nextIdx]]))) &&
+          (map[workingQueue[nextIdx]] && isGenericJunkTrack(map[workingQueue[nextIdx]])) ||
+          (anchor &&
+            map[workingQueue[nextIdx]] &&
+            !isMusicallyCoherent(anchor, map[workingQueue[nextIdx]]))) &&
         nextIdx !== idx
       ) {
         nextIdx += 1;
@@ -1484,79 +1427,14 @@ export function App() {
           } else {
             nextIdx = 0;
           }
-        } else if (
-          activeTrack &&
-          cfg.autoplaySimilar &&
-          !(playlistModeRef.current && workingQueue.length > 2 && cfg.repeatMode === 'all')
-        ) {
-          const recentDiscoveryBlock = stateRef.current.recentIds
-            .slice(0, 15)
-            .filter((id) => id !== activeTrack.id && id !== anchor?.id);
-          const excludeIds = new Set<string>([
-            ...workingQueue,
-            ...recentDiscoveryBlock,
-            ...sessionPlayedIdsRef.current,
-            ...failedStreamTrackIdsRef.current,
-          ]);
-          const excludeTitles = new Set<string>([
-            ...[...workingQueue, ...recentDiscoveryBlock]
-              .map((id) => (map[id]?.title ? normalizeSongTitleKey(map[id].title) : ''))
-              .filter(Boolean),
-            ...sessionPlayedTitlesRef.current,
-          ]);
-          setSmartShuffleLoading(true);
-          void fetchArtistAndRelatedMix(activeTrack, excludeIds, excludeTitles, 12)
-            .then((recs) => {
-              const compatibleRecs = anchor
-                ? recs.filter((r) => isMusicallyCoherent(anchor, r))
-                : recs.filter((r) => !isGenericJunkTrack(r));
-              if (compatibleRecs.length > 0) {
-                const smartRecs = compatibleRecs.map((r) =>
-                  sanitizeTrack({ ...r, isSmartPick: true })
-                );
-                const newMap: Record<string, Track> = {};
-                for (const r of smartRecs) newMap[r.id] = r;
-                setOnlineTracksMap((prev) => ({ ...prev, ...newMap }));
-                mergeOnlineIntoStateRef(newMap);
-                const newIds = smartRecs
-                  .map((r) => r.id)
-                  .filter(
-                    (id) =>
-                      !stateRef.current.queueIds.includes(id) &&
-                      !failedStreamTrackIdsRef.current.has(id)
-                  );
-                if (newIds.length > 0) {
-                  const expanded = [...stateRef.current.queueIds, ...newIds];
-                  stateRef.current.queueIds = expanded;
-                  setQueueIds(expanded);
-                  void playAtQueueIndex(expanded.length - newIds.length, false);
-                  return;
-                }
-              }
-              if (cfg.repeatMode === 'all') {
-                void playAtQueueIndex(0, useCrossfade);
-              } else {
-                setIsPlaying(false);
-              }
-            })
-            .catch(() => {
-              if (cfg.repeatMode === 'all') {
-                void playAtQueueIndex(0, useCrossfade);
-              } else {
-                setIsPlaying(false);
-              }
-            })
-            .finally(() => {
-              setSmartShuffleLoading(false);
-            });
-          return;
         } else if (cfg.shuffleEnabled && workingQueue.length > 1) {
           const unplayed = workingQueue.filter(
             (id) =>
               !sessionPlayedIdsRef.current.has(id) &&
               !playedInCycleRef.current.has(id) &&
               !failedStreamTrackIdsRef.current.has(id) &&
-              id !== activeTrack?.id
+              id !== activeTrack?.id &&
+              (!anchor || isMusicallyCoherent(anchor, map[id]))
           );
           if (unplayed.length > 0) {
             const playedSoFar = workingQueue.filter((id) => !unplayed.includes(id));
@@ -1578,8 +1456,11 @@ export function App() {
             nextIdx = playedSoFar.length;
           } else {
             playedInCycleRef.current.clear();
+            const coherentPool = anchor
+              ? workingQueue.filter((id) => isMusicallyCoherent(anchor, map[id]))
+              : workingQueue;
             const reshuffled = spotifyStyleShuffleIds(
-              workingQueue,
+              coherentPool.length > 0 ? coherentPool : workingQueue,
               map,
               stateRef.current.recentIds,
               anchor,
@@ -1637,14 +1518,7 @@ export function App() {
         }, 0);
       }
     },
-    [
-      buildFlowRanking,
-      fetchArtistAndRelatedMix,
-      mergeOnlineIntoStateRef,
-      playAtQueueIndex,
-      showToast,
-      sleepAfterTrack,
-    ]
+    [buildFlowRanking, playAtQueueIndex, showToast, sleepAfterTrack]
   );
 
   const handlePrev = useCallback(() => {
@@ -1796,10 +1670,7 @@ export function App() {
           dur > cfg.automixDuration + 2 &&
           dur - time <= cfg.automixDuration &&
           crossfadeTriggeredForIndexRef.current !== idx &&
-          (idx + 1 < q.length ||
-            cfg.repeatMode === 'all' ||
-            stateRef.current.flowActive ||
-            cfg.autoplaySimilar)
+          (idx + 1 < q.length || cfg.repeatMode === 'all' || stateRef.current.flowActive)
         ) {
           crossfadeTriggeredForIndexRef.current = idx;
           advanceNext(true, false);
@@ -1867,228 +1738,38 @@ export function App() {
     queueIds.length,
   ]);
 
-  const weaveSmartShuffleForTrack = useCallback(
-    async (activeTrack: Track, force = false) => {
-      const anchor = sessionAnchorTrackRef.current ?? activeTrack;
-      const weaveKey = `${anchor.id}::${activeTrack.id}`;
-      if (!force && smartSeedKeyRef.current === weaveKey) return;
+  // Smart Shuffle disabled: koi AI/cross-artist weaving nahi chalegi
+  const weaveSmartShuffleForTrack = useCallback(async (_activeTrack: Track, _force = false) => {
+    smartWeaveAbortRef.current?.abort();
+    extendingQueueRef.current = false;
+  }, []);
 
-      smartWeaveAbortRef.current?.abort();
-      const controller = new AbortController();
-      smartWeaveAbortRef.current = controller;
-      smartSeedKeyRef.current = weaveKey;
-      extendingQueueRef.current = true;
-      setSmartShuffleLoading(true);
-
-      try {
-        const {
-          queueIds: curQ,
-          currentIndex: curIdx,
-          tracksById: map,
-          bannedIds: banned,
-          recentIds: recent,
-        } = stateRef.current;
-
-        const safeIdx = curIdx >= 0 && curIdx < curQ.length ? curIdx : 0;
-        const head = curQ.slice(0, safeIdx + 1);
-        const upcomingUserIds = curQ
-          .slice(safeIdx + 1)
-          .filter(
-            (id) =>
-              !map[id]?.isSmartPick &&
-              !isGenericJunkTrack(map[id]) &&
-              !banned.includes(id) &&
-              !failedStreamTrackIdsRef.current.has(id)
-          );
-
-        const recentBlockIds = recent
-          .slice(0, 15)
-          .filter((id) => id !== activeTrack.id && id !== anchor.id);
-        const excludeIds = new Set<string>([
-          ...head,
-          ...upcomingUserIds,
-          ...recentBlockIds,
-          ...banned,
-          ...failedStreamTrackIdsRef.current,
-        ]);
-        const excludeTitles = new Set<string>(
-          [...head, ...upcomingUserIds, ...recentBlockIds]
-            .map((id) => (map[id]?.title ? normalizeSongTitleKey(map[id].title) : ''))
-            .filter(Boolean)
-        );
-
-        const recs = await fetchArtistAndRelatedMix(
-          activeTrack,
-          excludeIds,
-          excludeTitles,
-          12,
-          controller.signal
-        );
-        if (controller.signal.aborted) return;
-
-        const latest = stateRef.current;
-        if (!latest.settings.shuffleEnabled || !latest.settings.smartShuffleEnabled) return;
-
-        const filteredRecs = recs.filter((r) => isMusicallyCoherent(anchor, r));
-        const smartRecs = filteredRecs.map((r) => sanitizeTrack({ ...r, isSmartPick: true }));
-
-        const newMapEntries: Record<string, Track> = {};
-        for (const r of smartRecs) newMapEntries[r.id] = r;
-        if (Object.keys(newMapEntries).length > 0) {
-          setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
-          mergeOnlineIntoStateRef(newMapEntries);
-        }
-
-        const latestIdx =
-          latest.currentIndex >= 0 && latest.currentIndex < latest.queueIds.length
-            ? latest.currentIndex
-            : 0;
-        const latestHead = latest.queueIds.slice(0, latestIdx + 1);
-        const latestHeadSet = new Set(latestHead);
-
-        const userTailTracks = latest.queueIds
-          .slice(latestIdx + 1)
-          .filter(
-            (id) =>
-              !stateRef.current.tracksById[id]?.isSmartPick &&
-              !isGenericJunkTrack(stateRef.current.tracksById[id]) &&
-              !latest.bannedIds.includes(id) &&
-              !failedStreamTrackIdsRef.current.has(id)
-          )
-          .map((id) => stateRef.current.tracksById[id])
-          .filter((t): t is Track => Boolean(t));
-
-        const recentSet = new Set(latest.recentIds.slice(0, 20));
-        const recentTitleSet = new Set(
-          latest.recentIds
-            .slice(0, 20)
-            .map((id) =>
-              stateRef.current.tracksById[id]?.title
-                ? normalizeSongTitleKey(stateRef.current.tracksById[id].title)
-                : ''
-            )
-            .filter(Boolean)
-        );
-        const smartIdSet = new Set(smartRecs.map((r) => r.id));
-        const smartTitleSet = new Set(
-          smartRecs.map((r) => normalizeSongTitleKey(r.title)).filter(Boolean)
-        );
-
-        const compatibleTail = userTailTracks.filter((t) => {
-          if (!isMusicallyCoherent(anchor, t)) return false;
-          if (smartIdSet.has(t.id) || sessionPlayedIdsRef.current.has(t.id)) return false;
-          const tk = normalizeSongTitleKey(t.title);
-          if (tk && (smartTitleSet.has(tk) || sessionPlayedTitlesRef.current.has(tk))) {
-            return false;
-          }
-          return true;
-        });
-
-        const isRecentlyLooping = (t: Track) => {
-          if (recentSet.has(t.id)) return true;
-          const tk = normalizeSongTitleKey(t.title);
-          return Boolean(tk && recentTitleSet.has(tk));
-        };
-
-        const freshTail = smartShuffle(
-          compatibleTail.filter((t) => !isRecentlyLooping(t)),
-          latest.recentIds,
-          Math.random,
-          activeTrack
-        );
-        const staleTail = smartShuffle(
-          compatibleTail.filter(isRecentlyLooping),
-          latest.recentIds,
-          Math.random,
-          activeTrack
-        );
-
-        const builtQueue: Track[] = [];
-        if (!playlistModeRef.current && smartRecs.length > 0) {
-          builtQueue.push(...smartRecs, ...freshTail);
-          if (builtQueue.length < 4) builtQueue.push(...staleTail);
-        } else {
-          const tailOrdered = [...freshTail, ...staleTail];
-          let tIdx = 0;
-          let sIdx = 0;
-          while (tIdx < tailOrdered.length || sIdx < smartRecs.length) {
-            if (tIdx < tailOrdered.length) builtQueue.push(tailOrdered[tIdx++]);
-            if (tIdx < tailOrdered.length) builtQueue.push(tailOrdered[tIdx++]);
-            if (sIdx < smartRecs.length) builtQueue.push(smartRecs[sIdx++]);
-          }
-        }
-
-        const wovenTail = builtQueue
-          .map((t) => t.id)
-          .filter(
-            (id) =>
-              !latestHeadSet.has(id) &&
-              !failedStreamTrackIdsRef.current.has(id) &&
-              stateRef.current.tracksById[id] &&
-              isMusicallyCoherent(anchor, stateRef.current.tracksById[id])
-          );
-
-        const nextQ =
-          latestHead.length + wovenTail.length > 0
-            ? [...latestHead, ...wovenTail]
-            : latest.queueIds.length > 0
-            ? latest.queueIds
-            : [activeTrack.id];
-        stateRef.current.queueIds = nextQ;
-        stateRef.current.currentIndex = Math.max(0, Math.min(nextQ.length - 1, latestIdx));
-        setQueueIds(nextQ);
-        setCurrentIndex(stateRef.current.currentIndex);
-      } catch (error) {
-        if (!controller.signal.aborted) {
-          console.warn('Could not load Smart Shuffle recommendations', error);
-        }
-      } finally {
-        extendingQueueRef.current = false;
-        if (!controller.signal.aborted) {
-          setSmartShuffleLoading(false);
-        }
-      }
-    },
-    [fetchArtistAndRelatedMix, mergeOnlineIntoStateRef]
-  );
-
+  // Queue ke end mein sirf seed/anchor artist ke apne gaane extend karega
   const extendSmartQueueForTrack = useCallback(
     async (activeTrack: Track) => {
-      if (extendingQueueRef.current || smartShuffleLoading) return;
+      if (extendingQueueRef.current) return;
       extendingQueueRef.current = true;
       try {
         const anchor = sessionAnchorTrackRef.current ?? activeTrack;
-        const { queueIds: curQ, tracksById: map, bannedIds: banned, recentIds: recent } =
-          stateRef.current;
-        const recentExtendBlock = recent
-          .slice(0, 15)
-          .filter((id) => id !== activeTrack.id && id !== anchor.id);
+        const { queueIds: curQ, tracksById: map, bannedIds: banned } = stateRef.current;
         const excludeIds = new Set<string>([
           ...curQ,
-          ...recentExtendBlock,
           ...banned,
           ...failedStreamTrackIdsRef.current,
         ]);
         const excludeTitles = new Set<string>(
-          [...curQ, ...recentExtendBlock]
+          curQ
             .map((id) => (map[id]?.title ? normalizeSongTitleKey(map[id].title) : ''))
             .filter(Boolean)
         );
-        const recs = await fetchArtistAndRelatedMix(activeTrack, excludeIds, excludeTitles, 12);
-        const compatibleRecs = recs.filter((r) => isMusicallyCoherent(anchor, r));
-        if (compatibleRecs.length === 0) return;
+        const recs = await fetchArtistAndRelatedMix(anchor, excludeIds, excludeTitles, 12);
+        const strictSeedRecs = recs.filter((r) => isMusicallyCoherent(anchor, r));
+        if (strictSeedRecs.length === 0) return;
 
         const latest = stateRef.current;
-        const smartShuffleActive =
-          latest.settings.shuffleEnabled && latest.settings.smartShuffleEnabled;
-        const autoplayActive =
-          latest.settings.autoplaySimilar &&
-          !(playlistModeRef.current && latest.settings.repeatMode === 'all');
-        if (!smartShuffleActive && !autoplayActive) return;
-
-        const smartRecs = compatibleRecs.map((r) => sanitizeTrack({ ...r, isSmartPick: true }));
+        const cleanRecs = strictSeedRecs.map((r) => sanitizeTrack({ ...r, isSmartPick: false }));
         const newMap: Record<string, Track> = {};
-        for (const r of smartRecs) newMap[r.id] = r;
+        for (const r of cleanRecs) newMap[r.id] = r;
         setOnlineTracksMap((prev) => ({ ...prev, ...newMap }));
         mergeOnlineIntoStateRef(newMap);
 
@@ -2102,7 +1783,7 @@ export function App() {
             )
             .filter(Boolean)
         );
-        const newIds = smartRecs
+        const newIds = cleanRecs
           .filter((r) => {
             if (!isMusicallyCoherent(anchor, r)) return false;
             if (failedStreamTrackIdsRef.current.has(r.id)) return false;
@@ -2124,13 +1805,13 @@ export function App() {
         extendingQueueRef.current = false;
       }
     },
-    [fetchArtistAndRelatedMix, mergeOnlineIntoStateRef, smartShuffleLoading]
+    [fetchArtistAndRelatedMix, mergeOnlineIntoStateRef]
   );
 
   const handlePlayOnlineTrack = useCallback(
     (rawTrack: Track, contextTracks?: Track[], mode?: PlayOnlineMode) => {
       if (isGenericJunkTrack(rawTrack)) {
-        showToast('Skipped compilation/mix track');
+        showToast('Skipped AI / compilation / junk track');
         return;
       }
       const track = sanitizeTrack(rawTrack);
@@ -2146,37 +1827,35 @@ export function App() {
 
       const batch =
         contextTracks && contextTracks.length > 0
-          ? contextTracks.filter((t) => !isGenericJunkTrack(t)).map(sanitizeTrack)
+          ? contextTracks
+              .filter((t) => !isGenericJunkTrack(t) && isMusicallyCoherent(track, t))
+              .map(sanitizeTrack)
           : [track];
+
       const newMapEntries: Record<string, Track> = { [track.id]: track };
       for (const t of batch) newMapEntries[t.id] = t;
 
       setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
       mergeOnlineIntoStateRef(newMapEntries);
 
-      const { shuffleEnabled, smartShuffleEnabled, autoplaySimilar } = stateRef.current.settings;
+      const { shuffleEnabled } = stateRef.current.settings;
 
       if (resolvedMode === 'search' || (resolvedMode === 'radio' && !contextTracks)) {
         const nextQ = [track.id];
         stateRef.current.queueIds = nextQ;
         setQueueIds(nextQ);
         void playAtQueueIndex(0, false);
-        if (shuffleEnabled && smartShuffleEnabled) {
-          window.setTimeout(() => void weaveSmartShuffleForTrack(track, true), 300);
-        } else if (autoplaySimilar || resolvedMode === 'radio') {
-          window.setTimeout(() => void extendSmartQueueForTrack(track), 300);
-        }
+        window.setTimeout(() => void extendSmartQueueForTrack(track), 250);
         return;
       }
 
       const compatibleBatchIds = batch
         .filter((t) => t.id !== track.id && isMusicallyCoherent(track, t))
         .map((t) => t.id);
-      const rawRest = compatibleBatchIds;
-      const cappedRest = resolvedMode === 'artist' ? rawRest.slice(0, 14) : rawRest;
+
       const orderedRest = shuffleEnabled
         ? spotifyStyleShuffleIds(
-            cappedRest,
+            compatibleBatchIds,
             stateRef.current.tracksById,
             stateRef.current.recentIds,
             track,
@@ -2186,21 +1865,15 @@ export function App() {
             sessionPlayedArtistsRef.current,
             failedStreamTrackIdsRef.current
           )
-        : cappedRest;
+        : compatibleBatchIds;
 
       const nextQ = [track.id, ...orderedRest];
       stateRef.current.queueIds = nextQ;
       setQueueIds(nextQ);
       void playAtQueueIndex(0, false);
 
-      if (
-        (resolvedMode === 'artist' || resolvedMode === 'radio') &&
-        shuffleEnabled &&
-        smartShuffleEnabled
-      ) {
-        window.setTimeout(() => void weaveSmartShuffleForTrack(track, true), 300);
-      } else if (nextQ.length <= 3 && (autoplaySimilar || resolvedMode === 'radio')) {
-        window.setTimeout(() => void extendSmartQueueForTrack(track), 300);
+      if (nextQ.length < 6) {
+        window.setTimeout(() => void extendSmartQueueForTrack(track), 250);
       }
     },
     [
@@ -2209,23 +1882,27 @@ export function App() {
       playAtQueueIndex,
       resetCurrentSessionMemory,
       showToast,
-      weaveSmartShuffleForTrack,
     ]
   );
 
   const handleStartSongRadio = useCallback(
     (rawTrack: Track) => {
+      if (isGenericJunkTrack(rawTrack)) {
+        showToast('Cannot start radio on AI/junk track');
+        return;
+      }
       const track = sanitizeTrack(rawTrack);
       sessionAnchorTrackRef.current = track;
       resetCurrentSessionMemory(track);
       const nextRepeat = settings.repeatMode === 'off' ? 'all' : settings.repeatMode;
       updateSettings({
-        shuffleEnabled: true,
-        smartShuffleEnabled: true,
+        shuffleEnabled: false,
+        smartShuffleEnabled: false,
+        autoplaySimilar: false,
         repeatMode: nextRepeat,
       });
       handlePlayOnlineTrack(track, undefined, 'radio');
-      showToast(`Starting radio from "${track.title}" ✨`);
+      showToast(`Playing "${track.artist}" original catalog`);
     },
     [handlePlayOnlineTrack, resetCurrentSessionMemory, settings.repeatMode, showToast, updateSettings]
   );
@@ -2239,21 +1916,19 @@ export function App() {
       unshuffledQueueRef.current = null;
       smartSeedKeyRef.current = null;
 
-      const newMapEntries: Record<string, Track> = {};
-      for (const t of cleanList) newMapEntries[t.id] = t;
-      setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
-      mergeOnlineIntoStateRef(newMapEntries);
-
       const safePreferred =
         preferredAnchor && !isGenericJunkTrack(preferredAnchor)
           ? sanitizeTrack(preferredAnchor)
           : null;
       const resolvedAnchor = safePreferred ?? cleanList[0];
 
-      const compatibleList = resolvedAnchor
-        ? cleanList.filter((t) => isMusicallyCoherent(resolvedAnchor, t))
-        : cleanList;
+      const compatibleList = cleanList.filter((t) => isMusicallyCoherent(resolvedAnchor, t));
       const poolToShuffle = compatibleList.length > 0 ? compatibleList : [resolvedAnchor];
+
+      const newMapEntries: Record<string, Track> = {};
+      for (const t of poolToShuffle) newMapEntries[t.id] = t;
+      setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
+      mergeOnlineIntoStateRef(newMapEntries);
 
       const shuffledIds = spotifyStyleShuffleIds(
         poolToShuffle.map((t) => t.id),
@@ -2271,23 +1946,16 @@ export function App() {
       sessionAnchorTrackRef.current = seedTrack;
       resetCurrentSessionMemory(seedTrack);
 
-      const keepSmart = stateRef.current.settings.shuffleEnabled
-        ? stateRef.current.settings.smartShuffleEnabled
-        : false;
       updateSettings({
         shuffleEnabled: true,
-        smartShuffleEnabled: keepSmart,
+        smartShuffleEnabled: false,
+        autoplaySimilar: false,
         repeatMode: 'all',
       });
       stateRef.current.queueIds = shuffledIds;
       setQueueIds(shuffledIds);
       void playAtQueueIndex(0, false);
-      if (keepSmart && seedTrack) {
-        window.setTimeout(() => void weaveSmartShuffleForTrack(seedTrack, true), 300);
-        showToast(`Smart Shuffle ✨ Vibe mix from "${seedTrack.title}"`);
-      } else {
-        showToast(`Shuffling ${shuffledIds.length} songs`);
-      }
+      showToast(`Shuffling ${shuffledIds.length} songs by ${seedTrack.artist}`);
     },
     [
       mergeOnlineIntoStateRef,
@@ -2295,7 +1963,6 @@ export function App() {
       resetCurrentSessionMemory,
       showToast,
       updateSettings,
-      weaveSmartShuffleForTrack,
     ]
   );
 
@@ -2304,13 +1971,6 @@ export function App() {
     if (!sessionAnchorTrackRef.current) {
       sessionAnchorTrackRef.current = currentTrack;
     }
-    const smartActive = settings.shuffleEnabled && settings.smartShuffleEnabled;
-    const autoplayActive =
-      settings.autoplaySimilar &&
-      !(playlistModeRef.current && settings.repeatMode === 'all');
-
-    if (!smartActive && !autoplayActive) return;
-
     const remainingUpcoming = Math.max(0, queueIds.length - 1 - currentIndex);
     if (remainingUpcoming <= 2) {
       const timer = window.setTimeout(() => {
@@ -2318,17 +1978,9 @@ export function App() {
       }, 650);
       return () => window.clearTimeout(timer);
     }
-  }, [
-    currentIndex,
-    currentTrack,
-    extendSmartQueueForTrack,
-    queueIds.length,
-    settings.autoplaySimilar,
-    settings.repeatMode,
-    settings.shuffleEnabled,
-    settings.smartShuffleEnabled,
-  ]);
+  }, [currentIndex, currentTrack, extendSmartQueueForTrack, queueIds.length]);
 
+  // Smart Shuffle toggle sirf normal Shuffle ON/OFF karega — Smart Shuffle kabhi ON nahi hoga
   const handleToggleShuffle = useCallback(() => {
     if (!settings.shuffleEnabled) {
       if (currentTrack) {
@@ -2338,6 +1990,7 @@ export function App() {
       updateSettings({
         shuffleEnabled: true,
         smartShuffleEnabled: false,
+        autoplaySimilar: false,
         repeatMode: settings.repeatMode === 'off' ? 'all' : settings.repeatMode,
       });
       setQueueIds((prev) => {
@@ -2360,25 +2013,14 @@ export function App() {
         return updated;
       });
       showToast('Shuffle ON');
-    } else if (!settings.smartShuffleEnabled) {
-      if (currentTrack) {
-        sessionAnchorTrackRef.current = currentTrack;
-      }
-      updateSettings({
-        shuffleEnabled: true,
-        smartShuffleEnabled: true,
-        repeatMode: settings.repeatMode === 'off' ? 'all' : settings.repeatMode,
-      });
-      if (currentTrack) {
-        void weaveSmartShuffleForTrack(currentTrack, true);
-      }
-      showToast('Smart Shuffle ✨ ON');
     } else {
       smartWeaveAbortRef.current?.abort();
       smartSeedKeyRef.current = null;
-      sessionAnchorTrackRef.current = null;
-      setSmartShuffleLoading(false);
-      updateSettings({ shuffleEnabled: false, smartShuffleEnabled: false });
+      updateSettings({
+        shuffleEnabled: false,
+        smartShuffleEnabled: false,
+        autoplaySimilar: false,
+      });
 
       const activeId = stateRef.current.queueIds[currentIndex];
       const backup = unshuffledQueueRef.current;
@@ -2408,19 +2050,14 @@ export function App() {
       }
       showToast('Shuffle OFF');
     }
-  }, [
-    currentIndex,
-    currentTrack,
-    settings.repeatMode,
-    settings.shuffleEnabled,
-    settings.smartShuffleEnabled,
-    showToast,
-    updateSettings,
-    weaveSmartShuffleForTrack,
-  ]);
+  }, [currentIndex, currentTrack, settings.repeatMode, settings.shuffleEnabled, showToast, updateSettings]);
 
   const handleAddOnlineTrackToQueue = useCallback(
     (rawTrack: Track) => {
+      if (isGenericJunkTrack(rawTrack)) {
+        showToast('Skipped AI / junk track');
+        return;
+      }
       const track = sanitizeTrack(rawTrack);
       setOnlineTracksMap((prev) => ({ ...prev, [track.id]: track }));
       mergeOnlineIntoStateRef({ [track.id]: track });
@@ -2436,6 +2073,10 @@ export function App() {
 
   const handlePlayNextTrack = useCallback(
     (rawTrack: Track) => {
+      if (isGenericJunkTrack(rawTrack)) {
+        showToast('Skipped AI / junk track');
+        return;
+      }
       const track = sanitizeTrack(rawTrack);
       setOnlineTracksMap((prev) => ({ ...prev, [track.id]: track }));
       mergeOnlineIntoStateRef({ [track.id]: track });
@@ -2519,7 +2160,7 @@ export function App() {
       const useShuffle = shuffleAll || stateRef.current.settings.shuffleEnabled;
 
       if (shuffleAll) {
-        updateSettings({ shuffleEnabled: true, smartShuffleEnabled: false });
+        updateSettings({ shuffleEnabled: true, smartShuffleEnabled: false, autoplaySimilar: false });
       }
 
       if (useShuffle && validIds.length >= 2) {
@@ -2988,6 +2629,10 @@ export function App() {
 
   const handleAddOnlineTrackToPlaylist = useCallback(
     (playlistId: string, rawTrack: Track) => {
+      if (isGenericJunkTrack(rawTrack)) {
+        showToast('Skipped AI / junk track');
+        return;
+      }
       const track = sanitizeTrack(rawTrack);
       setOnlineTracksMap((prev) => ({ ...prev, [track.id]: track }));
       mergeOnlineIntoStateRef({ [track.id]: track });
@@ -3010,6 +2655,7 @@ export function App() {
 
   const handleCreatePlaylistAndAddTrack = useCallback(
     (name: string, rawTrack: Track) => {
+      if (isGenericJunkTrack(rawTrack)) return;
       const track = sanitizeTrack(rawTrack);
       setOnlineTracksMap((prev) => ({ ...prev, [track.id]: track }));
       mergeOnlineIntoStateRef({ [track.id]: track });
@@ -3066,13 +2712,14 @@ export function App() {
 
   const handlePlayFollowedArtist = useCallback(
     (artistName: string) => {
-      void fetchStationMixFast(`${artistName} Hits`)
+      void fetchStationMixFast(`${artistName} official audio`)
         .then((tracksList) => {
-          if (tracksList.length > 0) {
+          const filtered = tracksList.filter((t) => !isGenericJunkTrack(t));
+          if (filtered.length > 0) {
             const artistLower = artistName.trim().toLowerCase();
             const artistSeed =
-              tracksList.find((t) => t.artist.toLowerCase().includes(artistLower)) ?? tracksList[0];
-            handleShuffleOnlineTracks(tracksList, artistSeed);
+              filtered.find((t) => t.artist.toLowerCase().includes(artistLower)) ?? filtered[0];
+            handleShuffleOnlineTracks(filtered, artistSeed);
           }
         })
         .catch(() => {});
@@ -3501,7 +3148,13 @@ export function App() {
       }
       const candidates = trackList
         .map(sanitizeTrack)
-        .filter((t) => !t.cachedOffline && !t.id.startsWith('local-') && !t.isBuiltIn);
+        .filter(
+          (t) =>
+            !isGenericJunkTrack(t) &&
+            !t.cachedOffline &&
+            !t.id.startsWith('local-') &&
+            !t.isBuiltIn
+        );
       if (candidates.length === 0) {
         showToast(`"${label}" is already ready offline`);
         return;
@@ -4025,8 +3678,8 @@ export function App() {
     const idx = stateRef.current.currentIndex;
     const id = stateRef.current.queueIds[idx];
     const t = id ? stateRef.current.tracksById[id] : undefined;
-    if (t) void weaveSmartShuffleForTrack(t, true);
-  }, [weaveSmartShuffleForTrack]);
+    if (t) void extendSmartQueueForTrack(t);
+  }, [extendSmartQueueForTrack]);
   const handleRetryFetchLyrics = useCallback(() => {
     const idx = stateRef.current.currentIndex;
     const id = stateRef.current.queueIds[idx];
@@ -4317,10 +3970,7 @@ export function App() {
 
   const hasNextTrack =
     queueIds.length > 0 &&
-    (currentIndex + 1 < queueIds.length ||
-      settings.repeatMode === 'all' ||
-      flowActive ||
-      settings.autoplaySimilar);
+    (currentIndex + 1 < queueIds.length || settings.repeatMode === 'all' || flowActive);
 
   return (
     <div
@@ -5124,10 +4774,8 @@ export function App() {
           onSaveOffline={handleSaveTrackOffline}
           onRemoveOffline={handleRemoveOfflineTrack}
           isSavingOffline={currentTrack ? Boolean(savingOfflineIds[currentTrack.id]) : false}
-          autoplaySimilar={settings.autoplaySimilar}
-          onToggleAutoplaySimilar={() =>
-            updateSettings({ autoplaySimilar: !settings.autoplaySimilar })
-          }
+          autoplaySimilar={false}
+          onToggleAutoplaySimilar={() => updateSettings({ autoplaySimilar: false })}
           onNotify={showToast}
           lyricsLoading={lyricsLoading}
           onRetryFetchLyrics={handleRetryFetchLyrics}
@@ -5185,14 +4833,12 @@ export function App() {
                 queueIds={queueIds}
                 currentIndex={currentIndex}
                 flowActive={flowActive}
-                smartShuffleEnabled={settings.shuffleEnabled && settings.smartShuffleEnabled}
-                smartShuffleLoading={smartShuffleLoading}
-                autoplaySimilar={settings.autoplaySimilar}
-                onToggleAutoplaySimilar={() =>
-                  updateSettings({ autoplaySimilar: !settings.autoplaySimilar })
-                }
+                smartShuffleEnabled={false}
+                smartShuffleLoading={false}
+                autoplaySimilar={false}
+                onToggleAutoplaySimilar={() => updateSettings({ autoplaySimilar: false })}
                 onRefreshSmartShuffle={() => {
-                  if (currentTrack) void weaveSmartShuffleForTrack(currentTrack, true);
+                  if (currentTrack) void extendSmartQueueForTrack(currentTrack);
                 }}
                 onPlayAtIndex={(idx) => void playAtQueueIndex(idx, false)}
                 onReorderQueue={handleReorderQueue}
