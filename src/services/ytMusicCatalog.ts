@@ -3582,4 +3582,72 @@ export async function fetchArtistShowcase(
     expiresAt: Date.now() + ARTIST_PROFILE_CACHE_TTL_MS,
   });
   return result;
+  export async function fetchOnlineRecommendationsForShuffle(
+  seedTracks: readonly Track[],
+  excludeIds: ReadonlySet<string> = new Set<string>(),
+  limit = 16,
+  signal?: AbortSignal
+): Promise<Track[]> {
+  const seeds = seedTracks.filter(Boolean).slice(0, 3);
+  if (seeds.length === 0 || signal?.aborted) return [];
+
+  const combinedExcludeIds = new Set<string>(excludeIds);
+  const excludeTitles = new Set<string>();
+  for (const s of seedTracks) {
+    combinedExcludeIds.add(s.id);
+    if (s.title) excludeTitles.add(s.title);
+  }
+
+  const perSeedLimit = Math.max(8, Math.ceil((limit * 2) / seeds.length));
+  const batches = await Promise.all(
+    seeds.map((seed, idx) =>
+      fetchSmartShuffleRecommendations(
+        seed,
+        combinedExcludeIds,
+        excludeTitles,
+        idx === 0 ? perSeedLimit + 4 : perSeedLimit,
+        signal
+      ).catch(() => [] as Track[])
+    )
+  );
+  if (signal?.aborted) return [];
+
+  const merged: Track[] = [];
+  const seenIds = new Set<string>(combinedExcludeIds);
+  const seenTitles = new Set<string>();
+  for (const rawTitle of excludeTitles) {
+    const v = stripTrackVariantKey(rawTitle);
+    if (v) seenTitles.add(v);
+    seenTitles.add(rawTitle.toLowerCase().trim());
+  }
+
+  const maxLen = Math.max(0, ...batches.map((b) => b.length));
+  for (let i = 0; i < maxLen && merged.length < Math.max(limit * 2, 24); i++) {
+    for (let bIdx = 0; bIdx < batches.length; bIdx++) {
+      const cand = batches[bIdx][i];
+      if (!cand || seenIds.has(cand.id)) continue;
+
+      const rawKey = normalizeTitleKey(cand.title);
+      const variantKey = stripTrackVariantKey(cand.title);
+      if ((rawKey && seenTitles.has(rawKey)) || (variantKey && seenTitles.has(variantKey))) {
+        continue;
+      }
+
+      seenIds.add(cand.id);
+      if (rawKey) seenTitles.add(rawKey);
+      if (variantKey) seenTitles.add(variantKey);
+
+      merged.push({
+        ...cand,
+        isSmartPick: true,
+        smartSeedTitle: seeds[bIdx]?.title || cand.smartSeedTitle,
+      });
+
+      if (merged.length >= Math.max(limit * 2, 24)) break;
+    }
+  }
+
+  return merged;
 }
+}
+
