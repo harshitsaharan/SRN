@@ -4,7 +4,10 @@ import type { PlaybackEvent, Track } from '../types/music.ts';
 import { recommendCandidates, scoreVibeSimilarity, smartShuffle } from './recommendationAlgorithms.ts';
 import { filterOfficialArtistTracks } from './artistTrackFilter.ts';
 import {
+  clearRecommendationDiagnostics,
   computeVibeSimilarityScore,
+  evaluateMusicalMatch,
+  getRecentRecommendationDiagnostics,
   rankUniversalRecommendations,
 } from './universalRecommendationEngine.ts';
 
@@ -281,8 +284,8 @@ test('universal recommendation engine prioritizes vibe cohesion and skips banned
   assert.ok(!rankedIds.includes(banned.id));
   assert.ok(!rankedIds.includes(failed.id));
   assert.ok(!rankedIds.includes(duplicateTitle.id));
+  assert.ok(!rankedIds.includes(partyClash.id), 'Clashing party track must be rejected');
   assert.equal(rankedIds[0], romanticMatch.id);
-  assert.ok(rankedIds.indexOf(romanticMatch.id) < rankedIds.indexOf(partyClash.id));
 });
 
 test('audio-feature vibe similarity rejects same-artist party clashes and allows cross-language vibe matches', () => {
@@ -343,12 +346,13 @@ test('audio-feature vibe similarity rejects same-artist party clashes and allows
     anchorTrack: emotionalPunjabiSeed,
     currentTrack: emotionalPunjabiSeed,
     candidatePool: [sameArtistPunjabiParty, crossLangHindiEmotional, missingFeaturesSameMood],
+    strictRelevance: true,
     limit: 3,
   });
-  assert.notEqual(ranked[0].id, sameArtistPunjabiParty.id);
-  assert.equal(ranked[ranked.length - 1].id, sameArtistPunjabiParty.id);
-  assert.ok(ranked.indexOf(crossLangHindiEmotional) < ranked.indexOf(sameArtistPunjabiParty));
-  assert.ok(ranked.indexOf(missingFeaturesSameMood) < ranked.indexOf(sameArtistPunjabiParty));
+  const rankedIds = ranked.map((t) => t.id);
+  assert.ok(!rankedIds.includes(sameArtistPunjabiParty.id), 'Same-artist party clash must be rejected');
+  assert.ok(rankedIds.includes(crossLangHindiEmotional.id));
+  assert.ok(rankedIds.includes(missingFeaturesSameMood.id));
 });
 
 test('energetic hip-hop at ~84 BPM does not trigger low-energy penalty and aligns with half/double-time hip-hop', () => {
@@ -415,6 +419,7 @@ test('universal recommendations limit same-artist repetition while preserving ch
     track('a2', 'Artist A', { title: 'Chill Rain 2', energy: 0.27, tempo: 76, acousticness: 0.71, instrumentalness: 0.81, moodTags: ['chill'] }),
     track('a3', 'Artist A', { title: 'Chill Rain 3', energy: 0.28, tempo: 77, acousticness: 0.69, instrumentalness: 0.8, moodTags: ['chill'] }),
     track('b1', 'Artist B', { title: 'Mellow Night Study', energy: 0.29, tempo: 72, acousticness: 0.74, instrumentalness: 0.79, moodTags: ['chill'] }),
+    track('c1', 'Artist C', { title: 'Quiet Midnight Window', energy: 0.24, tempo: 73, acousticness: 0.76, instrumentalness: 0.83, moodTags: ['chill'] }),
     track('h1', 'Artist Hype', { title: 'Gym Workout EDM', energy: 0.94, tempo: 136, acousticness: 0.04, instrumentalness: 0.05, moodTags: ['party', 'energetic'] }),
   ];
 
@@ -422,11 +427,96 @@ test('universal recommendations limit same-artist repetition while preserving ch
     anchorTrack: lofiSeed,
     currentTrack: lofiSeed,
     candidatePool: candidates,
+    strictRelevance: true,
     limit: 4,
   });
 
   const artistACount = ranked.filter((t) => t.artist === 'Artist A').length;
   assert.ok(artistACount <= 2, `Expected max 2 tracks from Artist A when alternatives exist, got ${artistACount}`);
   assert.ok(ranked.some((t) => t.id === 'b1'), 'Expected cross-artist chill track b1 to be included');
-  assert.ok(ranked.indexOf(candidates[3]) < ranked.indexOf(candidates[4]) || !ranked.some((t) => t.id === 'h1'));
+  assert.ok(!ranked.some((t) => t.id === 'h1'), 'Expected clashing workout EDM track h1 to be excluded');
+});
+
+test('quality over quantity: rejects unrelated/unknown/beat-tape tracks instead of padding queue and handles mislabeled Hinglish', () => {
+  clearRecommendationDiagnostics();
+
+  const bellaSeed = track('seed-bella', 'Bella, Abhi Kesla', {
+    title: 'Zamana Ho Gaya',
+    album: 'Zamana Ho Gaya',
+    language: 'english', // simulates JioSaavn mislabeling DistroKid Hindi track as english
+    genres: ['Hip-Hop/Rap'],
+  });
+
+  const matchingDesiHipHop1 = track('rec-king-bella', 'King, Bella', {
+    title: 'TERE HO KE',
+    album: 'Monopoly Moves',
+    language: 'hindi',
+    genres: ['Hip-Hop/Rap'],
+  });
+
+  const matchingDesiHipHop2 = track('rec-seedhe', 'Seedhe Mauth', {
+    title: 'Nanchaku',
+    album: 'Nayaab',
+    language: 'hindi',
+    genres: ['Hip-Hop/Rap'],
+    moodTags: ['hip hop'],
+  });
+
+  const beatTapeSpam = track('rec-beattape', 'Insanebeatz', {
+    title: 'Underground Hip Hop Beat',
+    album: 'Boom Bap Beat Tape Vol. 1',
+    language: 'english',
+    genres: ['Hip-Hop/Rap'],
+  });
+
+  const unrelatedEnglish = track('rec-tokyo', 'Teriyaki Boyz', {
+    title: 'Tokyo Drift (Fast & Furious)',
+    language: 'english',
+    genres: ['Soundtrack'],
+  });
+
+  const unknownMetadataTrack = track('rec-unknown', 'Random Unknown', {
+    title: 'Mystery Untitled Song',
+    language: '',
+    genre: 'Online Stream',
+    genres: [],
+  });
+
+  const strictRanked = rankUniversalRecommendations({
+    anchorTrack: bellaSeed,
+    currentTrack: bellaSeed,
+    candidatePool: [
+      beatTapeSpam,
+      unrelatedEnglish,
+      unknownMetadataTrack,
+      matchingDesiHipHop1,
+      matchingDesiHipHop2,
+    ],
+    strictRelevance: true,
+    limit: 10,
+  });
+
+  // Even though limit=10, ONLY the 2 genuinely compatible songs should pass (never padded with the other 3!)
+  assert.equal(strictRanked.length, 2);
+  assert.deepEqual(
+    new Set(strictRanked.map((t) => t.id)),
+    new Set([matchingDesiHipHop1.id, matchingDesiHipHop2.id])
+  );
+
+  const diags = getRecentRecommendationDiagnostics();
+  assert.ok(diags.some((d) => d.candidateId === unrelatedEnglish.id && !d.accepted && Boolean(d.rejectionReason)));
+  assert.ok(diags.some((d) => d.candidateId === unknownMetadataTrack.id && !d.accepted && d.tier === 'unknown'));
+
+  // If 0 suitable songs exist in pool, return empty [] cleanly rather than garbage
+  const zeroRanked = rankUniversalRecommendations({
+    anchorTrack: bellaSeed,
+    currentTrack: bellaSeed,
+    candidatePool: [beatTapeSpam, unrelatedEnglish, unknownMetadataTrack],
+    strictRelevance: true,
+    limit: 10,
+  });
+  assert.equal(zeroRanked.length, 0);
+
+  const matchBeat = evaluateMusicalMatch(bellaSeed, unrelatedEnglish);
+  assert.equal(matchBeat.accepted, false);
 });

@@ -77,6 +77,7 @@ interface NowPlayingOverlayProps {
   onDownloadUpcoming: () => void;
   onToggleShuffle: () => void;
   smartShuffleLoading?: boolean;
+  smartMatchNotice?: string | null;
   onRefreshSmartShuffle?: () => void;
   onOpenSleepTimer?: () => void;
   sleepTimerActive?: boolean;
@@ -127,6 +128,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
   onDownloadUpcoming,
   onToggleShuffle,
   smartShuffleLoading = false,
+  smartMatchNotice = null,
   onRefreshSmartShuffle,
   onOpenSleepTimer,
   sleepTimerActive = false,
@@ -414,6 +416,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 flowActive={flowActive}
                 smartShuffleEnabled={settings.shuffleEnabled && settings.smartShuffleEnabled}
                 smartShuffleLoading={smartShuffleLoading}
+                smartMatchNotice={smartMatchNotice}
                 onRefreshSmartShuffle={onRefreshSmartShuffle}
                 onPlayAtIndex={onPlayAtIndex}
                 onReorderQueue={onReorderQueue}
@@ -815,6 +818,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
               flowActive={flowActive}
               smartShuffleEnabled={settings.shuffleEnabled && settings.smartShuffleEnabled}
               smartShuffleLoading={smartShuffleLoading}
+              smartMatchNotice={smartMatchNotice}
               onRefreshSmartShuffle={onRefreshSmartShuffle}
               onPlayAtIndex={onPlayAtIndex}
               onReorderQueue={onReorderQueue}

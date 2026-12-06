@@ -346,10 +346,13 @@ export async function enrichTracksWithAudioFeatures(
           .map((g) => g.trim().toLowerCase())
           .filter((g) => Boolean(g) && !GENERIC_GENRES.has(g));
         const needGenre = existingGenres.length === 0;
-        const [reccoId, itunesGenre] = await Promise.all([
+        let [reccoId, itunesGenre] = await Promise.all([
           lookupReccoBeatsId(entry.cleanTitle, entry.primaryArtist),
           needGenre ? lookupItunesGenre(entry.cleanTitle, entry.primaryArtist) : Promise.resolve(undefined),
         ]);
+        if (!reccoId && maxLookups <= 2 && !signal?.aborted) {
+          reccoId = await lookupReccoBeatsId(entry.cleanTitle, entry.primaryArtist);
+        }
         return { ...entry, reccoId, itunesGenre };
       })
     );

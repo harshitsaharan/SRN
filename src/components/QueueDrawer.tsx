@@ -25,6 +25,7 @@ interface QueuePanelProps {
   flowActive: boolean;
   smartShuffleEnabled?: boolean;
   smartShuffleLoading?: boolean;
+  smartMatchNotice?: string | null;
   autoplaySimilar?: boolean;
   onToggleAutoplaySimilar?: () => void;
   onRefreshSmartShuffle?: () => void;
@@ -46,6 +47,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
   flowActive,
   smartShuffleEnabled = false,
   smartShuffleLoading = false,
+  smartMatchNotice = null,
   autoplaySimilar = true,
   onToggleAutoplaySimilar,
   onRefreshSmartShuffle,
@@ -285,7 +287,9 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
               <div>Queue is empty. Add tracks from Library or start Flow.</div>
               {(flowActive || smartShuffleEnabled || autoplaySimilar) && currentTrack && (
                 <div className="text-[11px] opacity-75">
-                  Similar tracks will auto-queue based on &ldquo;{currentTrack.title}&rdquo;.
+                  {smartMatchNotice
+                    ? smartMatchNotice
+                    : `Similar tracks will auto-queue based on “${currentTrack.title}”.`}
                 </div>
               )}
               {currentTrack && onRefreshSmartShuffle && (autoplaySimilar || smartShuffleEnabled || flowActive) && (
