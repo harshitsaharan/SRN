@@ -224,7 +224,11 @@ function cleanDisplayTitle(rawTitle?: string, artistName?: string): string {
 }
 
 function sanitizeTrack(track: Track): Track {
-  const primaryArtist = (extractPrimaryArtistName(track.artist) || track.artist || 'Unknown Artist').trim();
+  const primaryArtist = (
+    extractPrimaryArtistName(track.artist || '') ||
+    track.artist ||
+    'Unknown Artist'
+  ).trim();
   const cleanTitle = cleanDisplayTitle(track.title, primaryArtist);
   const cleanAlbum = track.album ? cleanDisplayTitle(track.album, primaryArtist) : track.album;
   const safeCover = isValidMediaUrl(track.coverUrl)
@@ -308,8 +312,7 @@ function spotifyStyleShuffleIds(
     ? poolIds.filter((id) => isMusicallyCoherent(anchorTrack, tracksById[id]))
     : poolIds;
 
-  const effectiveIds =
-    anchorTrack && coherentKnownIds.length === 0 ? [] : coherentKnownIds;
+  const effectiveIds = anchorTrack && coherentKnownIds.length === 0 ? [] : coherentKnownIds;
 
   const unplayedInSession = effectiveIds.filter((id) => {
     if (sessionPlayedIds?.has(id)) return false;
@@ -1049,9 +1052,15 @@ export function App() {
           : '';
 
       const [resArtist, resVibe, resArtistBroad, resRecs] = await Promise.allSettled([
-        q1 ? withTimeout(fetchStationMixFast(q1).catch(() => [] as Track[]), 2200, [] as Track[]) : Promise.resolve([] as Track[]),
-        q2 ? withTimeout(fetchStationMixFast(q2).catch(() => [] as Track[]), 2200, [] as Track[]) : Promise.resolve([] as Track[]),
-        q3 ? withTimeout(fetchStationMixFast(q3).catch(() => [] as Track[]), 2200, [] as Track[]) : Promise.resolve([] as Track[]),
+        q1
+          ? withTimeout(fetchStationMixFast(q1).catch(() => [] as Track[]), 2200, [] as Track[])
+          : Promise.resolve([] as Track[]),
+        q2
+          ? withTimeout(fetchStationMixFast(q2).catch(() => [] as Track[]), 2200, [] as Track[])
+          : Promise.resolve([] as Track[]),
+        q3
+          ? withTimeout(fetchStationMixFast(q3).catch(() => [] as Track[]), 2200, [] as Track[])
+          : Promise.resolve([] as Track[]),
         withTimeout(
           getRecommendedTracks({
             userId: stateRef.current.telemetryUserId,
@@ -2082,7 +2091,11 @@ export function App() {
       setQueueIds(nextQ);
       void playAtQueueIndex(0, false);
 
-      if ((resolvedMode === 'artist' || resolvedMode === 'radio') && shuffleEnabled && smartShuffleEnabled) {
+      if (
+        (resolvedMode === 'artist' || resolvedMode === 'radio') &&
+        shuffleEnabled &&
+        smartShuffleEnabled
+      ) {
         window.setTimeout(() => void weaveSmartShuffleForTrack(track, true), 300);
       } else if (nextQ.length <= 3 && (autoplaySimilar || resolvedMode === 'radio')) {
         window.setTimeout(() => void extendSmartQueueForTrack(track), 300);
@@ -5291,7 +5304,7 @@ export function App() {
           actionModalTrack
             ? isArtistFollowed(
                 followedArtists,
-                extractPrimaryArtistName(actionModalTrack.artist)
+                extractPrimaryArtistName(actionModalTrack.artist || '')
               )
             : false
         }
