@@ -207,6 +207,18 @@ const PUNJABI_ARTIST_HINTS = [
   'gippy grewal',
   'kulwinder billa',
   'ranjit bawa',
+  'baani sandhu',
+  'gur sidhu',
+  'jasmine sandlas',
+  'kaur b',
+  'jordan sandhu',
+  'r nait',
+  'singga',
+  'jassie gill',
+  'dilpreet dhillon',
+  'tegi pannu',
+  'hustinder',
+  'nirvair pannu',
 ];
 
 const HARYANVI_ARTIST_HINTS = [
@@ -406,18 +418,31 @@ const ENGLISH_ARTIST_HINTS = [
   'pink floyd',
   'radiohead',
   'green day',
+  'katseye',
+  'tyla',
+  'charli xcx',
+  'troye sivan',
+  'miley cyrus',
+  'katy perry',
+  'maroon 5',
 ];
+
+const PURE_WESTERN_GENRE_REGEX =
+  /^(?:pop|rock|alternative|country|metal|hard rock|punk|r&b\/soul|hip-hop\/rap|rap|hip-hop|electronic|dance|house|techno|jazz|blues|indie pop|synthpop|singer\/songwriter|americana|folk rock|classic rock|grunge)$/i;
 
 type GenreFamily =
   | 'hiphop'
   | 'pop'
+  | 'desi_punjabi'
+  | 'desi_hindi'
   | 'rock_metal'
   | 'rnb_soul'
   | 'electronic'
   | 'country_folk'
   | 'classical_devotional'
   | 'jazz_blues'
-  | 'latin';
+  | 'latin'
+  | 'kpop_jpop';
 
 function getOptionalMeta(track?: Track | null): Record<string, unknown> {
   return (track ?? {}) as unknown as Record<string, unknown>;
@@ -557,6 +582,11 @@ export function inferLanguageCode(track?: Track | null): string {
   if (includesArtistHint(artistNorms, combinedLower, LATIN_ARTIST_HINTS)) return 'es';
   if (includesArtistHint(artistNorms, combinedLower, ENGLISH_ARTIST_HINTS)) return 'en';
 
+  const genreTrimmed = (track.genre || '').trim();
+  if (genreTrimmed && PURE_WESTERN_GENRE_REGEX.test(genreTrimmed)) {
+    return 'en';
+  }
+
   return 'unknown';
 }
 
@@ -600,11 +630,17 @@ function getExtraTagString(track: Track): string {
 
 function extractGenreTokens(track?: Track | null): Set<string> {
   if (!track) return new Set();
-  const raw = `${track.genre || ''} ${getExtraTagString(track)}`
+  const normalizedRaw = `${track.genre || ''} ${getExtraTagString(track)}`
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s/-]/gu, ' ');
+    .replace(/\bpunjabi\s+pop\b/g, 'punjabi_pop')
+    .replace(/\bhindi\s+pop\b/g, 'hindi_pop')
+    .replace(/\bindian\s+pop\b/g, 'indian_pop')
+    .replace(/\bk[\s-]?pop\b/g, 'kpop')
+    .replace(/\bj[\s-]?pop\b/g, 'jpop')
+    .replace(/\blatin\s+pop\b/g, 'latin_pop')
+    .replace(/[^\p{L}\p{N}\s_/-]/gu, ' ');
   return new Set(
-    raw
+    normalizedRaw
       .split(/[\s/-]+/)
       .map((t) => t.trim())
       .filter((t) => t.length >= 2 && !STOP_WORDS.has(t))
@@ -615,8 +651,14 @@ function extractGenreFamilies(track?: Track | null): Set<GenreFamily> {
   const families = new Set<GenreFamily>();
   if (!track) return families;
   const raw = `${track.genre || ''} ${getExtraTagString(track)}`.toLowerCase();
+  const isRegionalPop =
+    /\b(punjabi|hindi|indian|bollywood|indipop|k-?pop|j-?pop|latin|regional\s+indian)\b/.test(raw);
+
+  if (/\bpunjabi\b/.test(raw)) families.add('desi_punjabi');
+  if (/\b(hindi|bollywood|filmi|indipop)\b/.test(raw)) families.add('desi_hindi');
+  if (/\b(k-?pop|j-?pop)\b/.test(raw)) families.add('kpop_jpop');
   if (/\b(hip[\s-]?hop|rap|trap|drill|boom[\s-]?bap|dhh|phonk)\b/.test(raw)) families.add('hiphop');
-  if (/\b(pop|synthpop|indipop|k-?pop|j-?pop)\b/.test(raw)) families.add('pop');
+  if (!isRegionalPop && /\b(pop|synthpop)\b/.test(raw)) families.add('pop');
   if (/\b(rock|metal|punk|grunge|alternative|indie\s*rock|hard\s*rock)\b/.test(raw)) families.add('rock_metal');
   if (/\b(r&b|rnb|soul|neo-?soul)\b/.test(raw)) families.add('rnb_soul');
   if (/\b(edm|electronic|dance|house|techno|trance|dubstep|club)\b/.test(raw)) families.add('electronic');
@@ -638,7 +680,12 @@ function tokenizeTrackStyle(track: Track): string[] {
   ]
     .join(' ')
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s-]/gu, ' ');
+    .replace(/\bpunjabi\s+pop\b/g, 'punjabi_pop')
+    .replace(/\bhindi\s+pop\b/g, 'hindi_pop')
+    .replace(/\bindian\s+pop\b/g, 'indian_pop')
+    .replace(/\bk[\s-]?pop\b/g, 'kpop')
+    .replace(/\bj[\s-]?pop\b/g, 'jpop')
+    .replace(/[^\p{L}\p{N}\s_-]/gu, ' ');
 
   return raw
     .split(/[\s-]+/)
@@ -902,13 +949,17 @@ export function scoreUniversalCandidate(
       ? anchorProfile.primaryLanguage
       : activeArtistProfile.primaryLanguage;
 
-  if (targetLang !== 'unknown' && candProfile.primaryLanguage !== 'unknown') {
-    if (candProfile.primaryLanguage === targetLang) {
-      score += targetLang === 'en' ? 26 : 34;
-    } else if (areLanguagesCompatible(targetLang, candProfile.primaryLanguage)) {
-      score += 22;
-    } else {
-      score -= 400;
+  if (targetLang !== 'unknown') {
+    if (candProfile.primaryLanguage !== 'unknown') {
+      if (candProfile.primaryLanguage === targetLang) {
+        score += targetLang === 'en' ? 26 : 34;
+      } else if (areLanguagesCompatible(targetLang, candProfile.primaryLanguage)) {
+        score += 22;
+      } else {
+        score -= 400;
+      }
+    } else if (targetLang !== 'en') {
+      score -= 10;
     }
   }
 
