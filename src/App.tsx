@@ -30,7 +30,7 @@ import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { fetchRealLyricsForTrack } from './services/lyricsService';
 import { submitListenBrainz } from './services/listenBrainz';
 import { getRecommendedTracks, recordPlaybackEvent } from './services/playbackIntelligence';
-import { smartShuffle } from './services/recommendationAlgorithms';
+import { buildSpotifyShuffleQueue, smartShuffle } from './services/recommendationAlgorithms';
 import {
   fetchArtistProfileQuick,
   fetchStationMixFast,
@@ -819,77 +819,6 @@ function spotifyStyleShuffleIds(
     ...rankBucket(alreadyPlayedInSession),
     ...gentleSwapShuffle(unknownIds),
   ];
-}
-
-function weaveSpotifySmartTail(
-  userTailIds: readonly string[],
-  smartPickIds: readonly string[],
-  tracksById: Record<string, Track>,
-  recentHistory: string[],
-  anchorTrack?: Track | null,
-  activeTrack?: Track | null,
-  sessionPlayedIds?: ReadonlySet<string>,
-  sessionPlayedTitles?: ReadonlySet<string>,
-  sessionPlayedArtists?: ReadonlySet<string>,
-  failedStreamIds?: ReadonlySet<string>
-): string[] {
-  const ctxOpts: ShuffleContextOptions = {
-    sessionPlayedIds,
-    sessionPlayedTitles,
-    sessionPlayedArtists,
-    recentHistory,
-    failedStreamIds,
-  };
-
-  const cleanPicks = smartPickIds
-    .filter((id) => {
-      const track = tracksById[id];
-      if (!track) return false;
-      if (failedStreamIds?.has(id)) return false;
-      if (anchorTrack && !isCompatibleWithSessionAnchor(anchorTrack, track)) return false;
-      if (sessionPlayedIds?.has(id)) return false;
-      const tKey = normalizeTitleKey(track.title || '');
-      if (tKey && sessionPlayedTitles?.has(tKey)) return false;
-      return true;
-    })
-    .sort(
-      (a, b) =>
-        scoreTrackAgainstContext(
-          anchorTrack ?? null,
-          activeTrack ?? anchorTrack ?? undefined,
-          tracksById[b],
-          ctxOpts
-        ) -
-        scoreTrackAgainstContext(
-          anchorTrack ?? null,
-          activeTrack ?? anchorTrack ?? undefined,
-          tracksById[a],
-          ctxOpts
-        )
-    );
-
-  const shuffledUserTail = spotifyStyleShuffleIds(
-    userTailIds,
-    tracksById,
-    recentHistory,
-    anchorTrack,
-    activeTrack,
-    sessionPlayedIds,
-    sessionPlayedTitles,
-    sessionPlayedArtists,
-    failedStreamIds
-  );
-  const result: string[] = [];
-
-  let u = 0;
-  let s = 0;
-  while (u < shuffledUserTail.length || s < cleanPicks.length) {
-    if (s < cleanPicks.length) result.push(cleanPicks[s++]);
-    if (u < shuffledUserTail.length) result.push(shuffledUserTail[u++]);
-    if (u < shuffledUserTail.length) result.push(shuffledUserTail[u++]);
-  }
-
-  return result;
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
@@ -2507,18 +2436,27 @@ export function App() {
                 isCompatibleWithSessionAnchor(anchor, stateRef.current.tracksById[id]))
           );
 
-        const wovenTail = weaveSpotifySmartTail(
-          latestUserTail,
-          smartRecs.map((r) => r.id),
-          stateRef.current.tracksById,
-          stateRef.current.recentIds,
-          anchor,
-          activeTrack,
-          sessionPlayedIdsRef.current,
-          sessionPlayedTitlesRef.current,
-          sessionPlayedArtistsRef.current,
-          failedStreamTrackIdsRef.current
-        );
+        const userTailTracks = latestUserTail
+          .map((id) => stateRef.current.tracksById[id])
+          .filter((t): t is Track => Boolean(t));
+
+        const builtQueue = buildSpotifyShuffleQueue({
+          currentTrack: activeTrack,
+          tracks: userTailTracks,
+          recentHistory: stateRef.current.recentIds,
+          onlineRecommendations: smartRecs,
+          limit: Math.max(24, userTailTracks.length + smartRecs.length),
+          historyTracks: Object.values(stateRef.current.tracksById),
+        });
+
+        const wovenTail = builtQueue
+          .map((t) => t.id)
+          .filter(
+            (id) =>
+              !latestHead.includes(id) &&
+              !failedStreamTrackIdsRef.current.has(id) &&
+              !sessionPlayedIdsRef.current.has(id)
+          );
 
         const nextQ = [...latestHead, ...wovenTail];
         stateRef.current.queueIds = nextQ;
@@ -2834,39 +2772,19 @@ export function App() {
         return updated;
       });
       showToast('Shuffle ON');
-    } else if (settings.smartShuffleEnabled) {
-      smartWeaveAbortRef.current?.abort();
-      smartSeedKeyRef.current = null;
-      setSmartShuffleLoading(false);
+    } else if (!settings.smartShuffleEnabled) {
+      if (currentTrack) {
+        sessionAnchorTrackRef.current = currentTrack;
+      }
       updateSettings({
         shuffleEnabled: true,
-        smartShuffleEnabled: false,
+        smartShuffleEnabled: true,
         repeatMode: settings.repeatMode === 'off' ? 'all' : settings.repeatMode,
       });
-      setQueueIds((prev) => {
-        const safeIdx = Math.max(0, currentIndex);
-        const head = prev.slice(0, safeIdx + 1);
-        const nonSmartTail = prev
-          .slice(safeIdx + 1)
-          .filter((id) => !stateRef.current.tracksById[id]?.isSmartPick);
-        const anchor =
-          sessionAnchorTrackRef.current ?? stateRef.current.tracksById[prev[safeIdx]] ?? null;
-        const tail = spotifyStyleShuffleIds(
-          nonSmartTail,
-          stateRef.current.tracksById,
-          stateRef.current.recentIds,
-          anchor,
-          currentTrack,
-          sessionPlayedIdsRef.current,
-          sessionPlayedTitlesRef.current,
-          sessionPlayedArtistsRef.current,
-          failedStreamTrackIdsRef.current
-        );
-        const updated = [...head, ...tail];
-        stateRef.current.queueIds = updated;
-        return updated;
-      });
-      showToast('Shuffle ON');
+      if (currentTrack) {
+        void weaveSmartShuffleForTrack(currentTrack, true);
+      }
+      showToast('Smart Shuffle ✨ ON');
     } else {
       smartWeaveAbortRef.current?.abort();
       smartSeedKeyRef.current = null;
@@ -2909,6 +2827,7 @@ export function App() {
     settings.smartShuffleEnabled,
     showToast,
     updateSettings,
+    weaveSmartShuffleForTrack,
   ]);
 
   const handleAddOnlineTrackToQueue = useCallback(
