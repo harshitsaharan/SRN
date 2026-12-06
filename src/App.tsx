@@ -980,7 +980,6 @@ export function App() {
   const [smartShuffleLoading, setSmartShuffleLoading] = useState(false);
   const smartSeedKeyRef = useRef<string | null>(null);
   const sessionAnchorTrackRef = useRef<Track | null>(null);
-  const radioSeedTrackRef = useRef<Track | null>(null);
   const unshuffledQueueRef = useRef<string[] | null>(null);
   const smartWeaveAbortRef = useRef<AbortController | null>(null);
   const extendingQueueRef = useRef<boolean>(false);
@@ -1030,7 +1029,6 @@ export function App() {
 
   const [navHistory, setNavHistory] = useState<NavTab[]>([]);
   const subViewBackRef = useRef<(() => boolean) | null>(null);
-  const [, setHasSubViewBack] = useState(false);
 
   const [profileBootstrap] = useState(() => loadLocalProfileBootstrap());
   const [savedProfiles, setSavedProfiles] = useState<UserProfile[]>(profileBootstrap.savedProfiles);
@@ -1073,7 +1071,6 @@ export function App() {
 
   const registerSubViewBack = useCallback((fn: (() => boolean) | null) => {
     subViewBackRef.current = fn;
-    setHasSubViewBack(Boolean(fn));
   }, []);
 
   const navigateTab = useCallback(
@@ -2448,7 +2445,6 @@ export function App() {
       smartWeaveAbortRef.current = controller;
 
       smartSeedKeyRef.current = weaveKey;
-      radioSeedTrackRef.current = activeTrack;
       setSmartShuffleLoading(true);
       try {
         const {
@@ -2624,7 +2620,6 @@ export function App() {
       unshuffledQueueRef.current = null;
       smartSeedKeyRef.current = null;
       sessionAnchorTrackRef.current = track;
-      radioSeedTrackRef.current = track;
       resetCurrentSessionMemory(track);
 
       const resolvedMode: PlayOnlineMode =
@@ -2753,7 +2748,6 @@ export function App() {
 
       const seedTrack = newMapEntries[shuffledIds[0]] ?? resolvedAnchor ?? list[0];
       sessionAnchorTrackRef.current = seedTrack;
-      radioSeedTrackRef.current = seedTrack;
       resetCurrentSessionMemory(seedTrack);
 
       const keepSmart = stateRef.current.settings.shuffleEnabled
