@@ -34,7 +34,6 @@ import { smartShuffle } from './services/recommendationAlgorithms';
 import {
   isGenericJunkTrack,
   isMusicallyCoherent,
-  isOriginalSeedArtistTrack,
   normalizeArtistKey,
   normalizeSongTitleKey,
   rankUniversalRecommendations,
@@ -160,6 +159,13 @@ const DEFAULT_INK: InkPalette = {
   glow: 'rgba(255, 55, 95, 0.35)',
   onPrimary: '#ffffff',
 };
+
+function isOriginalSeedArtistTrack(
+  anchorTrack: Track | null | undefined,
+  candidateTrack: Track | null | undefined
+): boolean {
+  return isMusicallyCoherent(anchorTrack, candidateTrack);
+}
 
 function safeUuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -291,7 +297,6 @@ function gentleSwapShuffle<T>(items: readonly T[]): T[] {
   return arr;
 }
 
-// Sirf seed/anchor artist ke original gaano ko shuffle karta hai — cross-artist/AI jumps nahi
 function spotifyStyleShuffleIds(
   ids: readonly string[],
   tracksById: Record<string, Track>,
@@ -417,7 +422,6 @@ export function App() {
   const [folders, setFolders] = useState<CustomFolder[]>([]);
   const [settings, setSettings] = useState<AppSettings>(() => {
     const base = loadSettings();
-    // Smart Shuffle hamesha band rakhenge taaki random/cross-artist mix na bane
     return {
       ...base,
       smartShuffleEnabled: false,
@@ -795,7 +799,9 @@ export function App() {
       } catch {}
 
       if (!mounted) return;
-      const userImported = imported.filter((t) => !t.isBuiltIn && !isGenericJunkTrack(t)).map(sanitizeTrack);
+      const userImported = imported
+        .filter((t) => !t.isBuiltIn && !isGenericJunkTrack(t))
+        .map(sanitizeTrack);
       setTracks(userImported);
       setPlaylists(savedPlaylists);
       setFolders(savedFolders);
@@ -912,7 +918,6 @@ export function App() {
 
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
     setSettings((prev) => {
-      // Smart Shuffle aur autoplaySimilar ko forced OFF rakhte hain taaki original seed catalog hi chale
       const next: AppSettings = {
         ...prev,
         ...patch,
@@ -1011,7 +1016,6 @@ export function App() {
     }).map((t) => t.id);
   }, []);
 
-  // Sirf anchor/seed artist ke apne gaane nikalta hai — cross-artist/AI jumps kabhi nahi
   const fetchArtistAndRelatedMix = useCallback(
     async (
       activeTrack: Track,
@@ -1738,13 +1742,11 @@ export function App() {
     queueIds.length,
   ]);
 
-  // Smart Shuffle disabled: koi AI/cross-artist weaving nahi chalegi
   const weaveSmartShuffleForTrack = useCallback(async (_activeTrack: Track, _force = false) => {
     smartWeaveAbortRef.current?.abort();
     extendingQueueRef.current = false;
   }, []);
 
-  // Queue ke end mein sirf seed/anchor artist ke apne gaane extend karega
   const extendSmartQueueForTrack = useCallback(
     async (activeTrack: Track) => {
       if (extendingQueueRef.current) return;
@@ -1980,7 +1982,6 @@ export function App() {
     }
   }, [currentIndex, currentTrack, extendSmartQueueForTrack, queueIds.length]);
 
-  // Smart Shuffle toggle sirf normal Shuffle ON/OFF karega — Smart Shuffle kabhi ON nahi hoga
   const handleToggleShuffle = useCallback(() => {
     if (!settings.shuffleEnabled) {
       if (currentTrack) {
