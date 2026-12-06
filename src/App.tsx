@@ -295,7 +295,15 @@ function getNormalizedArtistKey(track?: Track | null): string {
     .trim();
 }
 
-type TrackLanguageBucket = 'english' | 'hindi' | 'punjabi' | 'other';
+type TrackLanguageBucket =
+  | 'english'
+  | 'hindi'
+  | 'punjabi'
+  | 'cjk'
+  | 'arabic'
+  | 'cyrillic'
+  | 'other';
+
 type VibeCluster =
   | 'hiphop_rap'
   | 'late_night_dark'
@@ -372,37 +380,6 @@ const HINDI_MARKERS = [
   'aarti',
 ];
 
-const ENGLISH_EXPLICIT_MARKERS = [
-  'english',
-  'hip hop',
-  'hip-hop',
-  'trap',
-  'drill',
-  'r&b',
-  'rnb',
-  'eminem',
-  'kendrick',
-  'drake',
-  'travis scott',
-  '21 savage',
-  'j. cole',
-  'j cole',
-  'future',
-  'lil baby',
-  'tyler',
-  'kanye',
-  'playboi carti',
-  'metro boomin',
-  'weeknd',
-  'dua lipa',
-  'bruno mars',
-  'ariana',
-  'post malone',
-  'sza',
-  'frank ocean',
-  'taylor swift',
-];
-
 const VIBE_KEYWORDS: Record<VibeCluster, string[]> = {
   hiphop_rap: [
     'hip hop',
@@ -449,6 +426,28 @@ const VIBE_KEYWORDS: Record<VibeCluster, string[]> = {
     'joey bada',
     'denzel curry',
     'pusha t',
+    'ski mask',
+    'slump god',
+    'xxxtentacion',
+    'juice wrld',
+    'trippie redd',
+    'lil uzi',
+    'ynw melly',
+    'kodak black',
+    'polo g',
+    'rod wave',
+    'nbayoungboy',
+    'youngboy',
+    'king von',
+    'pop smoke',
+    'chief keef',
+    'gunna',
+    'young thug',
+    'lil durk',
+    'lil yachty',
+    'yeat',
+    'ken carson',
+    'destroy lonely',
   ],
   late_night_dark: [
     'night',
@@ -543,6 +542,18 @@ function hasNonLatinScript(text: string): boolean {
   return /[^\u0000-\u024F\u1E00-\u1EFF\s0-9.,!?'"()\-–—&+/\\:;@#%*]+/.test(text);
 }
 
+function hasCjkScript(text: string): boolean {
+  return /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]/.test(text);
+}
+
+function hasArabicScript(text: string): boolean {
+  return /[\u0600-\u06ff\u0750-\u077f]/.test(text);
+}
+
+function hasCyrillicScript(text: string): boolean {
+  return /[\u0400-\u04ff]/.test(text);
+}
+
 function hasGurmukhi(text: string): boolean {
   return /[\u0A00-\u0A7F]/.test(text);
 }
@@ -565,6 +576,9 @@ export function detectTrackLanguageBucket(track: Track): TrackLanguageBucket {
   const raw = `${track.title} ${track.artist} ${track.album ?? ''} ${track.genre ?? ''}`;
   const lower = raw.toLowerCase();
 
+  if (hasCjkScript(raw)) return 'cjk';
+  if (hasArabicScript(raw)) return 'arabic';
+  if (hasCyrillicScript(raw)) return 'cyrillic';
   if (hasGurmukhi(raw) || PUNJABI_MARKERS.some((m) => containsToken(lower, m))) {
     return 'punjabi';
   }
@@ -574,11 +588,7 @@ export function detectTrackLanguageBucket(track: Track): TrackLanguageBucket {
   if (hasNonLatinScript(raw)) {
     return 'other';
   }
-  if (ENGLISH_EXPLICIT_MARKERS.some((m) => containsToken(lower, m))) {
-    return 'english';
-  }
-
-  return 'other';
+  return 'english';
 }
 
 export function getTrackVibeClusters(track: Track): Set<VibeCluster> {
@@ -603,7 +613,7 @@ export function isCompatibleWithSessionAnchor(anchor: Track | null, candidate: T
   const anchorLang = detectTrackLanguageBucket(anchor);
   const candLang = detectTrackLanguageBucket(candidate);
 
-  if (anchorLang !== 'other' && candLang !== 'other' && candLang !== anchorLang) {
+  if (anchorLang !== candLang) {
     return false;
   }
 
@@ -673,18 +683,18 @@ export function scoreTrackAgainstContext(
 
   const refLang = detectTrackLanguageBucket(reference);
   const candLang = detectTrackLanguageBucket(candidate);
-  if (refLang !== 'other' && candLang === refLang) {
+  if (refLang === candLang) {
     score += 22;
-  } else if (refLang !== 'other' && candLang !== 'other' && candLang !== refLang) {
-    score -= 45;
+  } else {
+    score -= 60;
   }
 
   const refArtist = getNormalizedArtistKey(reference);
   const anchorArtist = getNormalizedArtistKey(anchor);
 
   if (refArtist && candArtistKey) {
-    if (candArtistKey === refArtist) score += 30;
-    else if (candArtistKey.includes(refArtist) || refArtist.includes(candArtistKey)) score += 20;
+    if (candArtistKey === refArtist) score += 26;
+    else if (candArtistKey.includes(refArtist) || refArtist.includes(candArtistKey)) score += 18;
   }
 
   if (anchor && anchor.id !== reference.id && anchorArtist && candArtistKey) {
@@ -712,7 +722,7 @@ export function scoreTrackAgainstContext(
   const refVibes = getTrackVibeClusters(reference);
   const candVibes = getTrackVibeClusters(candidate);
   for (const v of refVibes) {
-    if (candVibes.has(v)) score += 18;
+    if (candVibes.has(v)) score += 20;
   }
 
   const candTitle = (candidate.title || '').toLowerCase();
@@ -1545,11 +1555,6 @@ export function App() {
       const activeArtistLower = getNormalizedArtistKey(activeTrack);
       const anchorArtistLower = getNormalizedArtistKey(anchor);
 
-      const anchorLang = detectTrackLanguageBucket(anchor);
-      const activeVibes = getTrackVibeClusters(activeTrack);
-      const anchorVibes = getTrackVibeClusters(anchor);
-      const isHipHopContext = activeVibes.has('hiphop_rap') || anchorVibes.has('hiphop_rap');
-
       const isAllowed = (rawCandidate: Track): Track | null => {
         if (!rawCandidate || !rawCandidate.id || !rawCandidate.title) return null;
         const candidate = sanitizeTrack(rawCandidate);
@@ -1614,51 +1619,52 @@ export function App() {
         }
       }
 
-      const langPrefix =
-        anchorLang === 'english'
-          ? 'English'
-          : anchorLang === 'punjabi'
-          ? 'Punjabi'
-          : anchorLang === 'hindi'
-          ? 'Hindi'
-          : '';
+      const anchorArtist = (
+        extractPrimaryArtistName(anchor.artist) ||
+        anchor.artist ||
+        ''
+      ).trim();
+      const seedArtistForMix = anchorArtist || activeArtist;
+
       const q1 =
-        !activeTrack.isBuiltIn && activeArtist
-          ? `${activeArtist} ${langPrefix} ${isHipHopContext ? 'Hip Hop' : 'Official'}`.trim()
+        !anchor.isBuiltIn && seedArtistForMix
+          ? `${seedArtistForMix} ${anchor.title} radio mix`.trim()
           : '';
       const q2 =
-        !activeTrack.isBuiltIn && (langPrefix || isHipHopContext)
-          ? isHipHopContext
-            ? `${langPrefix} Hip Hop Rap mix`.trim()
-            : `${langPrefix} ${activeTrack.genre || 'Music'} mix`.trim()
+        !anchor.isBuiltIn && seedArtistForMix
+          ? `${seedArtistForMix} similar artists mix`.trim()
           : '';
       const q3 =
-        !activeTrack.isBuiltIn && activeArtist
-          ? `${activeArtist} ${langPrefix} songs`.trim()
+        !activeTrack.isBuiltIn &&
+        activeArtist &&
+        activeArtist.toLowerCase() !== seedArtistForMix.toLowerCase()
+          ? `${activeArtist} ${activeTrack.title} mix`.trim()
+          : seedArtistForMix
+          ? `${seedArtistForMix} best songs`.trim()
           : '';
 
       const [resArtist, resVibe, resArtistBroad, resRecs] = await Promise.allSettled([
         q1
-          ? withTimeout(fetchStationMixFast(q1).catch(() => [] as Track[]), 1800, [] as Track[])
+          ? withTimeout(fetchStationMixFast(q1).catch(() => [] as Track[]), 2200, [] as Track[])
           : Promise.resolve([] as Track[]),
         q2
-          ? withTimeout(fetchStationMixFast(q2).catch(() => [] as Track[]), 1800, [] as Track[])
+          ? withTimeout(fetchStationMixFast(q2).catch(() => [] as Track[]), 2200, [] as Track[])
           : Promise.resolve([] as Track[]),
         q3
-          ? withTimeout(fetchStationMixFast(q3).catch(() => [] as Track[]), 1800, [] as Track[])
+          ? withTimeout(fetchStationMixFast(q3).catch(() => [] as Track[]), 2200, [] as Track[])
           : Promise.resolve([] as Track[]),
         withTimeout(
           getRecommendedTracks({
             userId: stateRef.current.telemetryUserId,
-            currentTrackId: activeTrack.id,
-            currentTrack: activeTrack,
+            currentTrackId: anchor.id,
+            currentTrack: anchor,
             excludeTrackIds: [...excludeIds, ...sessionPlayedIdsRef.current],
             excludeTrackTitles: [...excludeTitles, ...sessionPlayedTitlesRef.current],
-            limit: Math.max(12, limit),
+            limit: Math.max(14, limit),
             historyTracks: knownPool,
             signal,
           }).catch(() => [] as Track[]),
-          1500,
+          1800,
           [] as Track[]
         ),
       ]);
@@ -1707,7 +1713,7 @@ export function App() {
         if (iA < rankedArtist.length && blended.length < limit) {
           blended.push(rankedArtist[iA++]);
         }
-        for (let k = 0; k < 2 && iR < rankedRelated.length && blended.length < limit; k++) {
+        for (let k = 0; k < 3 && iR < rankedRelated.length && blended.length < limit; k++) {
           blended.push(rankedRelated[iR++]);
         }
       }
