@@ -174,6 +174,13 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
   }, [track?.id]);
 
   useEffect(() => {
+    if (!isOpen) {
+      setMobileSubPane('none');
+      setMoreMenuOpen(false);
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
@@ -216,6 +223,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
 
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const remaining = Math.max(0, duration - currentTime);
+  const bitrateBadge = track.bitrateKbps && track.bitrateKbps > 0 ? `${track.bitrateKbps}K` : '320K';
 
   const cycleRepeat = () => {
     const order: AppSettings['repeatMode'][] = ['off', 'all', 'one'];
@@ -497,7 +505,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 <div className="flex items-center gap-1.5 min-w-0">
                   {!track.isBuiltIn && (
                     <span className="inline-flex items-center justify-center px-1 py-0.5 rounded bg-white/15 text-[9px] font-black shrink-0">
-                      320K
+                      {bitrateBadge}
                     </span>
                   )}
                   {track.cachedOffline && (
