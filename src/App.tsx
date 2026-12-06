@@ -627,17 +627,28 @@ export function isCompatibleWithSessionAnchor(anchor: Track | null, candidate: T
   const anchorLang = detectTrackLanguageBucket(anchor);
   const candLang = detectTrackLanguageBucket(candidate);
 
-  if (anchorLang !== candLang) {
-    const isIndicPair =
-      (anchorLang === 'punjabi' || anchorLang === 'hindi') &&
-      (candLang === 'punjabi' || candLang === 'hindi');
-    if (!isIndicPair) {
-      return false;
-    }
+  // Strict language lock for English and non-Indic languages so a different language doesn't leak in
+  if (anchorLang === 'english') {
+    if (candLang !== 'english') return false;
+  } else if (anchorLang === 'punjabi' || anchorLang === 'hindi') {
+    if (candLang !== 'punjabi' && candLang !== 'hindi') return false;
+  } else if (candLang !== anchorLang) {
+    return false;
   }
 
   const anchorVibes = getTrackVibeClusters(anchor);
   const candVibes = getTrackVibeClusters(candidate);
+
+  // Guard against contradictory/mismatched vibes for the current song
+  if (anchorVibes.has('chill_soft_acoustic')) {
+    if (
+      candVibes.has('upbeat_hype_energy') &&
+      !candVibes.has('chill_soft_acoustic') &&
+      !candVibes.has('pop_rb')
+    ) {
+      return false;
+    }
+  }
 
   if (anchorVibes.has('hiphop_rap')) {
     if (
@@ -650,13 +661,24 @@ export function isCompatibleWithSessionAnchor(anchor: Track | null, candidate: T
     }
   }
 
-  if (
-    anchorVibes.has('chill_soft_acoustic') &&
-    candVibes.has('upbeat_hype_energy') &&
-    !candVibes.has('chill_soft_acoustic') &&
-    !candVibes.has('pop_rb')
-  ) {
-    return false;
+  if (anchorVibes.has('late_night_dark')) {
+    if (
+      candVibes.has('upbeat_hype_energy') &&
+      !candVibes.has('late_night_dark') &&
+      !candVibes.has('hiphop_rap')
+    ) {
+      return false;
+    }
+  }
+
+  if (anchorVibes.has('upbeat_hype_energy')) {
+    if (
+      candVibes.has('chill_soft_acoustic') &&
+      !candVibes.has('upbeat_hype_energy') &&
+      !candVibes.has('pop_rb')
+    ) {
+      return false;
+    }
   }
 
   return true;
@@ -692,7 +714,7 @@ export function scoreTrackAgainstContext(
 
   let score = 0;
   if (anchor && !isCompatibleWithSessionAnchor(anchor, candidate)) {
-    score -= 32;
+    score -= 90;
   }
 
   const reference = currentTrack ?? anchor;
@@ -700,20 +722,20 @@ export function scoreTrackAgainstContext(
     const recentIdx = ctx?.recentHistory ? ctx.recentHistory.indexOf(candidate.id) : -1;
     if (recentIdx >= 0) score -= Math.max(12, 35 - recentIdx * 2);
     if (candArtistKey && ctx?.sessionPlayedArtists?.has(candArtistKey)) score -= 22;
-    return score + Math.random() * 8;
+    return score + Math.random() * 6;
   }
 
   const refLang = detectTrackLanguageBucket(reference);
   const candLang = detectTrackLanguageBucket(candidate);
   if (refLang === candLang) {
-    score += 24;
+    score += 28;
   } else if (
     (refLang === 'punjabi' || refLang === 'hindi') &&
     (candLang === 'punjabi' || candLang === 'hindi')
   ) {
-    score += 10;
+    score += 12;
   } else {
-    score -= 26;
+    score -= 80;
   }
 
   const refArtist = getNormalizedArtistKey(reference);
@@ -754,12 +776,12 @@ export function scoreTrackAgainstContext(
   let vibeMatches = 0;
   for (const v of refVibes) {
     if (candVibes.has(v)) {
-      score += 22;
+      score += 24;
       vibeMatches += 1;
     }
   }
   if (refVibes.size > 0 && vibeMatches === 0 && candVibes.size > 0) {
-    score -= 12;
+    score -= 42;
   }
 
   const candTitle = (candidate.title || '').toLowerCase();
@@ -770,7 +792,7 @@ export function scoreTrackAgainstContext(
     }
   }
 
-  return score + Math.random() * 8;
+  return score + Math.random() * 6;
 }
 
 function spotifyStyleShuffleIds(
@@ -793,7 +815,7 @@ function spotifyStyleShuffleIds(
   const compatibleKnownIds = anchorTrack
     ? poolIds.filter((id) => isCompatibleWithSessionAnchor(anchorTrack, tracksById[id]))
     : poolIds;
-  const effectiveIds = compatibleKnownIds.length >= 3 ? compatibleKnownIds : poolIds;
+  const effectiveIds = compatibleKnownIds.length > 0 ? compatibleKnownIds : poolIds;
 
   const unplayedInSession = effectiveIds.filter((id) => {
     if (sessionPlayedIds?.has(id)) return false;
@@ -1456,16 +1478,16 @@ export function App() {
     const compatibleCandidates = anchor
       ? baseCandidates.filter((t) => isCompatibleWithSessionAnchor(anchor, t))
       : baseCandidates;
-    const candidates = compatibleCandidates.length >= 3 ? compatibleCandidates : baseCandidates;
+    const candidates = compatibleCandidates.length > 0 ? compatibleCandidates : baseCandidates;
 
     const discoveryRatio = cfg.flowTuner.discoveryLevel / 100;
     const mood = cfg.flowTuner.mood;
 
     const scored = candidates.map((t) => {
       const st = stats[t.id];
-      let score = Math.random() * (8 + discoveryRatio * 8);
+      let score = Math.random() * (6 + discoveryRatio * 6);
       if (anchor && !isCompatibleWithSessionAnchor(anchor, t)) {
-        score -= 25;
+        score -= 80;
       }
       const famWeight = 1.2 - discoveryRatio * 0.6;
       if (favs.includes(t.id)) score += 22 * famWeight;
@@ -1589,22 +1611,26 @@ export function App() {
         ''
       ).trim();
       const seedArtistForMix = anchorArtist || activeArtist;
+      const anchorLang = detectTrackLanguageBucket(anchor);
+      const anchorVibes = Array.from(getTrackVibeClusters(anchor));
+      const vibeLabel = anchorVibes[0]?.replace(/_/g, ' ') || '';
+      const langPrefix = anchorLang === 'english' ? 'english' : '';
 
       const q1 =
         !anchor.isBuiltIn && seedArtistForMix
-          ? `${seedArtistForMix} ${anchor.title} radio mix`.trim()
+          ? `${seedArtistForMix} ${anchor.title} ${langPrefix} ${vibeLabel} mix`.trim()
           : '';
       const q2 =
         !anchor.isBuiltIn && seedArtistForMix
-          ? `${seedArtistForMix} similar artists mix`.trim()
+          ? `${langPrefix} ${vibeLabel} ${seedArtistForMix} similar artists mix`.trim()
           : '';
       const q3 =
         !activeTrack.isBuiltIn &&
         activeArtist &&
         activeArtist.toLowerCase() !== seedArtistForMix.toLowerCase()
-          ? `${activeArtist} ${activeTrack.title} mix`.trim()
+          ? `${activeArtist} ${activeTrack.title} ${langPrefix} mix`.trim()
           : seedArtistForMix
-          ? `${seedArtistForMix} best songs`.trim()
+          ? `${langPrefix} ${seedArtistForMix} ${vibeLabel} songs`.trim()
           : '';
 
       const [resArtist, resVibe, resArtistBroad, resRecs] = await Promise.allSettled([
@@ -1682,7 +1708,7 @@ export function App() {
         }
       }
 
-      if (blended.length < Math.min(6, limit)) {
+      if (blended.length < Math.min(4, limit)) {
         const allFetched = [
           ...(resArtist.status === 'fulfilled' ? resArtist.value : []),
           ...(resArtistBroad.status === 'fulfilled' ? resArtistBroad.value : []),
@@ -1692,7 +1718,7 @@ export function App() {
         ];
         for (const t of allFetched) {
           if (blended.length >= limit) break;
-          const safe = isAllowed(t, false);
+          const safe = isAllowed(t, true);
           if (safe && !seenIds.has(safe.id)) {
             seenIds.add(safe.id);
             blended.push(safe);
@@ -2045,8 +2071,13 @@ export function App() {
           setSmartShuffleLoading(true);
           void fetchArtistAndRelatedMix(activeTrack, excludeIds, excludeTitles, 12)
             .then((recs) => {
-              if (recs.length > 0) {
-                const smartRecs = recs.map((r) => sanitizeTrack({ ...r, isSmartPick: true }));
+              const compatibleRecs = anchor
+                ? recs.filter((r) => isCompatibleWithSessionAnchor(anchor, r))
+                : recs;
+              if (compatibleRecs.length > 0) {
+                const smartRecs = compatibleRecs.map((r) =>
+                  sanitizeTrack({ ...r, isSmartPick: true })
+                );
                 const newMap: Record<string, Track> = {};
                 for (const r of smartRecs) newMap[r.id] = r;
                 setOnlineTracksMap((prev) => ({ ...prev, ...newMap }));
@@ -2455,7 +2486,8 @@ export function App() {
         const latest = stateRef.current;
         if (!latest.settings.shuffleEnabled || !latest.settings.smartShuffleEnabled) return;
 
-        const smartRecs = recs.map((r) => sanitizeTrack({ ...r, isSmartPick: true }));
+        const compatibleRecs = recs.filter((r) => isCompatibleWithSessionAnchor(anchor, r));
+        const smartRecs = compatibleRecs.map((r) => sanitizeTrack({ ...r, isSmartPick: true }));
         const newMapEntries: Record<string, Track> = {};
         for (const r of smartRecs) newMapEntries[r.id] = r;
         setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
@@ -2475,7 +2507,9 @@ export function App() {
 
         const userTailTracks = latestUserTail
           .map((id) => stateRef.current.tracksById[id])
-          .filter((t): t is Track => Boolean(t));
+          .filter(
+            (t): t is Track => Boolean(t) && isCompatibleWithSessionAnchor(anchor, t)
+          );
 
         const builtQueue = buildSpotifyShuffleQueue({
           currentTrack: activeTrack,
@@ -2483,10 +2517,13 @@ export function App() {
           recentHistory: stateRef.current.recentIds,
           onlineRecommendations: smartRecs,
           limit: Math.max(24, userTailTracks.length + smartRecs.length),
-          historyTracks: Object.values(stateRef.current.tracksById),
+          historyTracks: Object.values(stateRef.current.tracksById).filter((t) =>
+            isCompatibleWithSessionAnchor(anchor, t)
+          ),
         });
 
         const wovenTail = builtQueue
+          .filter((t) => isCompatibleWithSessionAnchor(anchor, t))
           .map((t) => t.id)
           .filter(
             (id) =>
@@ -2516,6 +2553,7 @@ export function App() {
       if (extendingQueueRef.current) return;
       extendingQueueRef.current = true;
       try {
+        const anchor = sessionAnchorTrackRef.current ?? activeTrack;
         const { queueIds: curQ, tracksById: map, bannedIds: banned } = stateRef.current;
         const excludeIds = new Set<string>([
           ...curQ,
@@ -2528,7 +2566,8 @@ export function App() {
             .filter(Boolean)
         );
         const recs = await fetchArtistAndRelatedMix(activeTrack, excludeIds, excludeTitles, 12);
-        if (recs.length === 0) return;
+        const compatibleRecs = recs.filter((r) => isCompatibleWithSessionAnchor(anchor, r));
+        if (compatibleRecs.length === 0) return;
 
         const latest = stateRef.current;
         const smartShuffleActive =
@@ -2541,7 +2580,7 @@ export function App() {
           return;
         }
 
-        const smartRecs = recs.map((r) => sanitizeTrack({ ...r, isSmartPick: true }));
+        const smartRecs = compatibleRecs.map((r) => sanitizeTrack({ ...r, isSmartPick: true }));
         const newMap: Record<string, Track> = {};
         for (const r of smartRecs) newMap[r.id] = r;
         setOnlineTracksMap((prev) => ({ ...prev, ...newMap }));
@@ -2559,6 +2598,7 @@ export function App() {
         );
         const newIds = smartRecs
           .filter((r) => {
+            if (!isCompatibleWithSessionAnchor(anchor, r)) return false;
             if (failedStreamTrackIdsRef.current.has(r.id)) return false;
             if (existingSet.has(r.id) || sessionPlayedIdsRef.current.has(r.id)) return false;
             const key = normalizeTitleKey(r.title);
@@ -2619,7 +2659,13 @@ export function App() {
         return;
       }
 
-      const rawRest = batch.filter((t) => t.id !== track.id).map((t) => t.id);
+      const compatibleBatchIds = batch
+        .filter((t) => t.id !== track.id && isCompatibleWithSessionAnchor(track, t))
+        .map((t) => t.id);
+      const rawRest =
+        compatibleBatchIds.length > 0
+          ? compatibleBatchIds
+          : batch.filter((t) => t.id !== track.id).map((t) => t.id);
       const cappedRest = resolvedMode === 'artist' ? rawRest.slice(0, 14) : rawRest;
       const orderedRest = shuffleEnabled
         ? spotifyStyleShuffleIds(
@@ -2638,7 +2684,13 @@ export function App() {
       const fallbackIds =
         contextTracks && contextTracks.length > 0
           ? []
-          : queueIds.filter((id) => id !== track.id && !orderedRest.includes(id));
+          : queueIds.filter(
+              (id) =>
+                id !== track.id &&
+                !orderedRest.includes(id) &&
+                Boolean(stateRef.current.tracksById[id]) &&
+                isCompatibleWithSessionAnchor(track, stateRef.current.tracksById[id])
+            );
 
       const nextQ = [track.id, ...orderedRest, ...fallbackIds];
       stateRef.current.queueIds = nextQ;
@@ -2695,13 +2747,13 @@ export function App() {
       const safePreferred = preferredAnchor ? sanitizeTrack(preferredAnchor) : null;
       const resolvedAnchor =
         safePreferred ??
-        list.find((t) => detectTrackLanguageBucket(t) !== 'other') ??
+        list.find((t) => detectTrackLanguageBucket(t) === 'english') ??
         list[0];
 
       const compatibleList = resolvedAnchor
         ? list.filter((t) => isCompatibleWithSessionAnchor(resolvedAnchor, t))
         : list;
-      const poolToShuffle = compatibleList.length >= 3 ? compatibleList : list;
+      const poolToShuffle = compatibleList.length > 0 ? compatibleList : list;
 
       const shuffledIds = spotifyStyleShuffleIds(
         poolToShuffle.map((t) => t.id),
