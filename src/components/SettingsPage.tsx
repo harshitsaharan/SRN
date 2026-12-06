@@ -205,7 +205,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   return (
     <div className="fixed inset-0 z-40 bg-black text-white overflow-y-auto px-4 sm:px-6 pt-[max(1rem,env(safe-area-inset-top))] pb-28 srn-fade-in">
       <div className="max-w-xl mx-auto space-y-6">
-        {/* Top Back Button + Bold Settings Heading */}
         <div className="space-y-3 pt-1">
           <button
             type="button"
@@ -221,7 +220,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </h1>
         </div>
 
-        {/* Search Settings Pill */}
         <div className="relative">
           <Search className="w-4 h-4 text-white/45 absolute left-4 top-1/2 -translate-y-1/2" />
           <input
@@ -243,7 +241,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           )}
         </div>
 
-        {/* CATEGORIES List Section */}
         <section className="space-y-2.5">
           <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/45 px-1">
             CATEGORIES
@@ -279,7 +276,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
         </section>
 
-        {/* Playback Preferences Toggle */}
         <section className="space-y-2.5">
           <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/45 px-1">
             SMART PLAYBACK
@@ -302,9 +298,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <span
                 className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold shrink-0 transition ${
                   settings.autoplaySimilar
-                    ? 'bg-[var(--ink-primary)] text-white'
+                    ? ''
                     : 'bg-white/10 text-white/55 border border-white/10'
                 }`}
+                style={
+                  settings.autoplaySimilar
+                    ? { background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }
+                    : undefined
+                }
               >
                 {settings.autoplaySimilar ? 'ON' : 'OFF'}
               </span>
@@ -312,7 +313,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
         </section>
 
-        {/* Offline Cache & Storage Manager */}
         <section className="space-y-2.5">
           <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/45 px-1">
             OFFLINE STORAGE
@@ -362,7 +362,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
         </section>
 
-        {/* Web PWA Install App Card */}
         {!Capacitor.isNativePlatform() && !isInstalled && (isInstallable || isIOS) && (
           <section className="space-y-2.5">
             <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/45 px-1">
@@ -387,8 +386,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     setShowIOSGuide(true);
                   }
                 }}
-                className="min-h-[40px] rounded-full px-4 py-2 text-xs font-extrabold text-white shrink-0"
-                style={{ background: 'var(--ink-primary)' }}
+                className="min-h-[40px] rounded-full px-4 py-2 text-xs font-extrabold shrink-0"
+                style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
               >
                 {isIOS ? 'How to Install' : 'Install App'}
               </button>
@@ -408,8 +407,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           >
             <h2 className="text-base font-black">Install on iPhone / iPad</h2>
             <p className="text-xs text-white/75 leading-relaxed">
-              1. Tap the <strong>Share</strong> button in Safari&apos;s toolbar.<br />
-              2. Scroll down and tap <strong>Add to Home Screen</strong>.
+1. Tap the <strong>Share</strong> button in Safari&apos;s toolbar.<br />
+2. Scroll down and tap <strong>Add to Home Screen</strong>.
             </p>
             <button
               type="button"
@@ -422,7 +421,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
       )}
 
-      {/* Inline Audio Quality Selector Modal */}
       {audioQualityOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-5"
