@@ -1,4 +1,4 @@
-import { FlowTrackStats, Track } from '../types/music';
+import type { FlowTrackStats, Track } from '../types/music';
 
 export interface ArtistIdentityProfile {
   displayName: string;
@@ -701,17 +701,21 @@ function strictPenalty(strictRelevance?: boolean): number {
 export function rankUniversalRecommendations(ctx: UniversalRankingContext): Track[] {
   const limit = ctx.limit ?? 12;
   const seed = ctx.currentTrack ?? ctx.anchorTrack ?? null;
+  const seedTitleKey = seed ? normalizeSongTitleKey(seed.title ?? '') : '';
   const seenIds = new Set<string>();
   const seenTitles = new Set<string>();
   const primaryPool: Track[] = [];
   const fallbackPool: Track[] = [];
+  const repeatPool: Track[] = [];
 
   for (const item of ctx.candidatePool) {
     if (!item || !item.id || isAiOrJunkTrack(item)) continue;
+    if (seed && item.id === seed.id) continue;
     if (ctx.failedStreamIds?.has(item.id) || ctx.bannedIds?.includes(item.id)) continue;
     if (seenIds.has(item.id)) continue;
 
     const titleKey = normalizeSongTitleKey(item.title ?? '');
+    if (seedTitleKey && titleKey && titleKey === seedTitleKey) continue;
     if (titleKey && seenTitles.has(titleKey)) continue;
 
     seenIds.add(item.id);
@@ -722,7 +726,7 @@ export function rankUniversalRecommendations(ctx: UniversalRankingContext): Trac
       Boolean(titleKey && ctx.sessionPlayedTitles?.has(titleKey));
 
     if (alreadyPlayed) {
-      fallbackPool.push(item);
+      repeatPool.push(item);
       continue;
     }
 
@@ -738,5 +742,9 @@ export function rankUniversalRecommendations(ctx: UniversalRankingContext): Trac
   fallbackPool.sort((a, b) => scoreUniversalCandidate(b, ctx) - scoreUniversalCandidate(a, ctx));
 
   const combined = [...primaryPool, ...fallbackPool];
-  return combined.slice(0, limit);
+  if (combined.length > 0) {
+    return combined.slice(0, limit);
+  }
+  repeatPool.sort((a, b) => scoreUniversalCandidate(b, ctx) - scoreUniversalCandidate(a, ctx));
+  return repeatPool.slice(0, limit);
 }

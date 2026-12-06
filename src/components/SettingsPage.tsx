@@ -37,6 +37,7 @@ interface SettingsPageProps {
   onOpenTelemetry: () => void;
   onClearOfflineCache?: () => Promise<void> | void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  onToggleAutoplaySimilar?: () => void;
 }
 
 const QUALITY_OPTIONS: { id: AudioQualityTier; label: string; desc: string }[] = [
@@ -72,6 +73,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onOpenTelemetry,
   onClearOfflineCache,
   onUpdateSettings,
+  onToggleAutoplaySimilar,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [audioQualityOpen, setAudioQualityOpen] = useState(false);
@@ -139,7 +141,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       {
         id: 'playback',
         label: 'Playback',
-        subtitle: '10-Band EQ, Sing Karaoke, Automix V2 & speed',
+        subtitle: `Autoplay ${settings.autoplaySimilar ? 'ON' : 'OFF'} • 10-Band EQ, Sing & Automix V2`,
         icon: PlayCircle,
         onClick: () => {
           onClose();
@@ -186,6 +188,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       onOpenSleepTimer,
       onOpenTelemetry,
       settings.audioQuality,
+      settings.autoplaySimilar,
       settings.glassStyle,
       userName,
     ]
@@ -240,6 +243,39 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </button>
           )}
         </div>
+
+        <section className="space-y-2.5">
+          <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/45 px-1">
+            SMART AUTOPLAY
+          </div>
+          <div className="rounded-3xl bg-white/[0.06] border border-white/10 px-4 py-3.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-sm font-semibold">Autoplay</div>
+              <div className="text-[11px] text-white/50">
+                Keep playing vibe-matched songs automatically when music ends
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (onToggleAutoplaySimilar) onToggleAutoplaySimilar();
+                else onUpdateSettings({ autoplaySimilar: !settings.autoplaySimilar });
+              }}
+              className={`relative w-12 h-7 rounded-full transition-colors shrink-0 ${
+                settings.autoplaySimilar ? 'bg-emerald-500' : 'bg-white/20'
+              }`}
+              role="switch"
+              aria-checked={settings.autoplaySimilar}
+              aria-label="Toggle Autoplay in Settings"
+            >
+              <span
+                className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                  settings.autoplaySimilar ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+        </section>
 
         <section className="space-y-2.5">
           <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/45 px-1">

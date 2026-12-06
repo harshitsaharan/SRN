@@ -3,6 +3,7 @@ import test from 'node:test';
 import type { PlaybackEvent, Track } from '../types/music.ts';
 import { recommendCandidates, smartShuffle } from './recommendationAlgorithms.ts';
 import { filterOfficialArtistTracks } from './artistTrackFilter.ts';
+import { rankUniversalRecommendations } from './universalRecommendationEngine.ts';
 
 function track(
   id: string,
@@ -225,4 +226,58 @@ test('recommendations strongly favor matching language and diversify artists', (
     const currPrimary = recommendations[i].artist.split(',')[0].trim();
     assert.notEqual(currPrimary, prevPrimary);
   }
+});
+
+test('universal recommendation engine prioritizes vibe cohesion and skips banned/failed/clashing tracks', () => {
+  const romanticSeed = track('seed-rom', 'Arijit Singh', {
+    title: 'Mera Pyar (Romantic)',
+    language: 'hindi',
+    moodTags: ['romantic', 'chill'],
+    genres: ['Hindi', 'Romantic'],
+  });
+  const romanticMatch = track('rec-rom', 'Atif Aslam', {
+    title: 'Dil Diyan Gallan Love',
+    language: 'hindi',
+    moodTags: ['romantic'],
+    genres: ['Hindi', 'Romantic'],
+  });
+  const partyClash = track('rec-clash', 'DJ Party', {
+    title: 'Club Banger EDM Workout Rave',
+    language: 'english',
+    moodTags: ['party', 'energetic'],
+    genres: ['EDM'],
+  });
+  const banned = track('rec-banned', 'Banned Artist', {
+    title: 'Banned Love Song',
+    language: 'hindi',
+    moodTags: ['romantic'],
+  });
+  const failed = track('rec-failed', 'Failed Artist', {
+    title: 'Failed Stream Love Song',
+    language: 'hindi',
+    moodTags: ['romantic'],
+  });
+  const duplicateTitle = track('rec-dup', 'Arijit Singh', {
+    title: 'Mera Pyar (Official Audio)',
+    language: 'hindi',
+    moodTags: ['romantic'],
+  });
+
+  const ranked = rankUniversalRecommendations({
+    anchorTrack: romanticSeed,
+    currentTrack: romanticSeed,
+    candidatePool: [partyClash, banned, failed, duplicateTitle, romanticMatch],
+    bannedIds: [banned.id],
+    failedStreamIds: new Set([failed.id]),
+    sessionPlayedIds: new Set([romanticSeed.id]),
+    sessionPlayedTitles: new Set(['mera pyar']),
+    limit: 5,
+  });
+
+  const rankedIds = ranked.map((t) => t.id);
+  assert.ok(!rankedIds.includes(banned.id));
+  assert.ok(!rankedIds.includes(failed.id));
+  assert.ok(!rankedIds.includes(duplicateTitle.id));
+  assert.equal(rankedIds[0], romanticMatch.id);
+  assert.ok(rankedIds.indexOf(romanticMatch.id) < rankedIds.indexOf(partyClash.id));
 });

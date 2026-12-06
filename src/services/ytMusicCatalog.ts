@@ -2588,6 +2588,97 @@ function scoreShuffleVibeMatch(params: {
   return score;
 }
 
+export async function fetchYtNextMix(
+  videoId: string,
+  limit = 16,
+  signal?: AbortSignal
+): Promise<Track[]> {
+  if (!videoId || signal?.aborted) return [];
+  try {
+    if (Capacitor.isNativePlatform()) {
+      const res = await CapacitorHttp.post({
+        url: 'https://www.youtube.com/youtubei/v1/next?prettyPrint=false',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        },
+        data: {
+          context: {
+            client: {
+              clientName: 'WEB',
+              clientVersion: '2.20250227.01.00',
+              hl: 'en',
+              gl: 'US',
+            },
+          },
+          videoId,
+          playlistId: `RD${videoId}`,
+        },
+        connectTimeout: 4200,
+        readTimeout: 4200,
+      });
+      if (signal?.aborted) return [];
+      const data = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
+      const contents =
+        data?.contents?.twoColumnWatchNextResults?.playlist?.playlist?.contents || [];
+      const tracks: Track[] = [];
+      for (const entry of contents) {
+        const pvr = entry?.playlistPanelVideoRenderer;
+        if (!pvr?.videoId || pvr.videoId === videoId) continue;
+        const title =
+          pvr.title?.simpleText ||
+          pvr.title?.runs?.map((r: { text?: string }) => r.text || '').join('') ||
+          'YouTube Music Track';
+        const artist =
+          pvr.shortBylineText?.runs?.map((r: { text?: string }) => r.text || '').join('') ||
+          pvr.longBylineText?.runs?.map((r: { text?: string }) => r.text || '').join('') ||
+          'Artist';
+        const dur = parseDurationText(pvr.lengthText?.simpleText);
+        if (dur < 45 || dur > 540) continue;
+        const thumbs = pvr.thumbnail?.thumbnails || [];
+        const thumb =
+          thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${pvr.videoId}/hqdefault.jpg`;
+        tracks.push(
+          makeYtGlobalTrack({
+            videoId: pvr.videoId,
+            title,
+            artist,
+            duration: dur,
+            thumbnail: thumb,
+            sourceLabel: 'YouTube Music Radio',
+          })
+        );
+        if (tracks.length >= limit) break;
+      }
+      return tracks;
+    }
+
+    const data = await httpGetJson<{
+      items?: {
+        videoId: string;
+        title: string;
+        artist: string;
+        duration: number;
+        thumbnail: string;
+      }[];
+    }>(`/api/yt-next?v=${encodeURIComponent(videoId)}`, 4200, signal);
+    const items = Array.isArray(data?.items) ? data.items : [];
+    return items.slice(0, limit).map((item) =>
+      makeYtGlobalTrack({
+        videoId: item.videoId,
+        title: item.title,
+        artist: item.artist,
+        duration: Number(item.duration) || 225,
+        thumbnail: item.thumbnail,
+        sourceLabel: 'YouTube Music Radio',
+      })
+    );
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchSmartShuffleRecommendations(
   seedTrack: Track,
   excludeIds: Set<string>,
@@ -2836,7 +2927,7 @@ export async function fetchSmartShuffleRecommendations(
     sceneQueries.push(`${coArtist} ${effectiveMoods[0] || effectiveLanguage || ''}`.trim());
   }
 
-  const [playlistBatches, queryBatches] = await Promise.all([
+  const [playlistBatches, queryBatches, ytNextBatch] = await Promise.all([
     Promise.all(
       pickedPlaylists.map((pl) =>
         fetchSaavnPlaylistTracks(pl.id, pl.language, signal)
@@ -2847,10 +2938,14 @@ export async function fetchSmartShuffleRecommendations(
         .slice(0, 3)
         .map((q) => fetchSaavnSongsPage(q, 1, 16, signal).then((r) => r.tracks))
     ),
+    seedTrack.ytVideoId
+      ? fetchYtNextMix(seedTrack.ytVideoId, 16, signal).catch(() => [] as Track[])
+      : Promise.resolve([] as Track[]),
   ]);
   if (signal?.aborted) return [];
 
   let pool: Track[] = [
+    ...(ytNextBatch ?? []),
     ...(playlistBatches[0] ?? []),
     ...(queryBatches[0] ?? []),
     ...(queryBatches[1] ?? []),

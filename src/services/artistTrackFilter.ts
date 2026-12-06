@@ -61,7 +61,7 @@ function normalizeArtist(value: string): string {
     .toLocaleLowerCase()
     .replace(/!/g, 'i')
     .replace(/\$/g, 's')
-    .replace(/\b(topic|vevo|official|music channel|music)\b/g, ' ')
+    .replace(/(?:\b(?:topic|vevo|official|music\s*channel|music)\b|(?<=\w)vevo$)/gi, ' ')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim()
     .replace(/\s+/g, ' ');

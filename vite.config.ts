@@ -96,6 +96,107 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = UPST
 }
 
 function attachSrnMiddlewares(middlewares: Connect.Server) {
+  middlewares.use('/api/yt-next', async (req, res) => {
+    try {
+      const urlObj = new URL(req.url || '/', 'http://localhost');
+      const videoId = (urlObj.searchParams.get('v') || '').replace(/[^a-zA-Z0-9_-]/g, '');
+      if (!videoId) {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ items: [] }));
+        return;
+      }
+
+      const upstream = await fetchWithTimeout('https://www.youtube.com/youtubei/v1/next?prettyPrint=false', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        },
+        body: JSON.stringify({
+          context: {
+            client: {
+              clientName: 'WEB',
+              clientVersion: '2.20250227.01.00',
+              hl: 'en',
+              gl: 'US',
+            },
+          },
+          videoId,
+          playlistId: `RD${videoId}`,
+        }),
+      });
+
+      if (!upstream.ok) {
+        res.statusCode = upstream.status;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ items: [] }));
+        return;
+      }
+
+      const data = (await upstream.json()) as {
+        contents?: {
+          twoColumnWatchNextResults?: {
+            playlist?: {
+              playlist?: {
+                contents?: {
+                  playlistPanelVideoRenderer?: {
+                    videoId?: string;
+                    title?: { simpleText?: string; runs?: YtTextRun[] };
+                    shortBylineText?: { runs?: YtTextRun[] };
+                    longBylineText?: { runs?: YtTextRun[] };
+                    lengthText?: { simpleText?: string };
+                    thumbnail?: { thumbnails?: { url?: string }[] };
+                  };
+                }[];
+              };
+            };
+          };
+        };
+      };
+      const contents =
+        data?.contents?.twoColumnWatchNextResults?.playlist?.playlist?.contents || [];
+      const items: {
+        videoId: string;
+        title: string;
+        artist: string;
+        duration: number;
+        thumbnail: string;
+      }[] = [];
+
+      for (const entry of contents) {
+        const pvr = entry?.playlistPanelVideoRenderer;
+        if (!pvr?.videoId || pvr.videoId === videoId) continue;
+        const title =
+          pvr.title?.simpleText ||
+          pvr.title?.runs?.map((r) => r.text || '').join('') ||
+          'YouTube Music Track';
+        const artist =
+          pvr.shortBylineText?.runs?.map((r) => r.text || '').join('') ||
+          pvr.longBylineText?.runs?.map((r) => r.text || '').join('') ||
+          'Artist';
+        const duration = parseDurationText(pvr.lengthText?.simpleText);
+        if (duration < 45 || duration > 540) continue;
+        const thumbs = pvr.thumbnail?.thumbnails || [];
+        const rawThumb = thumbs[thumbs.length - 1]?.url || '';
+        const normalizedThumb = rawThumb.startsWith('//') ? `https:${rawThumb}` : rawThumb;
+        const thumbnail =
+          normalizedThumb.startsWith('https://')
+            ? normalizedThumb.split('?')[0]
+            : `https://i.ytimg.com/vi/${pvr.videoId}/hqdefault.jpg`;
+        items.push({ videoId: pvr.videoId, title, artist, duration, thumbnail });
+        if (items.length >= 20) break;
+      }
+
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ items }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ items: [], error: String(err) }));
+    }
+  });
+
   middlewares.use('/api/yt-search', async (req, res) => {
     try {
       const urlObj = new URL(req.url || '/', 'http://localhost');
