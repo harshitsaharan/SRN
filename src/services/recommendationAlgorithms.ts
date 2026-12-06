@@ -76,7 +76,7 @@ const LANGUAGE_PATTERNS: Array<{ lang: string; pattern: RegExp }> = [
   { lang: 'spanish', pattern: /\b(spanish|latin|reggaeton)\b/i },
   { lang: 'japanese', pattern: /\b(japanese|anime|j-?pop)\b/i },
   { lang: 'arabic', pattern: /\barabic\b/i },
-  { lang: 'english', pattern: /\b(english|international|pop)\b/i },
+  { lang: 'english', pattern: /\benglish\b/i },
 ];
 
 function inferLanguageFromString(text: string): string {
