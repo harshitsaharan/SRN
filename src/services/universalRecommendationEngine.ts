@@ -446,8 +446,7 @@ const ENGLISH_ARTIST_HINTS = [
 ];
 
 const PURE_WESTERN_GENRE_REGEX =
-  /^(?:pop|rock|alternative|country|metal|hard rock|punk|r&b\/soul|hip-hop\/rap|rap|hip-hop|electronic|dance|house|techno|jazz|blues|indie pop|synthpop|singer\/songwriter|americana|folk rock|classic rock|grunge)$/i;
-
+  /^(?:pop|rock|alternative|country|metal|hard rock|punk|r&b\/soul|hip-hop\/rap|rap|hip-hop|electronic|dance|house|techno|jazz|blues|indie pop|synthpop|singer\/songwriter|americana|folk rock|classic rock|grunge|afrobeats|soundtrack)$/i;
 type GenreFamily =
   | 'hiphop'
   | 'pop'
@@ -600,9 +599,14 @@ export function inferLanguageCode(track?: Track | null): string {
   if (includesArtistHint(artistNorms, combinedLower, LATIN_ARTIST_HINTS)) return 'es';
   if (includesArtistHint(artistNorms, combinedLower, ENGLISH_ARTIST_HINTS)) return 'en';
 
-  const genreTrimmed = (track.genre || '').trim();
-  if (genreTrimmed && PURE_WESTERN_GENRE_REGEX.test(genreTrimmed)) {
+const genreTrimmed = (track.genre || '').trim();
+  const hasRegionalTag =
+    /\b(hindi|punjabi|haryanvi|bollywood|tamil|telugu|malayalam|kannada|bengali|bhojpuri|marathi|urdu|regional|indian|desi|k-?pop|j-?pop|latin|korean|japanese)\b/i.test(
+      combined
+    );
+  if (!hasRegionalTag && genreTrimmed && PURE_WESTERN_GENRE_REGEX.test(genreTrimmed)) {
     return 'en';
+  }
   }
 
   return 'unknown';
@@ -910,11 +914,44 @@ export function isMusicallyCoherent(
   if (!candidate || isGenericJunkTrack(candidate)) return false;
   if (!anchorTrack) return true;
 
-  const anchorLang = inferLanguageCode(anchorTrack);
+ const anchorLang = inferLanguageCode(anchorTrack);
   const candLang = inferLanguageCode(candidate);
 
   if (!areLanguagesCompatible(anchorLang, candLang)) {
     return false;
+  }
+
+  if (anchorLang !== 'unknown' && candLang === 'unknown') {
+    const anchorKeys = extractAllArtistKeys(anchorTrack.artist);
+    const candKeys = extractAllArtistKeys(candidate.artist);
+    const sharesArtist =
+      (normalizeArtistKey(anchorTrack.artist) &&
+        normalizeArtistKey(anchorTrack.artist) === normalizeArtistKey(candidate.artist)) ||
+      candKeys.some((k) => anchorKeys.includes(k));
+    if (!sharesArtist) {
+      const candFamilies = extractGenreFamilies(candidate);
+      if (anchorLang === 'en') {
+        const hasWesternFamily =
+          candFamilies.has('pop') ||
+          candFamilies.has('hiphop') ||
+          candFamilies.has('rock_metal') ||
+          candFamilies.has('rnb_soul') ||
+          candFamilies.has('electronic') ||
+          candFamilies.has('country_folk') ||
+          candFamilies.has('jazz_blues');
+        if (!hasWesternFamily) return false;
+      } else if (anchorLang === 'pa') {
+        if (!candFamilies.has('desi_punjabi')) return false;
+      } else if (anchorLang === 'hi' || anchorLang === 'ur') {
+        if (!candFamilies.has('desi_hindi')) return false;
+      } else if (anchorLang === 'ko' || anchorLang === 'ja') {
+        if (!candFamilies.has('kpop_jpop')) return false;
+      } else if (anchorLang === 'es') {
+        if (!candFamilies.has('latin')) return false;
+      } else {
+        return false;
+      }
+    }
   }
 
   const anchorVibe = computeVibeVector([anchorTrack]);
@@ -1135,8 +1172,9 @@ export function rankUniversalRecommendations(
   const aboveThreshold = scoredList
     .filter((item) => item.score >= minThreshold)
     .map((item) => item.track);
+  const recentFallbackSet = new Set(ctx.recentIds || []);
   const safeFallback = scoredList
-    .filter((item) => item.score > -200)
+    .filter((item) => item.score >= 0 || (item.score > -200 && recentFallbackSet.has(item.track.id)))
     .map((item) => item.track);
   const pool = aboveThreshold.length > 0 ? aboveThreshold : safeFallback;
 
