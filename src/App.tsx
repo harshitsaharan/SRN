@@ -380,6 +380,21 @@ const HINDI_MARKERS = [
   'aarti',
 ];
 
+const HARYANVI_DESI_MARKERS = [
+  'haryanvi',
+  'haryana',
+  'khasa aala chahar',
+  'khasa aala',
+  'chahar',
+  'desi',
+  'jamna paar',
+  'jaat',
+  'ram ram',
+  'tau',
+  'chhora',
+  'chhori',
+];
+
 const VIBE_KEYWORDS: Record<VibeCluster, string[]> = {
   hiphop_rap: [
     'hip hop',
@@ -582,7 +597,9 @@ function containsToken(haystack: string, marker: string): boolean {
 export function detectTrackLanguageBucket(track: Track): TrackLanguageBucket {
   const direct = (track.language || '').trim().toLowerCase();
   if (direct === 'punjabi' || direct === 'pa') return 'punjabi';
-  if (direct === 'hindi' || direct === 'hi') return 'hindi';
+  if (direct === 'hindi' || direct === 'hi' || direct === 'haryanvi' || direct === 'bgc') {
+    return 'hindi';
+  }
   if (direct === 'english' || direct === 'en') return 'english';
 
   const raw = `${track.title} ${track.artist} ${track.album ?? ''} ${track.genre ?? ''}`;
@@ -594,7 +611,11 @@ export function detectTrackLanguageBucket(track: Track): TrackLanguageBucket {
   if (hasGurmukhi(raw) || PUNJABI_MARKERS.some((m) => containsToken(lower, m))) {
     return 'punjabi';
   }
-  if (hasDevanagari(raw) || HINDI_MARKERS.some((m) => containsToken(lower, m))) {
+  if (
+    hasDevanagari(raw) ||
+    HINDI_MARKERS.some((m) => containsToken(lower, m)) ||
+    HARYANVI_DESI_MARKERS.some((m) => containsToken(lower, m))
+  ) {
     return 'hindi';
   }
   if (hasNonLatinScript(raw)) {
@@ -627,58 +648,43 @@ export function isCompatibleWithSessionAnchor(anchor: Track | null, candidate: T
   const anchorLang = detectTrackLanguageBucket(anchor);
   const candLang = detectTrackLanguageBucket(candidate);
 
-  // Strict language lock for English and non-Indic languages so a different language doesn't leak in
   if (anchorLang === 'english') {
-    if (candLang !== 'english') return false;
+    if (candLang !== 'english' && candLang !== 'other') return false;
   } else if (anchorLang === 'punjabi' || anchorLang === 'hindi') {
-    if (candLang !== 'punjabi' && candLang !== 'hindi') return false;
-  } else if (candLang !== anchorLang) {
+    if (candLang !== 'punjabi' && candLang !== 'hindi' && candLang !== 'other') return false;
+  } else if (candLang !== anchorLang && candLang !== 'other') {
     return false;
   }
 
   const anchorVibes = getTrackVibeClusters(anchor);
   const candVibes = getTrackVibeClusters(candidate);
 
-  // Guard against contradictory/mismatched vibes for the current song
-  if (anchorVibes.has('chill_soft_acoustic')) {
-    if (
-      candVibes.has('upbeat_hype_energy') &&
-      !candVibes.has('chill_soft_acoustic') &&
-      !candVibes.has('pop_rb')
-    ) {
-      return false;
-    }
+  if (
+    anchorVibes.has('chill_soft_acoustic') &&
+    !anchorVibes.has('upbeat_hype_energy') &&
+    candVibes.has('upbeat_hype_energy') &&
+    !candVibes.has('chill_soft_acoustic')
+  ) {
+    return false;
   }
 
-  if (anchorVibes.has('hiphop_rap')) {
-    if (
-      candVibes.has('chill_soft_acoustic') &&
-      !candVibes.has('hiphop_rap') &&
-      !candVibes.has('late_night_dark') &&
-      !candVibes.has('upbeat_hype_energy')
-    ) {
-      return false;
-    }
+  if (
+    anchorVibes.has('upbeat_hype_energy') &&
+    !anchorVibes.has('chill_soft_acoustic') &&
+    candVibes.has('chill_soft_acoustic') &&
+    !candVibes.has('upbeat_hype_energy')
+  ) {
+    return false;
   }
 
-  if (anchorVibes.has('late_night_dark')) {
-    if (
-      candVibes.has('upbeat_hype_energy') &&
-      !candVibes.has('late_night_dark') &&
-      !candVibes.has('hiphop_rap')
-    ) {
-      return false;
-    }
-  }
-
-  if (anchorVibes.has('upbeat_hype_energy')) {
-    if (
-      candVibes.has('chill_soft_acoustic') &&
-      !candVibes.has('upbeat_hype_energy') &&
-      !candVibes.has('pop_rb')
-    ) {
-      return false;
-    }
+  if (
+    anchorVibes.has('late_night_dark') &&
+    !anchorVibes.has('upbeat_hype_energy') &&
+    candVibes.has('upbeat_hype_energy') &&
+    !candVibes.has('late_night_dark') &&
+    !candVibes.has('hiphop_rap')
+  ) {
+    return false;
   }
 
   return true;
@@ -2436,12 +2442,13 @@ export function App() {
       const anchor = sessionAnchorTrackRef.current ?? activeTrack;
       const weaveKey = `${anchor.id}::${activeTrack.id}`;
       if (!force && smartSeedKeyRef.current === weaveKey) return;
+
       smartWeaveAbortRef.current?.abort();
       const controller = new AbortController();
       smartWeaveAbortRef.current = controller;
-
       smartSeedKeyRef.current = weaveKey;
       setSmartShuffleLoading(true);
+
       try {
         const {
           queueIds: curQ,
@@ -2450,7 +2457,7 @@ export function App() {
           bannedIds: banned,
         } = stateRef.current;
 
-        const safeIdx = Math.max(0, curIdx);
+        const safeIdx = curIdx >= 0 && curIdx < curQ.length ? curIdx : 0;
         const head = curQ.slice(0, safeIdx + 1);
         const upcomingUserIds = curQ
           .slice(safeIdx + 1)
@@ -2458,8 +2465,7 @@ export function App() {
             (id) =>
               !map[id]?.isSmartPick &&
               !banned.includes(id) &&
-              !failedStreamTrackIdsRef.current.has(id) &&
-              !sessionPlayedIdsRef.current.has(id)
+              !failedStreamTrackIdsRef.current.has(id)
           );
 
         const excludeIds = new Set<string>([
@@ -2486,55 +2492,56 @@ export function App() {
         const latest = stateRef.current;
         if (!latest.settings.shuffleEnabled || !latest.settings.smartShuffleEnabled) return;
 
-        const compatibleRecs = recs.filter((r) => isCompatibleWithSessionAnchor(anchor, r));
-        const smartRecs = compatibleRecs.map((r) => sanitizeTrack({ ...r, isSmartPick: true }));
+        const filteredRecs = recs.filter((r) => isCompatibleWithSessionAnchor(anchor, r));
+        const usableRecs = filteredRecs.length > 0 ? filteredRecs : recs;
+        const smartRecs = usableRecs.map((r) => sanitizeTrack({ ...r, isSmartPick: true }));
+
         const newMapEntries: Record<string, Track> = {};
         for (const r of smartRecs) newMapEntries[r.id] = r;
         setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
         mergeOnlineIntoStateRef(newMapEntries);
 
-        const latestIdx = Math.max(0, latest.currentIndex);
+        const latestIdx =
+          latest.currentIndex >= 0 && latest.currentIndex < latest.queueIds.length
+            ? latest.currentIndex
+            : 0;
         const latestHead = latest.queueIds.slice(0, latestIdx + 1);
-        const latestUserTail = latest.queueIds
+        const latestHeadSet = new Set(latestHead);
+
+        const userTailTracks = latest.queueIds
           .slice(latestIdx + 1)
           .filter(
             (id) =>
               !stateRef.current.tracksById[id]?.isSmartPick &&
               !latest.bannedIds.includes(id) &&
-              !failedStreamTrackIdsRef.current.has(id) &&
-              !sessionPlayedIdsRef.current.has(id)
-          );
-
-        const userTailTracks = latestUserTail
+              !failedStreamTrackIdsRef.current.has(id)
+          )
           .map((id) => stateRef.current.tracksById[id])
-          .filter(
-            (t): t is Track => Boolean(t) && isCompatibleWithSessionAnchor(anchor, t)
-          );
+          .filter((t): t is Track => Boolean(t));
+
+        const compatibleTail = userTailTracks.filter((t) =>
+          isCompatibleWithSessionAnchor(anchor, t)
+        );
+        const tailPool = compatibleTail.length >= 2 ? compatibleTail : userTailTracks;
 
         const builtQueue = buildSpotifyShuffleQueue({
           currentTrack: activeTrack,
-          tracks: userTailTracks,
+          tracks: tailPool,
           recentHistory: stateRef.current.recentIds,
           onlineRecommendations: smartRecs,
-          limit: Math.max(24, userTailTracks.length + smartRecs.length),
-          historyTracks: Object.values(stateRef.current.tracksById).filter((t) =>
-            isCompatibleWithSessionAnchor(anchor, t)
-          ),
+          limit: Math.max(20, tailPool.length + smartRecs.length),
+          historyTracks: Object.values(stateRef.current.tracksById),
         });
 
         const wovenTail = builtQueue
-          .filter((t) => isCompatibleWithSessionAnchor(anchor, t))
           .map((t) => t.id)
-          .filter(
-            (id) =>
-              !latestHead.includes(id) &&
-              !failedStreamTrackIdsRef.current.has(id) &&
-              !sessionPlayedIdsRef.current.has(id)
-          );
+          .filter((id) => !latestHeadSet.has(id) && !failedStreamTrackIdsRef.current.has(id));
 
         const nextQ = [...latestHead, ...wovenTail];
         stateRef.current.queueIds = nextQ;
+        stateRef.current.currentIndex = latestIdx;
         setQueueIds(nextQ);
+        setCurrentIndex(latestIdx);
       } catch (error) {
         if (!controller.signal.aborted) {
           console.warn('Could not load Smart Shuffle recommendations', error);
@@ -2841,7 +2848,7 @@ export function App() {
         repeatMode: settings.repeatMode === 'off' ? 'all' : settings.repeatMode,
       });
       setQueueIds((prev) => {
-        const safeIdx = Math.max(0, currentIndex);
+        const safeIdx = currentIndex >= 0 && currentIndex < prev.length ? currentIndex : 0;
         const head = prev.slice(0, safeIdx + 1);
         const tail = spotifyStyleShuffleIds(
           prev.slice(safeIdx + 1),
@@ -2856,6 +2863,7 @@ export function App() {
         );
         const updated = [...head, ...tail];
         stateRef.current.queueIds = updated;
+        stateRef.current.currentIndex = safeIdx;
         return updated;
       });
       showToast('Shuffle ON');
@@ -2894,13 +2902,14 @@ export function App() {
         setCurrentIndex(nextIdx);
       } else {
         setQueueIds((prev) => {
-          const safeIdx = Math.max(0, currentIndex);
+          const safeIdx = currentIndex >= 0 && currentIndex < prev.length ? currentIndex : 0;
           const head = prev.slice(0, safeIdx + 1);
           const tail = prev
             .slice(safeIdx + 1)
             .filter((id) => !stateRef.current.tracksById[id]?.isSmartPick);
           const updated = [...head, ...tail];
           stateRef.current.queueIds = updated;
+          stateRef.current.currentIndex = safeIdx;
           return updated;
         });
       }
