@@ -8,6 +8,11 @@ import {
   isCompilationOrJunkVideo,
   isOfficialArtistTrack,
 } from './artistTrackFilter';
+import { enrichTracksWithAudioFeatures } from './audioFeatureEnrichment';
+import {
+  computeVibeSimilarityScore,
+  inferTrackVibe,
+} from './universalRecommendationEngine';
 
 export interface ArtistMatch {
   id: string;
@@ -1672,6 +1677,7 @@ function scoreTrackRelevance(track: Track, queryLower: string): number {
     score += Math.min(20, Math.log10(Math.max(1, track.playCount ?? 1)) * 2.5);
   }
   if (track.audioUrl && track.bitrateKbps >= 256) score += 8;
+
   return score;
 }
 
@@ -2506,7 +2512,7 @@ function scoreShuffleVibeMatch(params: {
   const candArtistNorm = normalizeTitleKey(candidate.artist);
   const seedArtistNorm = normalizeTitleKey(resolvedArtist);
   const candTitleLower = candidate.title.toLowerCase();
-  const candMoods = detectRadioMoods(candidate);
+  const candMoods = deriveEffectiveRadioMoods(candidate);
   const candLang =
     candidate.language ||
     inferTrackLanguageHint(candidate) ||
@@ -2584,6 +2590,9 @@ function scoreShuffleVibeMatch(params: {
   ) {
     score += 16;
   }
+
+  // Direct musical & audio-feature similarity from the unified vibe model
+  score += computeVibeSimilarityScore(seedTrack, candidate) * 65;
 
   return score;
 }
@@ -2679,19 +2688,37 @@ export async function fetchYtNextMix(
   }
 }
 
+function deriveEffectiveRadioMoods(track: Track): string[] {
+  const fromKeywords = detectRadioMoods(track);
+  const bucket = inferTrackVibe(track);
+  const combined = new Set<string>(fromKeywords);
+  if (bucket === 'sad') combined.add('sad');
+  else if (bucket === 'romantic') combined.add('romantic');
+  else if (bucket === 'chill_lofi') combined.add('chill');
+  else if (bucket === 'hiphop_urban') combined.add('hip hop');
+  else if (bucket === 'party_hype') combined.add('party');
+  else if (bucket === 'devotional_sufi') combined.add('devotional');
+  return Array.from(combined);
+}
+
 export async function fetchSmartShuffleRecommendations(
-  seedTrack: Track,
+  rawSeedTrack: Track,
   excludeIds: Set<string>,
   excludeTitles: Set<string>,
   limit = 12,
   signal?: AbortSignal
 ): Promise<Track[]> {
+  const [enrichedSeed] = await enrichTracksWithAudioFeatures([rawSeedTrack], 1, signal).catch(() => [
+    rawSeedTrack,
+  ]);
+  const seedTrack = enrichedSeed ?? rawSeedTrack;
   const artistCredits = splitArtistCredits(seedTrack.artist);
   const primaryArtist = artistCredits[0] || seedTrack.artist.trim();
   const featuredArtists = artistCredits.slice(1);
   const seedTitleLower = seedTrack.title.toLowerCase();
   const initialLanguage = inferTrackLanguageHint(seedTrack);
-  const moodHints = detectRadioMoods(seedTrack);
+  const moodHints = deriveEffectiveRadioMoods(seedTrack);
+  const seedVibeBucket = inferTrackVibe(seedTrack);
 
   const hasValidArtist = Boolean(primaryArtist && primaryArtist.toLowerCase() !== 'local library');
   const cleanTitleQuery = stripTrackVariantKey(seedTrack.title);
@@ -2702,7 +2729,7 @@ export async function fetchSmartShuffleRecommendations(
   )}::${Math.max(limit * 2, 24)}`;
   const cachedSmart = smartShuffleCache.get(smartCacheKey);
 
-  const buildFilteredFromPool = (rawPool: Track[], targetLimit: number): Track[] => {
+  const buildFilteredFromPool = async (rawPool: Track[], targetLimit: number): Promise<Track[]> => {
     const seenIds = new Set<string>(excludeIds);
     const seenVariantTitles = new Set<string>();
     for (const rawTitle of excludeTitles) {
@@ -2728,6 +2755,9 @@ export async function fetchSmartShuffleRecommendations(
     const unique: Track[] = [];
     for (const candidate of rawPool) {
       if (seenIds.has(candidate.id)) continue;
+      if (/^(sad|happy|party|hip[\s-]?hop|chill|lo-?fi|romantic)\s+(vibe|gaana|song|music)(s)?$/i.test(candidate.title.trim())) {
+        continue;
+      }
       if (isLowQualityVariant(candidate, seedTitleLower)) continue;
       if (
         isCompilationOrJunkVideo(
@@ -2772,11 +2802,20 @@ export async function fetchSmartShuffleRecommendations(
         moodTags: candMoods,
         isSmartPick: true,
         smartSeedTitle: seedTrack.title,
-        sourceLabel: `${vibeLabel} • ${primaryArtist || seedTrack.genre || 'For You'}`,
+        sourceLabel: `${vibeLabel} • Based on current track`,
       });
     }
 
-    const scoredUnique = unique
+    const enrichedCandidates =
+      unique.length > 0
+        ? await enrichTracksWithAudioFeatures(unique.slice(0, Math.min(20, unique.length)), 12, signal).catch(
+            () => unique
+          )
+        : unique;
+    const remainder = unique.slice(enrichedCandidates.length);
+    const rankingPool = [...enrichedCandidates, ...remainder];
+
+    const scoredUnique = rankingPool
       .map((candidate) => ({
         track: candidate,
         vibeScore: scoreShuffleVibeMatch({
@@ -2810,7 +2849,7 @@ export async function fetchSmartShuffleRecommendations(
   };
 
   if (cachedSmart && cachedSmart.expiresAt > Date.now() && cachedSmart.tracks.length > 0) {
-    const fromCache = buildFilteredFromPool(cachedSmart.tracks, Math.max(limit * 2, 24));
+    const fromCache = await buildFilteredFromPool(cachedSmart.tracks, Math.max(limit * 2, 24));
     if (fromCache.length >= Math.min(8, limit)) {
       return fromCache;
     }
@@ -2861,12 +2900,16 @@ export async function fetchSmartShuffleRecommendations(
     moodHints.length > 0
       ? moodHints
       : matchedSeedTrack
-        ? detectRadioMoods(matchedSeedTrack)
+        ? deriveEffectiveRadioMoods(matchedSeedTrack)
         : [];
 
+  const isCalmSeed =
+    ['sad', 'romantic', 'chill_lofi', 'devotional_sufi'].includes(seedVibeBucket) ||
+    ((seedTrack.acousticness ?? 0) >= 0.45 && (seedTrack.danceability ?? 0.5) <= 0.52);
   const playlists = artistCtx?.playlists ?? [];
   const offThemePlaylist =
     /\b(marvel|avengers|disney|soundtrack|score|kids|nursery|lullaby|workout|marathon|sleep|asmr)\b/i;
+  const partyPlaylistRx = /\b(party|dance|bhangra|club|dj|remix|gym|workout|upbeat)\b/i;
   const scoredPlaylists = playlists
     .map((pl) => {
       const lowerTitle = pl.title.toLowerCase();
@@ -2882,6 +2925,9 @@ export async function fetchSmartShuffleRecommendations(
       if (lowerTitle.startsWith("let's play")) score -= 6;
       if (offThemePlaylist.test(lowerTitle) && !effectiveMoods.some((m) => lowerTitle.includes(m))) {
         score -= 40;
+      }
+      if (isCalmSeed && partyPlaylistRx.test(lowerTitle)) {
+        score -= 45;
       }
       for (const mood of effectiveMoods) {
         if (lowerTitle.includes(mood)) score += 28;
@@ -2915,10 +2961,14 @@ export async function fetchSmartShuffleRecommendations(
   const sceneQueries: string[] = [];
   if (effectiveMoods[0]) {
     sceneQueries.push(
-      effectiveLanguage ? `${effectiveLanguage} ${effectiveMoods[0]} songs` : `${effectiveMoods[0]} songs mix`
+      effectiveLanguage ? `${effectiveLanguage} ${effectiveMoods[0]} songs` : `${effectiveMoods[0]} songs`
     );
-    if (effectiveLanguage) {
-      sceneQueries.push(`${effectiveMoods[0]} vibe songs`);
+    if (effectiveMoods[1]) {
+      sceneQueries.push(
+        effectiveLanguage ? `${effectiveLanguage} ${effectiveMoods[1]} songs` : `best ${effectiveMoods[1]} songs`
+      );
+    } else if (effectiveLanguage) {
+      sceneQueries.push(`best ${effectiveMoods[0]} songs`);
     }
   } else if (effectiveLanguage) {
     sceneQueries.push(`${effectiveLanguage} top hits`);
@@ -2997,7 +3047,7 @@ export async function fetchSmartShuffleRecommendations(
     });
   }
 
-  return buildFilteredFromPool(pool, Math.max(limit * 2, 24));
+  return await buildFilteredFromPool(pool, Math.max(limit * 2, 24));
 }
 
 export async function fetchStationMixFast(

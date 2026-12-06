@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { PlaybackEvent, Track } from '../types/music.ts';
-import { recommendCandidates, smartShuffle } from './recommendationAlgorithms.ts';
+import { recommendCandidates, scoreVibeSimilarity, smartShuffle } from './recommendationAlgorithms.ts';
 import { filterOfficialArtistTracks } from './artistTrackFilter.ts';
-import { rankUniversalRecommendations } from './universalRecommendationEngine.ts';
+import {
+  computeVibeSimilarityScore,
+  rankUniversalRecommendations,
+} from './universalRecommendationEngine.ts';
 
 function track(
   id: string,
@@ -280,4 +283,150 @@ test('universal recommendation engine prioritizes vibe cohesion and skips banned
   assert.ok(!rankedIds.includes(duplicateTitle.id));
   assert.equal(rankedIds[0], romanticMatch.id);
   assert.ok(rankedIds.indexOf(romanticMatch.id) < rankedIds.indexOf(partyClash.id));
+});
+
+test('audio-feature vibe similarity rejects same-artist party clashes and allows cross-language vibe matches', () => {
+  const emotionalPunjabiSeed = track('seed-qismat', 'Ammy Virk', {
+    title: 'Qismat',
+    language: 'punjabi',
+    genres: ['Punjabi', 'Sad'],
+    energy: 0.36,
+    tempo: 78,
+    valence: 0.22,
+    acousticness: 0.64,
+    danceability: 0.45,
+  });
+
+  const crossLangHindiEmotional = track('rec-hindi-emo', 'Arijit Singh', {
+    title: 'Channa Mereya',
+    language: 'hindi',
+    genres: ['Hindi', 'Romantic'],
+    energy: 0.38,
+    tempo: 81,
+    valence: 0.25,
+    acousticness: 0.61,
+    danceability: 0.42,
+  });
+
+  const sameArtistPunjabiParty = track('rec-party-banger', 'Ammy Virk', {
+    title: 'Bhangra Club Beat',
+    language: 'punjabi',
+    genres: ['Punjabi', 'Pop'],
+    energy: 0.91,
+    tempo: 132,
+    valence: 0.86,
+    acousticness: 0.08,
+    danceability: 0.88,
+  });
+
+  const missingFeaturesSameMood = track('rec-missing-meta', 'B Praak', {
+    title: 'Dard Dil Emotional',
+    language: 'punjabi',
+    moodTags: ['sad', 'emotional'],
+    genres: ['Punjabi'],
+  });
+
+  const crossScore = computeVibeSimilarityScore(emotionalPunjabiSeed, crossLangHindiEmotional);
+  const clashScore = computeVibeSimilarityScore(emotionalPunjabiSeed, sameArtistPunjabiParty);
+  const missingFeatureScore = computeVibeSimilarityScore(emotionalPunjabiSeed, missingFeaturesSameMood);
+
+  assert.ok(
+    crossScore > clashScore + 0.35,
+    `Expected emotional Hindi track (${crossScore}) to score much higher than same-artist party track (${clashScore})`
+  );
+  assert.ok(
+    missingFeatureScore > 0.5,
+    `Expected missing audio features not to be treated as zero (${missingFeatureScore})`
+  );
+
+  const ranked = rankUniversalRecommendations({
+    anchorTrack: emotionalPunjabiSeed,
+    currentTrack: emotionalPunjabiSeed,
+    candidatePool: [sameArtistPunjabiParty, crossLangHindiEmotional, missingFeaturesSameMood],
+    limit: 3,
+  });
+  assert.notEqual(ranked[0].id, sameArtistPunjabiParty.id);
+  assert.equal(ranked[ranked.length - 1].id, sameArtistPunjabiParty.id);
+  assert.ok(ranked.indexOf(crossLangHindiEmotional) < ranked.indexOf(sameArtistPunjabiParty));
+  assert.ok(ranked.indexOf(missingFeaturesSameMood) < ranked.indexOf(sameArtistPunjabiParty));
+});
+
+test('energetic hip-hop at ~84 BPM does not trigger low-energy penalty and aligns with half/double-time hip-hop', () => {
+  const hipHopSeed = track('seed-hiphop', 'Sidhu Moose Wala', {
+    title: '295',
+    language: 'punjabi',
+    genres: ['Hip Hop', 'Punjabi'],
+    energy: 0.78,
+    tempo: 84,
+    valence: 0.56,
+    speechiness: 0.26,
+    danceability: 0.74,
+    acousticness: 0.12,
+  });
+
+  const doubleTimeHipHop = track('rec-rap-double', 'Kendrick Lamar', {
+    title: 'DNA.',
+    language: 'english',
+    genres: ['Hip Hop', 'Rap'],
+    energy: 0.81,
+    tempo: 166,
+    valence: 0.52,
+    speechiness: 0.31,
+    danceability: 0.76,
+    acousticness: 0.09,
+  });
+
+  const slowBalladSameBpm = track('rec-slow-ballad', 'Atif Aslam', {
+    title: 'Tera Hone Laga Hoon Acoustic',
+    language: 'hindi',
+    genres: ['Romantic', 'Acoustic'],
+    energy: 0.29,
+    tempo: 84,
+    valence: 0.36,
+    speechiness: 0.03,
+    danceability: 0.44,
+    acousticness: 0.78,
+  });
+
+  const simRap = scoreVibeSimilarity(hipHopSeed, doubleTimeHipHop);
+  const simBallad = scoreVibeSimilarity(hipHopSeed, slowBalladSameBpm);
+  assert.ok(simRap > 0.65, `Expected high scoreVibeSimilarity for 84 BPM hip-hop vs 166 BPM rap, got ${simRap}`);
+  assert.ok(simRap > simBallad + 0.3, `Expected rap (${simRap}) >> slow ballad (${simBallad})`);
+
+  const univRap = computeVibeSimilarityScore(hipHopSeed, doubleTimeHipHop);
+  const univBallad = computeVibeSimilarityScore(hipHopSeed, slowBalladSameBpm);
+  assert.ok(univRap > univBallad + 0.35, `Expected universal score rap (${univRap}) >> ballad (${univBallad})`);
+});
+
+test('universal recommendations limit same-artist repetition while preserving chill lofi vibe', () => {
+  const lofiSeed = track('seed-lofi', 'Lofi Girl', {
+    title: 'Midnight Rain Chill Beats',
+    language: 'english',
+    genres: ['Lo-Fi', 'Chill'],
+    energy: 0.25,
+    tempo: 74,
+    valence: 0.38,
+    acousticness: 0.72,
+    instrumentalness: 0.84,
+  });
+
+  const candidates = [
+    track('a1', 'Artist A', { title: 'Chill Rain 1', energy: 0.26, tempo: 75, acousticness: 0.7, instrumentalness: 0.82, moodTags: ['chill'] }),
+    track('a2', 'Artist A', { title: 'Chill Rain 2', energy: 0.27, tempo: 76, acousticness: 0.71, instrumentalness: 0.81, moodTags: ['chill'] }),
+    track('a3', 'Artist A', { title: 'Chill Rain 3', energy: 0.28, tempo: 77, acousticness: 0.69, instrumentalness: 0.8, moodTags: ['chill'] }),
+    track('b1', 'Artist B', { title: 'Mellow Night Study', energy: 0.29, tempo: 72, acousticness: 0.74, instrumentalness: 0.79, moodTags: ['chill'] }),
+    track('h1', 'Artist Hype', { title: 'Gym Workout EDM', energy: 0.94, tempo: 136, acousticness: 0.04, instrumentalness: 0.05, moodTags: ['party', 'energetic'] }),
+  ];
+
+  const ranked = rankUniversalRecommendations({
+    anchorTrack: lofiSeed,
+    currentTrack: lofiSeed,
+    candidatePool: candidates,
+    limit: 4,
+  });
+
+  const artistACount = ranked.filter((t) => t.artist === 'Artist A').length;
+  assert.ok(artistACount <= 2, `Expected max 2 tracks from Artist A when alternatives exist, got ${artistACount}`);
+  assert.ok(ranked.some((t) => t.id === 'b1'), 'Expected cross-artist chill track b1 to be included');
+  assert.ok(ranked.indexOf(candidates[3]) < ranked.indexOf(candidates[4]) || !ranked.some((t) => t.id === 'h1'));
 });

@@ -47,13 +47,13 @@ export interface VibeWeights {
 }
 
 export const DEFAULT_VIBE_WEIGHTS: Readonly<VibeWeights> = {
-  mood: 0.32,
-  genre: 0.16,
-  energy: 0.16,
-  tempo: 0.12,
+  mood: 0.28,
+  genre: 0.14,
+  energy: 0.2,
+  tempo: 0.14,
   danceability: 0.08,
-  acousticness: 0.08,
-  vocalTexture: 0.08,
+  acousticness: 0.1,
+  vocalTexture: 0.06,
 };
 
 const AI_AND_FAKE_PATTERNS: RegExp[] = [
@@ -140,6 +140,8 @@ export interface TrackAudioSignalMeta {
   danceabilityValue: number | null;
   acousticnessValue: number | null;
   instrumentalnessValue: number | null;
+  valenceValue: number | null;
+  speechinessValue: number | null;
   languageHint: string;
   isInstrumentalHint: boolean | null;
 }
@@ -185,6 +187,8 @@ export function readOptionalTrackMeta(track: Track): TrackAudioSignalMeta {
   const danceabilityValue = clampUnit(rec.danceability);
   const acousticnessValue = clampUnit(rec.acousticness ?? rec.acoustic);
   const instrumentalnessValue = clampUnit(rec.instrumentalness);
+  const valenceValue = clampUnit(rec.valence);
+  const speechinessValue = clampUnit(rec.speechiness);
 
   const bpmRaw = rec.bpm ?? rec.tempo;
   const bpmValue =
@@ -198,7 +202,7 @@ export function readOptionalTrackMeta(track: Track): TrackAudioSignalMeta {
   const textForVocal = `${track.title ?? ''} ${track.genre ?? ''} ${moodParts.join(' ')}`;
   const isInstrumentalHint =
     instrumentalnessValue !== null
-      ? instrumentalnessValue >= 0.65
+      ? instrumentalnessValue >= 0.55
       : INSTRUMENTAL_VOCAL_RX.test(textForVocal)
       ? true
       : null;
@@ -211,6 +215,8 @@ export function readOptionalTrackMeta(track: Track): TrackAudioSignalMeta {
     danceabilityValue,
     acousticnessValue,
     instrumentalnessValue,
+    valenceValue,
+    speechinessValue,
     languageHint,
     isInstrumentalHint,
   };
@@ -219,9 +225,10 @@ export function readOptionalTrackMeta(track: Track): TrackAudioSignalMeta {
 export function inferTrackVibe(track?: Track | null): VibeBucket {
   if (!track) return 'melodic_general';
   const meta = readOptionalTrackMeta(track);
+  const genreText = Array.from(meta.genres).join(' ');
   const text = `${track.title ?? ''} ${track.artist ?? ''} ${track.album ?? ''} ${
     track.genre ?? ''
-  } ${meta.moodText}`;
+  } ${genreText} ${meta.moodText}`;
 
   if (DEVOTIONAL_SUFI_RX.test(text)) return 'devotional_sufi';
   if (SAD_EMOTIONAL_RX.test(text)) return 'sad';
@@ -230,12 +237,42 @@ export function inferTrackVibe(track?: Track | null): VibeBucket {
   if (HIPHOP_URBAN_RX.test(text)) return 'hiphop_urban';
   if (PARTY_HYPE_RX.test(text)) return 'party_hype';
 
+  // Use real audio features when available (accurate even if track title has no mood keywords)
+  if (meta.speechinessValue !== null && meta.speechinessValue >= 0.18) {
+    return 'hiphop_urban';
+  }
+  if (meta.acousticnessValue !== null) {
+    if (
+      meta.acousticnessValue >= 0.45 &&
+      (meta.danceabilityValue === null || meta.danceabilityValue <= 0.52)
+    ) {
+      if (meta.valenceValue !== null && meta.valenceValue <= 0.34) return 'sad';
+      return 'romantic';
+    }
+  }
+  if (meta.valenceValue !== null && meta.energyValue !== null) {
+    if (meta.valenceValue <= 0.36 && meta.energyValue <= 0.58) return 'sad';
+    if (
+      meta.energyValue >= 0.68 &&
+      (meta.danceabilityValue === null || meta.danceabilityValue >= 0.56) &&
+      (meta.acousticnessValue === null || meta.acousticnessValue < 0.45)
+    ) {
+      return 'party_hype';
+    }
+    if (meta.energyValue <= 0.44) return 'chill_lofi';
+  }
   if (meta.energyValue !== null) {
-    if (meta.energyValue >= 0.72) return 'party_hype';
-    if (meta.energyValue <= 0.34) return 'chill_lofi';
+    if (
+      meta.energyValue >= 0.72 &&
+      (meta.danceabilityValue === null || meta.danceabilityValue >= 0.55) &&
+      (meta.acousticnessValue === null || meta.acousticnessValue < 0.45)
+    ) {
+      return 'party_hype';
+    }
+    if (meta.energyValue <= 0.38) return 'chill_lofi';
   }
   if (meta.bpmValue !== null) {
-    if (meta.bpmValue >= 124) return 'party_hype';
+    if (meta.bpmValue >= 126 && (meta.danceabilityValue ?? 0.5) >= 0.58) return 'party_hype';
     if (meta.bpmValue <= 82) return 'chill_lofi';
   }
 
@@ -302,6 +339,29 @@ function extractMoodTagSet(track: Track): Set<string> {
  * available metadata and audio features. Missing features are omitted from the
  * denominator rather than treated as zero or fabricated.
  */
+function isAudioFeatureClash(seedMeta: TrackAudioSignalMeta, candMeta: TrackAudioSignalMeta): boolean {
+  if (seedMeta.energyValue !== null && candMeta.energyValue !== null) {
+    if (Math.abs(seedMeta.energyValue - candMeta.energyValue) >= 0.38) return true;
+  }
+  if (seedMeta.valenceValue !== null && candMeta.valenceValue !== null) {
+    if (seedMeta.valenceValue <= 0.34 && candMeta.valenceValue >= 0.74) return true;
+    if (seedMeta.valenceValue >= 0.74 && candMeta.valenceValue <= 0.3) return true;
+  }
+  if (
+    seedMeta.acousticnessValue !== null &&
+    candMeta.acousticnessValue !== null &&
+    seedMeta.danceabilityValue !== null &&
+    candMeta.danceabilityValue !== null
+  ) {
+    const seedAcousticCalm = seedMeta.acousticnessValue >= 0.45 && seedMeta.danceabilityValue <= 0.5;
+    const candClubBanger = candMeta.acousticnessValue <= 0.25 && candMeta.danceabilityValue >= 0.7;
+    const candAcousticCalm = candMeta.acousticnessValue >= 0.45 && candMeta.danceabilityValue <= 0.5;
+    const seedClubBanger = seedMeta.acousticnessValue <= 0.25 && seedMeta.danceabilityValue >= 0.7;
+    if ((seedAcousticCalm && candClubBanger) || (seedClubBanger && candAcousticCalm)) return true;
+  }
+  return false;
+}
+
 export function computeVibeSimilarityScore(
   seed: Track,
   candidate: Track,
@@ -315,14 +375,18 @@ export function computeVibeSimilarityScore(
   let weightedScore = 0;
   let weightSum = 0;
 
-  // 1. Mood & emotional vibe compatibility
+  // 1. Mood, emotional bucket & valence compatibility (missing valence omitted rather than zero-treated)
   const seedMoods = extractMoodTagSet(seed);
   const candMoods = extractMoodTagSet(candidate);
   if (seedMoods.size > 0 && candMoods.size > 0) {
     const bucketCompat = getVibeCompatibilityScore(seedVibe, candVibe);
     const normalizedBucket = Math.max(0, Math.min(1, (bucketCompat + 24) / 56));
     const tagOverlap = setJaccardOverlap(seedMoods, candMoods);
-    const moodSim = normalizedBucket * 0.7 + tagOverlap * 0.3;
+    let moodSim = normalizedBucket * 0.7 + tagOverlap * 0.3;
+    if (seedMeta.valenceValue !== null && candMeta.valenceValue !== null) {
+      const valenceSim = Math.max(0, 1 - Math.abs(seedMeta.valenceValue - candMeta.valenceValue));
+      moodSim = moodSim * 0.55 + valenceSim * 0.45;
+    }
     weightedScore += moodSim * weights.mood;
     weightSum += weights.mood;
   }
@@ -341,9 +405,16 @@ export function computeVibeSimilarityScore(
     weightSum += weights.energy;
   }
 
-  // 4. Tempo / BPM similarity (only when both have valid BPM values)
+  // 4. Tempo / BPM similarity (accounts for half-time & double-time groove equivalence)
   if (seedMeta.bpmValue !== null && candMeta.bpmValue !== null) {
-    const tempoSim = Math.max(0, 1 - Math.abs(seedMeta.bpmValue - candMeta.bpmValue) / 110);
+    const directDiff = Math.abs(seedMeta.bpmValue - candMeta.bpmValue);
+    const halfDoubleDiff = Math.min(
+      directDiff,
+      Math.abs(seedMeta.bpmValue * 2 - candMeta.bpmValue),
+      Math.abs(seedMeta.bpmValue - candMeta.bpmValue * 2)
+    );
+    const effectiveDiff = directDiff * 0.4 + halfDoubleDiff * 0.6;
+    const tempoSim = Math.max(0, 1 - effectiveDiff / 95);
     weightedScore += tempoSim * weights.tempo;
     weightSum += weights.tempo;
   }
@@ -368,8 +439,21 @@ export function computeVibeSimilarityScore(
     weightSum += weights.acousticness;
   }
 
-  // 7. Instrumental vs vocal texture alignment
-  if (seedMeta.isInstrumentalHint !== null && candMeta.isInstrumentalHint !== null) {
+  // 7. Vocal & speechiness style alignment
+  if (seedMeta.speechinessValue !== null && candMeta.speechinessValue !== null) {
+    const speechSim = Math.max(
+      0,
+      1 - Math.abs(seedMeta.speechinessValue - candMeta.speechinessValue) * 2
+    );
+    const vocalMatch =
+      seedMeta.isInstrumentalHint !== null && candMeta.isInstrumentalHint !== null
+        ? seedMeta.isInstrumentalHint === candMeta.isInstrumentalHint
+          ? 1
+          : 0.2
+        : speechSim;
+    weightedScore += (speechSim * 0.6 + vocalMatch * 0.4) * weights.vocalTexture;
+    weightSum += weights.vocalTexture;
+  } else if (seedMeta.isInstrumentalHint !== null && candMeta.isInstrumentalHint !== null) {
     const vocalSim = seedMeta.isInstrumentalHint === candMeta.isInstrumentalHint ? 1 : 0.25;
     weightedScore += vocalSim * weights.vocalTexture;
     weightSum += weights.vocalTexture;
@@ -377,7 +461,7 @@ export function computeVibeSimilarityScore(
 
   let similarity = weightSum > 0 ? weightedScore / weightSum : 0.45;
 
-  if (isClashingVibePair(seedVibe, candVibe)) {
+  if (isClashingVibePair(seedVibe, candVibe) || isAudioFeatureClash(seedMeta, candMeta)) {
     similarity -= 0.42;
   }
 
@@ -592,7 +676,10 @@ export function isMusicallyCoherent(
 
   const anchorVibe = inferTrackVibe(anchorTrack);
   const candVibe = inferTrackVibe(candidateTrack);
-  if (isClashingVibePair(anchorVibe, candVibe)) {
+  if (
+    isClashingVibePair(anchorVibe, candVibe) ||
+    isAudioFeatureClash(readOptionalTrackMeta(anchorTrack), readOptionalTrackMeta(candidateTrack))
+  ) {
     return false;
   }
 
@@ -630,31 +717,33 @@ export function scoreUniversalCandidate(
 
   if (seed) {
     const similarity = computeVibeSimilarityScore(seed, candidate);
-    // Primary driver: musical & vibe similarity (0..1 -> 0..65 pts)
-    score += similarity * 65;
+    // Primary driver: musical, audio-feature & vibe similarity (0..1 -> 0..85 pts)
+    score += similarity * 85;
 
+    const seedMeta = readOptionalTrackMeta(seed);
+    const candMeta = readOptionalTrackMeta(candidate);
     const seedVibe = inferTrackVibe(seed);
     const candVibe = inferTrackVibe(candidate);
-    if (isClashingVibePair(seedVibe, candVibe)) {
+    const clashes = isClashingVibePair(seedVibe, candVibe) || isAudioFeatureClash(seedMeta, candMeta);
+    if (clashes) {
       score -= strictPenalty(ctx.strictRelevance);
     }
 
-    // Light artist affinity (secondary to vibe so cross-artist vibe matches compete fairly)
+    // Minimal artist affinity so other artists with closer sound/vibe win cleanly
     const seedArtistKey = normalizeArtistKey(seed.artist ?? '');
     if (seedArtistKey && candArtistKey === seedArtistKey) {
-      score += ctx.preferDiscovery ? 4 : 8;
+      score += ctx.preferDiscovery ? 2 : 5;
     }
 
-    // Gentle language bonus only when vibe is compatible; never blocks cross-language vibe matches
+    // Gentle language continuity when compatible; reward strong cross-language vibe matches
     const seedLang = getTrackLanguage(seed);
     const candLang = getTrackLanguage(candidate);
-    if (
-      seedLang !== 'unknown' &&
-      candLang !== 'unknown' &&
-      seedLang === candLang &&
-      !isClashingVibePair(seedVibe, candVibe)
-    ) {
-      score += 5;
+    if (!clashes && seedLang !== 'unknown' && candLang !== 'unknown') {
+      if (seedLang === candLang) {
+        score += 6;
+      } else if (similarity >= 0.62) {
+        score += 4;
+      }
     }
 
     if (ctx.strictRelevance && !isMusicallyCoherent(seed, candidate, true)) {
@@ -742,9 +831,31 @@ export function rankUniversalRecommendations(ctx: UniversalRankingContext): Trac
   fallbackPool.sort((a, b) => scoreUniversalCandidate(b, ctx) - scoreUniversalCandidate(a, ctx));
 
   const combined = [...primaryPool, ...fallbackPool];
-  if (combined.length > 0) {
-    return combined.slice(0, limit);
+  const sourceList =
+    combined.length > 0
+      ? combined
+      : repeatPool.sort((a, b) => scoreUniversalCandidate(b, ctx) - scoreUniversalCandidate(a, ctx));
+
+  // Enforce per-artist variety cap so one artist never dominates Vibe Radio
+  const diversified: Track[] = [];
+  const overflow: Track[] = [];
+  const artistCounts = new Map<string, number>();
+
+  for (const item of sourceList) {
+    const aKey = normalizeArtistKey(item.artist ?? '') || item.id;
+    const count = artistCounts.get(aKey) ?? 0;
+    if (count < 2) {
+      artistCounts.set(aKey, count + 1);
+      diversified.push(item);
+      if (diversified.length >= limit) break;
+    } else {
+      overflow.push(item);
+    }
   }
-  repeatPool.sort((a, b) => scoreUniversalCandidate(b, ctx) - scoreUniversalCandidate(a, ctx));
-  return repeatPool.slice(0, limit);
+
+  while (diversified.length < limit && overflow.length > 0) {
+    diversified.push(overflow.shift()!);
+  }
+
+  return diversified.slice(0, limit);
 }

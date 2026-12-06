@@ -96,6 +96,32 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = UPST
 }
 
 function attachSrnMiddlewares(middlewares: Connect.Server) {
+  middlewares.use('/api/reccobeats', async (req, res) => {
+    try {
+      const subPath = (req.url || '/').startsWith('/') ? req.url : `/${req.url || ''}`;
+      const upstreamUrl = `https://api.reccobeats.com${subPath}`;
+      const upstream = await fetchWithTimeout(
+        upstreamUrl,
+        {
+          headers: {
+            Accept: 'application/json',
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          },
+        },
+        6000
+      );
+      const body = await upstream.text();
+      res.statusCode = upstream.status;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(body);
+    } catch (err) {
+      res.statusCode = 502;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ content: [], error: String(err) }));
+    }
+  });
+
   middlewares.use('/api/yt-next', async (req, res) => {
     try {
       const urlObj = new URL(req.url || '/', 'http://localhost');

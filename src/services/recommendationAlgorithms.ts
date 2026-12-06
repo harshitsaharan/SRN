@@ -192,8 +192,8 @@ function inferMoodsFromTrack(track: Track): Set<string> {
     }
   }
   if (tempo !== undefined) {
-    if (tempo >= 122) moods.add('energetic');
-    else if (tempo <= 84) moods.add('chill');
+    if (tempo >= 122 && (energy === undefined || energy >= 0.45)) moods.add('energetic');
+    else if (tempo <= 84 && (energy === undefined || energy < 0.54)) moods.add('chill');
   }
 
   return moods;
@@ -232,6 +232,7 @@ function buildVibeProfile(track: Track): VibeProfile {
   const danceability = clamp01(anyTrack.danceability);
   const acousticness = clamp01(anyTrack.acousticness);
   const instrumentalness = clamp01(anyTrack.instrumentalness);
+  const valence = clamp01((track as Track & { valence?: unknown }).valence);
 
   const text = `${track.title} ${track.album} ${track.genre} ${(track.genres ?? []).join(' ')}`.toLowerCase();
   const isInstrumental =
@@ -244,7 +245,7 @@ function buildVibeProfile(track: Track): VibeProfile {
     moods.has('hip hop') ||
     moods.has('workout') ||
     (energy !== undefined && energy >= 0.72) ||
-    (tempo !== undefined && tempo >= 125) ||
+    (tempo !== undefined && tempo >= 125 && (energy === undefined || energy >= 0.48)) ||
     /\b(aggressive|hard|drill|trap|banger|hype|beast)\b/.test(text);
 
   const isLowEnergyOrSad =
@@ -252,7 +253,8 @@ function buildVibeProfile(track: Track): VibeProfile {
     moods.has('emotional') ||
     moods.has('chill') ||
     (energy !== undefined && energy <= 0.38) ||
-    (tempo !== undefined && tempo <= 86) ||
+    (valence !== undefined && valence <= 0.32 && (energy === undefined || energy < 0.56)) ||
+    (tempo !== undefined && tempo <= 86 && (energy === undefined || energy < 0.54)) ||
     /\b(sad|emotional|slowed|acoustic|unplugged|mellow|calm|lofi|lo-?fi)\b/.test(text);
 
   return {
@@ -446,10 +448,30 @@ export function scoreVibeSimilarity(seed: Track, candidate: Track): number {
     totalWeight += w;
   }
 
-  const tempoSim = normalizedProximity(seedProfile.tempo, candProfile.tempo, 110);
+  const effectiveTempoDiff =
+    seedProfile.tempo !== undefined && candProfile.tempo !== undefined
+      ? Math.min(
+          Math.abs(seedProfile.tempo - candProfile.tempo),
+          Math.abs(seedProfile.tempo * 2 - candProfile.tempo) + 12,
+          Math.abs(seedProfile.tempo - candProfile.tempo * 2) + 12
+        )
+      : undefined;
+  const tempoSim =
+    effectiveTempoDiff !== undefined
+      ? Math.max(0, 1 - effectiveTempoDiff / 95)
+      : undefined;
   if (tempoSim !== undefined) {
     const w = 0.14;
     weightedSum += tempoSim * w;
+    totalWeight += w;
+  }
+
+  const seedValence = clamp01(seed.valence);
+  const candValence = clamp01(candidate.valence);
+  const valenceSim = normalizedProximity(seedValence, candValence, 1);
+  if (valenceSim !== undefined) {
+    const w = 0.12;
+    weightedSum += valenceSim * w;
     totalWeight += w;
   }
 

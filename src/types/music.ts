@@ -29,12 +29,18 @@ export interface Track {
   sourceLabel?: string;
   isSmartPick?: boolean;
   smartSeedTitle?: string;
+  smartReason?: string;
   artistId?: string;
   albumId?: string;
   genres?: string[];
   moodTags?: string[];
   energy?: number;
   tempo?: number;
+  danceability?: number;
+  acousticness?: number;
+  instrumentalness?: number;
+  valence?: number;
+  speechiness?: number;
   releaseYear?: number;
   playCount?: number;
   language?: string;
