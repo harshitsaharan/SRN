@@ -5,6 +5,7 @@ export interface ArtistIdentityProfile {
   primaryKey: string;
   primaryLanguage: string;
   styleTokens: Map<string, number>;
+  collaborators: [string, number][];
   sampleTracks: Track[];
 }
 
@@ -26,24 +27,11 @@ export interface UniversalRankingContext {
   limit?: number;
 }
 
-const JUNK_KEYWORDS = [
-  'compilation',
-  'megamix',
-  'dj mix',
-  'nonstop',
-  'non-stop',
-  'best of',
-  'top 100',
-  'top 50',
-  'jukebox',
-  'full album',
-  '1 hour',
-  '2 hour',
-  '3 hour',
-  'hour loop',
-  'slowed + reverb',
-  'sped up',
-  '8d audio',
+const AI_OR_JUNK_PATTERNS: RegExp[] = [
+  /\b(ai\s*(cover|song|music|version|remix|generated|voice|track)|sunov?a|udio\.com|suno)\b/i,
+  /\b(compilation|megamix|dj\s*mix|nonstop|non-stop|best\s*of|top\s*100|top\s*50|jukebox|full\s*album)\b/i,
+  /\b(1\s*hour|2\s*hour|3\s*hour|hour\s*loop|slowed\s*\+\s*reverb|sped\s*up|8d\s*audio|nightcore)\b/i,
+  /\b(sonubanga|your\s*fake\s*friends|global\s*music\s*catalog)\b/i,
 ];
 
 const STYLE_KEYWORDS = [
@@ -74,6 +62,8 @@ const STYLE_KEYWORDS = [
   'acoustic',
   'classical',
   'jazz',
+  'ghazal',
+  'sufi',
 ];
 
 export function normalizeArtistKey(artist?: string): string {
@@ -92,7 +82,10 @@ export function normalizeSongTitleKey(title?: string): string {
   return safe
     .toLowerCase()
     .replace(/\(.*?\)|\[.*?\]|\{.*?\}/g, ' ')
-    .replace(/\b(official\s*(music\s*)?(video|audio|lyric\s*video)|hd|4k|hq|explicit|clean|remix|live)\b/gi, ' ')
+    .replace(
+      /\b(official\s*(music\s*)?(video|audio|lyric\s*video)|hd|4k|hq|explicit|clean|remix|live|ai)\b/gi,
+      ' '
+    )
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -110,7 +103,11 @@ export function inferLanguageCode(text?: string): string {
   if (/[\uAC00-\uD7AF]/.test(safe)) return 'ko';
 
   const lower = safe.toLowerCase();
-  if (/\b(sidhu moose wala|karan aujla|diljit|ap dhillon|shubh|bhangra|punjabi)\b/.test(lower)) {
+  if (
+    /\b(sidhu moose wala|karan aujla|diljit|ap dhillon|shubh|cheema y|premi|bhangra|punjabi)\b/.test(
+      lower
+    )
+  ) {
     return 'pa';
   }
   if (/\b(arijit|ar rahman|pritam|shreya|neha kakkar|bollywood|hindi)\b/.test(lower)) {
@@ -121,20 +118,40 @@ export function inferLanguageCode(text?: string): string {
 
 export function isGenericJunkTrack(track?: Track | null): boolean {
   if (!track) return true;
-  const title = typeof track.title === 'string' ? track.title.toLowerCase() : '';
-  const artist = typeof track.artist === 'string' ? track.artist.toLowerCase() : '';
-  const album = typeof track.album === 'string' ? track.album.toLowerCase() : '';
-  const combined = `${title} ${artist} ${album}`;
+  const title = typeof track.title === 'string' ? track.title.trim() : '';
+  const artist = typeof track.artist === 'string' ? track.artist.trim() : '';
+  const album = typeof track.album === 'string' ? track.album.trim() : '';
 
-  if (!title.trim()) return true;
-  if (JUNK_KEYWORDS.some((kw) => combined.includes(kw))) {
+  if (!title || !artist) return true;
+  if (/^(unknown\s*artist|untitled\s*track|various\s*artists|ai\s*artist)$/i.test(artist)) {
     return true;
   }
+
+  const combined = `${title} ${artist} ${album}`;
+  if (AI_OR_JUNK_PATTERNS.some((rx) => rx.test(combined))) {
+    return true;
+  }
+
   return false;
 }
 
+export function isOriginalSeedArtistTrack(
+  anchorTrack: Track | null | undefined,
+  candidateTrack: Track | null | undefined
+): boolean {
+  if (!candidateTrack || isGenericJunkTrack(candidateTrack)) return false;
+  if (!anchorTrack || isGenericJunkTrack(anchorTrack)) return true;
+
+  const anchorKey = normalizeArtistKey(anchorTrack.artist ?? '');
+  const candKey = normalizeArtistKey(candidateTrack.artist ?? '');
+  if (!anchorKey || !candKey) return false;
+
+  return anchorKey === candKey;
+}
+
 function extractTrackStyleTokens(track: Track): string[] {
-  const text = `${track.genre ?? ''} ${track.title ?? ''} ${track.artist ?? ''} ${track.album ?? ''}`.toLowerCase();
+  const text =
+    `${track.genre ?? ''} ${track.title ?? ''} ${track.artist ?? ''} ${track.album ?? ''}`.toLowerCase();
   const tokens: string[] = [];
   for (const kw of STYLE_KEYWORDS) {
     if (text.includes(kw)) {
@@ -144,10 +161,28 @@ function extractTrackStyleTokens(track: Track): string[] {
   return tokens;
 }
 
+function extractFeaturedCollaborators(rawArtist: string, primaryKey: string): string[] {
+  if (!rawArtist) return [];
+  const parts = rawArtist
+    .split(/\b(?:feat\.?|ft\.?|featuring|with|x|vs\.?|and|&)\b|[,/]/i)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const collabKeys: string[] = [];
+  for (const part of parts) {
+    const key = normalizeArtistKey(part);
+    if (key && key !== primaryKey && !collabKeys.includes(key)) {
+      collabKeys.push(key);
+    }
+  }
+  return collabKeys;
+}
+
+// Tuple [ArtistIdentityProfile, [string, number][]] return karta hai taaki tuple indexing/sorting kabhi unknown na ho
 export function buildArtistIdentityProfile(
   seedTrack: Track | null | undefined,
   historyTracks: readonly Track[] = []
-): ArtistIdentityProfile {
+): [ArtistIdentityProfile, [string, number][]] {
   const safeSeed = seedTrack ?? null;
   const firstHistory = historyTracks.length > 0 ? historyTracks[0] ?? null : null;
   const primarySource = safeSeed ?? firstHistory;
@@ -176,11 +211,20 @@ export function buildArtistIdentityProfile(
   }
 
   const styleTokens = new Map<string, number>();
+  const collabCounts = new Map<string, number>();
+
   for (const item of sampleTracks) {
     for (const tok of extractTrackStyleTokens(item)) {
       styleTokens.set(tok, (styleTokens.get(tok) ?? 0) + 1);
     }
+    for (const collab of extractFeaturedCollaborators(item.artist ?? '', primaryKey)) {
+      collabCounts.set(collab, (collabCounts.get(collab) ?? 0) + 1);
+    }
   }
+
+  const sortedCollaborators: [string, number][] = Array.from(collabCounts.entries()).sort(
+    (a: [string, number], b: [string, number]) => b[1] - a[1]
+  );
 
   const languageSample = [
     safeSeed?.title ?? '',
@@ -193,13 +237,16 @@ export function buildArtistIdentityProfile(
 
   const primaryLanguage = inferLanguageCode(languageSample);
 
-  return {
+  const profile: ArtistIdentityProfile = {
     displayName,
     primaryKey,
     primaryLanguage,
     styleTokens,
+    collaborators: sortedCollaborators,
     sampleTracks,
   };
+
+  return [profile, sortedCollaborators];
 }
 
 export function isMusicallyCoherent(
@@ -209,10 +256,8 @@ export function isMusicallyCoherent(
   if (!candidateTrack || isGenericJunkTrack(candidateTrack)) return false;
   if (!anchorTrack || isGenericJunkTrack(anchorTrack)) return true;
 
-  const anchorArtist = normalizeArtistKey(anchorTrack.artist ?? '');
-  const candArtist = normalizeArtistKey(candidateTrack.artist ?? '');
-  if (anchorArtist && candArtist && anchorArtist === candArtist) {
-    return true;
+  if (!isOriginalSeedArtistTrack(anchorTrack, candidateTrack)) {
+    return false;
   }
 
   const anchorLang = inferLanguageCode(
@@ -222,24 +267,8 @@ export function isMusicallyCoherent(
     `${candidateTrack.title ?? ''} ${candidateTrack.artist ?? ''} ${candidateTrack.genre ?? ''}`
   );
 
-  if (
-    anchorLang !== 'unknown' &&
-    candLang !== 'unknown' &&
-    anchorLang !== 'en' &&
-    candLang !== 'en' &&
-    anchorLang !== candLang
-  ) {
+  if (anchorLang !== 'unknown' && candLang !== 'unknown' && anchorLang !== candLang) {
     return false;
-  }
-
-  const anchorStyles = new Set(extractTrackStyleTokens(anchorTrack));
-  const candStyles = new Set(extractTrackStyleTokens(candidateTrack));
-
-  if (anchorStyles.size > 0 && candStyles.size > 0) {
-    const hasOverlap = Array.from(anchorStyles).some((st) => candStyles.has(st));
-    if (!hasOverlap) {
-      return false;
-    }
   }
 
   return true;
@@ -253,59 +282,34 @@ export function scoreUniversalCandidate(
   if (ctx.failedStreamIds?.has(candidate.id)) return -9999;
   if (ctx.bannedIds?.includes(candidate.id)) return -9999;
 
-  let score = 50;
-
   const anchor = ctx.anchorTrack ?? ctx.currentTrack ?? null;
-  const active = ctx.currentTrack ?? anchor;
+  if (anchor && !isMusicallyCoherent(anchor, candidate)) {
+    return -9500;
+  }
 
-  const candArtistKey = normalizeArtistKey(candidate.artist ?? '');
-  const anchorArtistKey = anchor ? normalizeArtistKey(anchor.artist ?? '') : '';
-  const activeArtistKey = active ? normalizeArtistKey(active.artist ?? '') : '';
+  let score = 50;
   const candTitleKey = normalizeSongTitleKey(candidate.title ?? '');
 
-  if (anchor && !isMusicallyCoherent(anchor, candidate)) {
-    return ctx.strictRelevance ? -9500 : score - 45;
-  }
-
-  if (anchorArtistKey && candArtistKey === anchorArtistKey) {
-    score += 35;
-  } else if (activeArtistKey && candArtistKey === activeArtistKey) {
-    score += 22;
-  }
-
-  if (anchor?.genre && candidate.genre) {
-    if (anchor.genre.trim().toLowerCase() === candidate.genre.trim().toLowerCase()) {
-      score += 20;
-    }
-  }
-
   if (ctx.favoriteIds?.includes(candidate.id)) {
-    score += 18;
+    score += 20;
   }
 
   const stats = ctx.flowStats?.[candidate.id];
   if (stats) {
     score += Math.min(25, (stats.plays ?? 0) * 3);
-    score -= Math.min(35, (stats.skips ?? 0) * 8);
+    score -= Math.min(40, (stats.skips ?? 0) * 10);
   }
 
   const recentIndex = ctx.recentIds ? ctx.recentIds.indexOf(candidate.id) : -1;
   if (recentIndex >= 0) {
-    score -= Math.max(5, 25 - recentIndex * 2);
+    score -= Math.max(10, 30 - recentIndex * 2);
   }
 
   if (ctx.sessionPlayedIds?.has(candidate.id)) {
-    score -= 60;
+    score -= 80;
   }
   if (candTitleKey && ctx.sessionPlayedTitles?.has(candTitleKey)) {
-    score -= 55;
-  }
-  if (candArtistKey && ctx.sessionPlayedArtists?.has(candArtistKey)) {
-    score -= 10;
-  }
-
-  if (ctx.preferDiscovery && !stats?.plays) {
-    score += 8;
+    score -= 75;
   }
 
   if (candidate.audioUrl?.startsWith('http') || candidate.ytVideoId) {
@@ -324,12 +328,13 @@ export function rankUniversalRecommendations(ctx: UniversalRankingContext): Trac
   for (const item of ctx.candidatePool) {
     if (!item || !item.id || isGenericJunkTrack(item)) continue;
     if (seenIds.has(item.id)) continue;
-    const titleKey = normalizeSongTitleKey(item.title ?? '');
-    if (titleKey && seenTitles.has(titleKey)) continue;
 
-    if (ctx.strictRelevance && ctx.anchorTrack && !isMusicallyCoherent(ctx.anchorTrack, item)) {
+    if (ctx.anchorTrack && !isMusicallyCoherent(ctx.anchorTrack, item)) {
       continue;
     }
+
+    const titleKey = normalizeSongTitleKey(item.title ?? '');
+    if (titleKey && seenTitles.has(titleKey)) continue;
 
     seenIds.add(item.id);
     if (titleKey) seenTitles.add(titleKey);
