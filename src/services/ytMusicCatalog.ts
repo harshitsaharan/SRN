@@ -1874,19 +1874,27 @@ export async function fetchOfficialAlbumTracks(
         })[0];
 
       let ytFallback: Track | undefined;
+      let ytResolvedUrl = '';
       if (!playable?.audioUrl && !signal?.aborted) {
         const globalMatches = await searchGlobalMusicProviders(query, 4, signal);
         ytFallback = globalMatches.find((g) => {
           const t = normalizeTitleKey(g.title);
-          return t.includes(expectedTitle) || expectedTitle.includes(t);
+          return (
+            Boolean(g.ytVideoId || g.audioUrl) &&
+            (t.includes(expectedTitle) || expectedTitle.includes(t))
+          );
         });
+        if (ytFallback && !signal?.aborted) {
+          ytResolvedUrl =
+            ytFallback.audioUrl || (await resolveTrackStreamUrl(ytFallback, signal)) || '';
+        }
       }
 
       const artwork = album.artworkUrl || playable?.coverUrl || ytFallback?.coverUrl || '';
       const duration =
         (song.trackTimeMillis ?? 0) / 1000 || playable?.duration || ytFallback?.duration || 0;
       const previewUrl = (song.previewUrl ?? '').replace(/^http:\/\//i, 'https://');
-      const resolvedAudioUrl = playable?.audioUrl || ytFallback?.audioUrl || previewUrl;
+      const resolvedAudioUrl = playable?.audioUrl || ytResolvedUrl || previewUrl;
       const resolvedYtId = playable?.ytVideoId || ytFallback?.ytVideoId;
 
       resolved[index] = {
@@ -1896,11 +1904,14 @@ export async function fetchOfficialAlbumTracks(
         album: song.collectionName || album.title,
         genre: album.genre || playable?.genre || 'Album',
         duration,
-        bitrateKbps: playable?.bitrateKbps ?? (resolvedYtId ? 256 : previewUrl ? 96 : 0),
+        bitrateKbps:
+          playable?.bitrateKbps ?? (playable?.audioUrl || ytResolvedUrl ? 256 : previewUrl ? 96 : 0),
         sampleRate: playable?.sampleRate ?? 44100,
         channels: playable?.channels ?? 2,
         fileSizeBytes: playable?.fileSizeBytes ?? 0,
-        format: playable?.format ?? (resolvedYtId ? 'Global Stream AAC' : previewUrl ? 'AAC Preview' : 'Unknown'),
+        format:
+          playable?.format ??
+          (playable?.audioUrl || ytResolvedUrl ? 'Global Stream AAC' : previewUrl ? 'AAC Preview' : 'Unknown'),
         coverUrl: artwork,
         audioUrl: resolvedAudioUrl,
         rawLrc: playable?.rawLrc,
@@ -1911,7 +1922,7 @@ export async function fetchOfficialAlbumTracks(
         ytVideoId: resolvedYtId,
         sourceTier: playable?.sourceTier ?? 'ytmusic',
         sourceLabel:
-          playable?.audioUrl || resolvedYtId
+          playable?.audioUrl || ytResolvedUrl
             ? 'Official album · matched full-length stream'
             : previewUrl
               ? 'Official album · preview stream'
