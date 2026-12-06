@@ -1114,15 +1114,16 @@ export function App() {
           fetchedOnline.push(...res.value);
         }
       }
-     const rawCandidates: Track[] = anchor.isBuiltIn
+   const compatibleLocal = localTracks.filter(
+        (t) => !isGenericJunkTrack(t) && (!t.isBuiltIn || anchor.isBuiltIn)
+      );
+      const rawCandidates: Track[] = anchor.isBuiltIn
         ? [...knownPool]
         : fetchedOnline.length > 0
           ? fetchedOnline
           : compatibleLocal.length > 0
             ? compatibleLocal
             : [...knownPool];
-          ? [...fetchedOnline, ...compatibleLocal]
-          : [...knownPool];
 
       const sanitizedPool = rawCandidates
         .filter((tr) => {
@@ -1443,9 +1444,52 @@ export function App() {
 
       if (q.length === 0) return;
 
-      if (!isManualSkip && sleepAfterTrack) {
+     if (!isManualSkip && sleepAfterTrack) {
         dspPipeline.pause();
-        const recentDiscoveryBlock = stateRef.current.recentIds
+        setIsPlaying(false);
+        setSleepAfterTrack(false);
+        showToast('Paused after track as scheduled by Sleep Timer');
+        return;
+      }
+
+      const activeTrack = idx >= 0 ? map[q[idx]] : undefined;
+      const anchor = sessionAnchorTrackRef.current ?? activeTrack;
+
+      if (cfg.repeatMode === 'one' && !isManualSkip) {
+        void playAtQueueIndex(idx, false, 0);
+        return;
+      }
+
+      let workingQueue = q;
+      let nextIdx = idx + 1;
+
+      while (
+        nextIdx < workingQueue.length &&
+        (failedStreamTrackIdsRef.current.has(workingQueue[nextIdx]) ||
+          (map[workingQueue[nextIdx]] && isGenericJunkTrack(map[workingQueue[nextIdx]]))) &&
+        nextIdx !== idx
+      ) {
+        nextIdx += 1;
+      }
+
+      if (nextIdx >= workingQueue.length) {
+        if (isFlow) {
+          const fresh = buildFlowRanking(activeTrack ? [activeTrack.id] : []);
+          if (fresh.length > 0) {
+            const expanded = [...workingQueue, ...fresh];
+            workingQueue = expanded;
+            stateRef.current.queueIds = expanded;
+            setQueueIds(expanded);
+            nextIdx = q.length;
+          } else {
+            nextIdx = 0;
+          }
+        } else if (
+          activeTrack &&
+          cfg.autoplaySimilar &&
+          !(playlistModeRef.current && workingQueue.length > 2 && cfg.repeatMode === 'all')
+        ) {
+          const recentDiscoveryBlock = stateRef.current.recentIds
             .slice(0, 15)
             .filter((id) => id !== activeTrack.id && id !== anchor?.id);
           const excludeIds = new Set<string>([
@@ -1457,9 +1501,6 @@ export function App() {
           const excludeTitles = new Set<string>([
             ...[...workingQueue, ...recentDiscoveryBlock]
               .map((id) => (map[id]?.title ? normalizeSongTitleKey(map[id].title) : ''))
-              .filter(Boolean),
-            ...sessionPlayedTitlesRef.current,
-          ]);
               .filter(Boolean),
             ...sessionPlayedTitlesRef.current,
           ]);
@@ -1845,49 +1886,6 @@ export function App() {
           currentIndex: curIdx,
           tracksById: map,
           bannedIds: banned,
-        } = stateRef.current;
-
-        const safeIdx = curIdx >= 0 && curIdx < curQ.length ? curIdx : 0;
-        const head = curQ.slice(0, safeIdx + 1);
-        const upcomingUserIds = curQ
-          .slice(safeIdx + 1)
-          .filter(
-            (id) =>
-              !map[id]?.isSmartPick &&
-              !isGenericJunkTrack(map[id]) &&
-              !banned.includes(id) &&
-              !failedStreamTrackIdsRef.current.has(id)
-          );
-
-        const excludeIds = new Set<string>([
-          ...head,
-          ...upcomingUserIds,
-          ...banned,
-          ...failedStreamTrackIdsRef.current,
-        ]);
-        const excludeTitles = new Set<string>(
-          [...head, ...upcomingUserIds]
-            .map((id) => (map[id]?.title ? normalizeSongTitleKey(map[id].title) : ''))
-            .filter(Boolean)
-        );
-
-        const recs = await fetchArtistAndRelatedMix(
-          activeTrack,
-          excludeIds,
-          excludeTitles,
-          12,
-          controller.signal
-        );
-        if (controller.signal.aborted) return;
-
-        const latest = stateRef.current;
-        if (!latest.settings.shuffleEnabled || !latest.settings.smartShuffleEnabled) return;
-
-        const {
-          queueIds: curQ,
-          currentIndex: curIdx,
-          tracksById: map,
-          bannedIds: banned,
           recentIds: recent,
         } = stateRef.current;
 
@@ -1918,6 +1916,38 @@ export function App() {
             .map((id) => (map[id]?.title ? normalizeSongTitleKey(map[id].title) : ''))
             .filter(Boolean)
         );
+
+        const recs = await fetchArtistAndRelatedMix(
+          activeTrack,
+          excludeIds,
+          excludeTitles,
+          12,
+          controller.signal
+        );
+        if (controller.signal.aborted) return;
+
+        const latest = stateRef.current;
+        if (!latest.settings.shuffleEnabled || !latest.settings.smartShuffleEnabled) return;
+
+        const filteredRecs = recs.filter((r) => isMusicallyCoherent(anchor, r));
+        const smartRecs = filteredRecs.map((r) => sanitizeTrack({ ...r, isSmartPick: true }));
+
+        const newMapEntries: Record<string, Track> = {};
+        for (const r of smartRecs) newMapEntries[r.id] = r;
+        if (Object.keys(newMapEntries).length > 0) {
+          setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
+          mergeOnlineIntoStateRef(newMapEntries);
+        }
+
+        const latestIdx =
+          latest.currentIndex >= 0 && latest.currentIndex < latest.queueIds.length
+            ? latest.currentIndex
+            : 0;
+        const latestHead = latest.queueIds.slice(0, latestIdx + 1);
+        const latestHeadSet = new Set(latestHead);
+
+        const userTailTracks = latest.queueIds
+          .slice(latestIdx + 1)
           .filter(
             (id) =>
               !stateRef.current.tracksById[id]?.isSmartPick &&
@@ -1928,24 +1958,7 @@ export function App() {
           .map((id) => stateRef.current.tracksById[id])
           .filter((t): t is Track => Boolean(t));
 
-        const compatibleTail = userTailTracks.filter((t) => isMusicallyCoherent(anchor, t));
-        const tailPool = compatibleTail.length > 0 ? compatibleTail : [];
-
-        const builtQueue = buildSpotifyShuffleQueue({
-          currentTrack: activeTrack,
-          tracks: tailPool,
-          recentHistory: stateRef.current.recentIds,
-          onlineRecommendations: smartRecs,
-          limit: Math.max(16, tailPool.length + smartRecs.length),
-          historyTracks: Object.values(stateRef.current.tracksById),
-        });
-
-        const wovenTail = builtQueue
-          .map((t) => t.id)
-          .filter(
-            (id) =>
-              !latestHeadSet.has(id) &&
-              const recentSet = new Set(latest.recentIds.slice(0, 20));
+        const recentSet = new Set(latest.recentIds.slice(0, 20));
         const recentTitleSet = new Set(
           latest.recentIds
             .slice(0, 20)
@@ -1997,28 +2010,40 @@ export function App() {
         } else {
           const tailOrdered = [...freshTail, ...staleTail];
           let tIdx = 0;
-const { queueIds: curQ, tracksById: map, bannedIds: banned, recentIds: recent } =
-          stateRef.current;
-        const recentExtendBlock = recent
-          .slice(0, 15)
-          .filter((id) => id !== activeTrack.id && id !== anchor.id);
-        const excludeIds = new Set<string>([
-          ...curQ,
-          ...recentExtendBlock,
-          ...banned,
-          ...failedStreamTrackIdsRef.current,
-        ]);
-        const excludeTitles = new Set<string>(
-          [...curQ, ...recentExtendBlock]
-            .map((id) => (map[id]?.title ? normalizeSongTitleKey(map[id].title) : ''))
-            .filter(Boolean)
-        );
+          let sIdx = 0;
+          while (tIdx < tailOrdered.length || sIdx < smartRecs.length) {
+            if (tIdx < tailOrdered.length) builtQueue.push(tailOrdered[tIdx++]);
+            if (tIdx < tailOrdered.length) builtQueue.push(tailOrdered[tIdx++]);
+            if (sIdx < smartRecs.length) builtQueue.push(smartRecs[sIdx++]);
+          }
+        }
+
+        const wovenTail = builtQueue
+          .map((t) => t.id)
+          .filter(
             (id) =>
               !latestHeadSet.has(id) &&
               !failedStreamTrackIdsRef.current.has(id) &&
               stateRef.current.tracksById[id] &&
               isMusicallyCoherent(anchor, stateRef.current.tracksById[id])
           );
+
+        const nextQ =
+          latestHead.length + wovenTail.length > 0
+            ? [...latestHead, ...wovenTail]
+            : latest.queueIds.length > 0
+            ? latest.queueIds
+            : [activeTrack.id];
+        stateRef.current.queueIds = nextQ;
+        stateRef.current.currentIndex = Math.max(0, Math.min(nextQ.length - 1, latestIdx));
+        setQueueIds(nextQ);
+        setCurrentIndex(stateRef.current.currentIndex);
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          console.warn('Could not load Smart Shuffle recommendations', error);
+        }
+      } finally {
+        extendingQueueRef.current = false;
         if (!controller.signal.aborted) {
           setSmartShuffleLoading(false);
         }
@@ -2033,14 +2058,19 @@ const { queueIds: curQ, tracksById: map, bannedIds: banned, recentIds: recent } 
       extendingQueueRef.current = true;
       try {
         const anchor = sessionAnchorTrackRef.current ?? activeTrack;
-        const { queueIds: curQ, tracksById: map, bannedIds: banned } = stateRef.current;
+        const { queueIds: curQ, tracksById: map, bannedIds: banned, recentIds: recent } =
+          stateRef.current;
+        const recentExtendBlock = recent
+          .slice(0, 15)
+          .filter((id) => id !== activeTrack.id && id !== anchor.id);
         const excludeIds = new Set<string>([
           ...curQ,
+          ...recentExtendBlock,
           ...banned,
           ...failedStreamTrackIdsRef.current,
         ]);
         const excludeTitles = new Set<string>(
-          curQ
+          [...curQ, ...recentExtendBlock]
             .map((id) => (map[id]?.title ? normalizeSongTitleKey(map[id].title) : ''))
             .filter(Boolean)
         );
