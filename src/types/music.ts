@@ -29,6 +29,8 @@ export interface Track {
   sourceLabel?: string;
   isSmartPick?: boolean;
   smartSeedTitle?: string;
+  smartReason?: string;
+  recommendationOrigin?: string;
   artistId?: string;
   albumId?: string;
   genres?: string[];
