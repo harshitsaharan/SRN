@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import {
   ArrowLeft,
@@ -79,8 +79,23 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [showIOSGuide, setShowIOSGuide] = useState(false);
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
 
-  const formattedCacheMb = `${(offlineBytes / (1024 * 1024)).toFixed(1)} MB`;
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (showIOSGuide) {
+        setShowIOSGuide(false);
+      } else if (audioQualityOpen) {
+        setAudioQualityOpen(false);
+      } else {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, showIOSGuide, audioQualityOpen, onClose]);
 
+  const formattedCacheMb = `${(offlineBytes / (1024 * 1024)).toFixed(1)} MB`;
   const q = searchQuery.trim().toLowerCase();
 
   const categories = useMemo(
@@ -190,9 +205,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   return (
     <div className="fixed inset-0 z-40 bg-black text-white overflow-y-auto px-4 sm:px-6 pt-[max(1rem,env(safe-area-inset-top))] pb-28 srn-fade-in">
       <div className="max-w-xl mx-auto space-y-6">
-        {/* Top Back Button + Bold Settings Heading (Video Frame 00:01) */}
+        {/* Top Back Button + Bold Settings Heading */}
         <div className="space-y-3 pt-1">
           <button
+            type="button"
             onClick={onClose}
             className="w-10 h-10 rounded-full liquid-glass-pill flex items-center justify-center text-white active:scale-90 transition"
             aria-label="Back from Settings"
@@ -217,6 +233,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           />
           {searchQuery && (
             <button
+              type="button"
               onClick={() => setSearchQuery('')}
               className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full hover:bg-white/10"
               aria-label="Clear settings search"
@@ -243,6 +260,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 return (
                   <button
                     key={cat.id}
+                    type="button"
                     onClick={cat.onClick}
                     className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-white/[0.05] transition"
                   >
@@ -268,6 +286,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
           <div className="rounded-3xl bg-white/[0.06] border border-white/10 overflow-hidden">
             <button
+              type="button"
               onClick={() => onUpdateSettings({ autoplaySimilar: !settings.autoplaySimilar })}
               className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-white/[0.05] transition"
             >
@@ -284,7 +303,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold shrink-0 transition ${
                   settings.autoplaySimilar
                     ? 'bg-[var(--ink-primary)] text-white'
-                    : 'bg-white/10 text-white/55'
+                    : 'bg-white/10 text-white/55 border border-white/10'
                 }`}
               >
                 {settings.autoplaySimilar ? 'ON' : 'OFF'}
@@ -343,7 +362,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
         </section>
 
-        {/* Web PWA Install App Card (shown only on web browsers when installable or iOS Safari) */}
+        {/* Web PWA Install App Card */}
         {!Capacitor.isNativePlatform() && !isInstalled && (isInstallable || isIOS) && (
           <section className="space-y-2.5">
             <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/45 px-1">
@@ -419,6 +438,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 <h2 className="text-base font-extrabold">Audio Quality</h2>
               </div>
               <button
+                type="button"
                 onClick={() => setAudioQualityOpen(false)}
                 className="p-1.5 rounded-full bg-white/10 hover:bg-white/20"
               >
@@ -432,6 +452,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 return (
                   <button
                     key={opt.id}
+                    type="button"
                     onClick={() => {
                       const qualityPatch =
                         opt.id === 'studio'
