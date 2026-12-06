@@ -1106,12 +1106,20 @@ export function App() {
 
       if (signal?.aborted) return [];
 
-      const rawCandidates: Track[] = [...knownPool];
+     const fetchedOnline: Track[] = [];
       for (const res of [resArtist, resVibe, resArtistBroad, resRecs]) {
         if (res.status === 'fulfilled') {
-          rawCandidates.push(...res.value);
+          fetchedOnline.push(...res.value);
         }
       }
+      const compatibleLocal = localTracks.filter(
+        (t) => !isGenericJunkTrack(t) && (!t.isBuiltIn || anchor.isBuiltIn)
+      );
+      const rawCandidates: Track[] = anchor.isBuiltIn
+        ? [...knownPool]
+        : fetchedOnline.length > 0
+          ? [...fetchedOnline, ...compatibleLocal]
+          : [...knownPool];
 
       const sanitizedPool = rawCandidates
         .filter((tr) => {
