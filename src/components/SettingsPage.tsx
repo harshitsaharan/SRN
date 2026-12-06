@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import {
   ArrowLeft,
@@ -37,7 +37,6 @@ interface SettingsPageProps {
   onOpenTelemetry: () => void;
   onClearOfflineCache?: () => Promise<void> | void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
-  onToggleAutoplaySimilar?: () => void;
 }
 
 const QUALITY_OPTIONS: { id: AudioQualityTier; label: string; desc: string }[] = [
@@ -73,7 +72,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onOpenTelemetry,
   onClearOfflineCache,
   onUpdateSettings,
-  onToggleAutoplaySimilar,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [audioQualityOpen, setAudioQualityOpen] = useState(false);
@@ -81,23 +79,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [showIOSGuide, setShowIOSGuide] = useState(false);
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (showIOSGuide) {
-        setShowIOSGuide(false);
-      } else if (audioQualityOpen) {
-        setAudioQualityOpen(false);
-      } else {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, showIOSGuide, audioQualityOpen, onClose]);
-
   const formattedCacheMb = `${(offlineBytes / (1024 * 1024)).toFixed(1)} MB`;
+
   const q = searchQuery.trim().toLowerCase();
 
   const categories = useMemo(
@@ -141,7 +124,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       {
         id: 'playback',
         label: 'Playback',
-        subtitle: `Autoplay ${settings.autoplaySimilar ? 'ON' : 'OFF'} • 10-Band EQ, Sing & Automix V2`,
+        subtitle: '10-Band EQ, Sing Karaoke, Automix V2 & speed',
         icon: PlayCircle,
         onClick: () => {
           onClose();
@@ -188,7 +171,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       onOpenSleepTimer,
       onOpenTelemetry,
       settings.audioQuality,
-      settings.autoplaySimilar,
       settings.glassStyle,
       userName,
     ]
@@ -208,9 +190,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   return (
     <div className="fixed inset-0 z-40 bg-black text-white overflow-y-auto px-4 sm:px-6 pt-[max(1rem,env(safe-area-inset-top))] pb-28 srn-fade-in">
       <div className="max-w-xl mx-auto space-y-6">
+        {/* Top Back Button + Bold Settings Heading (Video Frame 00:01) */}
         <div className="space-y-3 pt-1">
           <button
-            type="button"
             onClick={onClose}
             className="w-10 h-10 rounded-full liquid-glass-pill flex items-center justify-center text-white active:scale-90 transition"
             aria-label="Back from Settings"
@@ -223,6 +205,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </h1>
         </div>
 
+        {/* Search Settings Pill */}
         <div className="relative">
           <Search className="w-4 h-4 text-white/45 absolute left-4 top-1/2 -translate-y-1/2" />
           <input
@@ -234,7 +217,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           />
           {searchQuery && (
             <button
-              type="button"
               onClick={() => setSearchQuery('')}
               className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full hover:bg-white/10"
               aria-label="Clear settings search"
@@ -244,39 +226,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           )}
         </div>
 
-        <section className="space-y-2.5">
-          <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/45 px-1">
-            SMART AUTOPLAY
-          </div>
-          <div className="rounded-3xl bg-white/[0.06] border border-white/10 px-4 py-3.5 flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="text-sm font-semibold">Autoplay</div>
-              <div className="text-[11px] text-white/50">
-                Keep playing vibe-matched songs automatically when music ends
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                if (onToggleAutoplaySimilar) onToggleAutoplaySimilar();
-                else onUpdateSettings({ autoplaySimilar: !settings.autoplaySimilar });
-              }}
-              className={`relative w-12 h-7 rounded-full transition-colors shrink-0 ${
-                settings.autoplaySimilar ? 'bg-emerald-500' : 'bg-white/20'
-              }`}
-              role="switch"
-              aria-checked={settings.autoplaySimilar}
-              aria-label="Toggle Autoplay in Settings"
-            >
-              <span
-                className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white shadow transition-transform ${
-                  settings.autoplaySimilar ? 'translate-x-5' : 'translate-x-0'
-                }`}
-              />
-            </button>
-          </div>
-        </section>
-
+        {/* CATEGORIES List Section */}
         <section className="space-y-2.5">
           <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/45 px-1">
             CATEGORIES
@@ -293,7 +243,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 return (
                   <button
                     key={cat.id}
-                    type="button"
                     onClick={cat.onClick}
                     className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-white/[0.05] transition"
                   >
@@ -312,13 +261,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
         </section>
 
+        {/* Playback Preferences Toggle */}
         <section className="space-y-2.5">
           <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/45 px-1">
             SMART PLAYBACK
           </div>
           <div className="rounded-3xl bg-white/[0.06] border border-white/10 overflow-hidden">
             <button
-              type="button"
               onClick={() => onUpdateSettings({ autoplaySimilar: !settings.autoplaySimilar })}
               className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-white/[0.05] transition"
             >
@@ -334,14 +283,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <span
                 className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold shrink-0 transition ${
                   settings.autoplaySimilar
-                    ? ''
-                    : 'bg-white/10 text-white/55 border border-white/10'
+                    ? 'bg-[var(--ink-primary)] text-white'
+                    : 'bg-white/10 text-white/55'
                 }`}
-                style={
-                  settings.autoplaySimilar
-                    ? { background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }
-                    : undefined
-                }
               >
                 {settings.autoplaySimilar ? 'ON' : 'OFF'}
               </span>
@@ -349,6 +293,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
         </section>
 
+        {/* Offline Cache & Storage Manager */}
         <section className="space-y-2.5">
           <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/45 px-1">
             OFFLINE STORAGE
@@ -398,6 +343,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
         </section>
 
+        {/* Web PWA Install App Card (shown only on web browsers when installable or iOS Safari) */}
         {!Capacitor.isNativePlatform() && !isInstalled && (isInstallable || isIOS) && (
           <section className="space-y-2.5">
             <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/45 px-1">
@@ -422,8 +368,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     setShowIOSGuide(true);
                   }
                 }}
-                className="min-h-[40px] rounded-full px-4 py-2 text-xs font-extrabold shrink-0"
-                style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
+                className="min-h-[40px] rounded-full px-4 py-2 text-xs font-extrabold text-white shrink-0"
+                style={{ background: 'var(--ink-primary)' }}
               >
                 {isIOS ? 'How to Install' : 'Install App'}
               </button>
@@ -443,8 +389,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           >
             <h2 className="text-base font-black">Install on iPhone / iPad</h2>
             <p className="text-xs text-white/75 leading-relaxed">
-1. Tap the <strong>Share</strong> button in Safari&apos;s toolbar.<br />
-2. Scroll down and tap <strong>Add to Home Screen</strong>.
+              1. Tap the <strong>Share</strong> button in Safari&apos;s toolbar.<br />
+              2. Scroll down and tap <strong>Add to Home Screen</strong>.
             </p>
             <button
               type="button"
@@ -457,6 +403,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
       )}
 
+      {/* Inline Audio Quality Selector Modal */}
       {audioQualityOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-5"
@@ -472,7 +419,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 <h2 className="text-base font-extrabold">Audio Quality</h2>
               </div>
               <button
-                type="button"
                 onClick={() => setAudioQualityOpen(false)}
                 className="p-1.5 rounded-full bg-white/10 hover:bg-white/20"
               >
@@ -486,7 +432,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 return (
                   <button
                     key={opt.id}
-                    type="button"
                     onClick={() => {
                       const qualityPatch =
                         opt.id === 'studio'

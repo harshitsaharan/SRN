@@ -27,7 +27,6 @@ import {
   searchOfficialAlbums,
   searchOnlineCatalogPage,
 } from '../services/ytMusicCatalog';
-import { isAiOrJunkTrack } from '../services/universalRecommendationEngine';
 import { PlaylistDetailData, PlaylistDetailView } from './PlaylistDetailView';
 import { ArtistAvatar, isUsableAvatarUrl } from './ArtistAvatar';
 import { ArtistProfilePanel } from './ArtistProfilePanel';
@@ -39,7 +38,6 @@ import { formatTime } from '../utils/lrcParser';
 interface SearchViewProps {
   tracks: Track[];
   tracksById?: Record<string, Track>;
-  currentTrackId?: string | null;
   flowStats?: Record<string, FlowTrackStats>;
   playlists?: Playlist[];
   followedArtists?: FollowedArtist[];
@@ -48,7 +46,7 @@ interface SearchViewProps {
   onPlayTrack: (trackId: string, seekTo?: number) => void;
   onAddToQueue: (trackId: string) => void;
   onPlayOnlineTrack: (track: Track, contextTracks?: Track[], mode?: PlayOnlineMode) => void;
-  onShuffleOnlineTracks?: (tracks: Track[], preferredAnchor?: Track | null) => void;
+  onShuffleOnlineTracks?: (tracks: Track[]) => void;
   onAddOnlineTrackToQueue: (track: Track) => void;
   onAddTrackToPlaylist?: (playlistId: string, trackId: string) => void;
   onAddOnlineTrackToPlaylist?: (playlistId: string, track: Track) => void;
@@ -65,84 +63,9 @@ interface SearchViewProps {
 type SearchScope = 'online' | 'library';
 type SearchCategory = 'all' | 'tracks' | 'profiles' | 'playlists' | 'albums';
 
-const EXPLICIT_AI_FAKE_ARTIST_PATTERNS: RegExp[] = [
-  /^(ai\s+music|ai\s+covers?|ai\s+songs?|ai\s+generated|suno\s*ai|udio\s*ai|virtual\s+ai|ai\s+artist|ai\s+band)$/i,
-];
-
-function normalizeText(value: string): string {
-  return value
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function isBlockedSearchTrack(track: Track): boolean {
-  return isAiOrJunkTrack(track);
-}
-
-function matchesArtistStrictly(track: Track, targetArtistName: string): boolean {
-  const target = normalizeText(targetArtistName);
-  if (!target) return true;
-  const artistParts = (track.artist || '')
-    .split(/,|&|\bfeat\.?\b|\bft\.?\b|\bx\b|\bwith\b/i)
-    .map((part) => normalizeText(part))
-    .filter(Boolean);
-
-  if (artistParts.some((part) => part === target || part.includes(target) || target.includes(part))) {
-    return true;
-  }
-  const fullArtist = normalizeText(track.artist || '');
-  return fullArtist === target || fullArtist.includes(target);
-}
-
-function filterAndRankTracks(
-  rawTracks: Track[],
-  options: { selectedArtistName?: string; queryText?: string }
-): Track[] {
-  const seen = new Set<string>();
-  const cleaned: Track[] = [];
-
-  for (const track of rawTracks) {
-    if (!track || !track.id || seen.has(track.id)) continue;
-    if (isBlockedSearchTrack(track)) continue;
-    if (options.selectedArtistName && !matchesArtistStrictly(track, options.selectedArtistName)) {
-      continue;
-    }
-    seen.add(track.id);
-    cleaned.push(track);
-  }
-
-  if (options.selectedArtistName) {
-    const target = normalizeText(options.selectedArtistName);
-    return cleaned.sort((a, b) => {
-      const aPrimary = normalizeText(a.artist.split(/,|&|feat|ft/i)[0] || '') === target ? 0 : 1;
-      const bPrimary = normalizeText(b.artist.split(/,|&|feat|ft/i)[0] || '') === target ? 0 : 1;
-      return aPrimary - bPrimary;
-    });
-  }
-
-  if (options.queryText) {
-    const q = normalizeText(options.queryText);
-    return cleaned.sort((a, b) => {
-      const aArtistExact = normalizeText(a.artist).includes(q) ? 0 : 1;
-      const bArtistExact = normalizeText(b.artist).includes(q) ? 0 : 1;
-      if (aArtistExact !== bArtistExact) return aArtistExact - bArtistExact;
-      const aTitleExact = normalizeText(a.title).includes(q) ? 0 : 1;
-      const bTitleExact = normalizeText(b.title).includes(q) ? 0 : 1;
-      return aTitleExact - bTitleExact;
-    });
-  }
-
-  return cleaned;
-}
-
 export const SearchView: React.FC<SearchViewProps> = React.memo(({
   tracks,
   tracksById = {},
-  currentTrackId = null,
   flowStats = {},
   playlists = [],
   followedArtists = [],
@@ -162,6 +85,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
   onRemoveSearchHistory,
   onClearSearchHistory,
   registerBackHandler,
+  onBackToHome,
 }) => {
   const [scope, setScope] = useState<SearchScope>('online');
   const [category, setCategory] = useState<SearchCategory>('all');
@@ -255,9 +179,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
       if (tracksResult.status === 'fulfilled') {
         const res = tracksResult.value;
         setOnlineResults(res.tracks);
-        setOnlineArtists(
-          res.artists.filter((ar) => !EXPLICIT_AI_FAKE_ARTIST_PATTERNS.some((p) => p.test(ar.name)))
-        );
+        setOnlineArtists(res.artists);
         setOnlineTotal(res.totalAvailable);
         setOnlineNextPage(res.nextPage);
         setOnlineHasMore(res.hasMore);
@@ -304,29 +226,23 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
       loading: true,
     });
     try {
-      const rawAlbumTracks = await fetchOfficialAlbumTracks(album, controller.signal);
+      const tracks = await fetchOfficialAlbumTracks(album, controller.signal);
       if (controller.signal.aborted) return;
-      const cleanAlbumTracks = rawAlbumTracks.filter((t) => !isBlockedSearchTrack(t));
       setSelectedAlbumView({
         id: album.id,
         title: album.title,
         subtitle: `${album.artist}${album.releaseDate ? ` · ${album.releaseDate.slice(0, 4)}` : ''}`,
-        coverUrl: album.artworkUrl || cleanAlbumTracks[0]?.coverUrl || '',
+        coverUrl: album.artworkUrl || tracks[0]?.coverUrl || '',
         accent: '#ec4899',
         kind: 'album',
         officialTrackCount: album.trackCount,
-        tracks: cleanAlbumTracks,
-        error:
-          cleanAlbumTracks.length === 0
-            ? 'The official album tracklist or playable sources are unavailable right now.'
-            : undefined,
+        tracks,
+        error: tracks.length === 0 ? 'The official album tracklist or playable sources are unavailable right now.' : undefined,
       });
     } catch {
       if (!controller.signal.aborted) {
         setSelectedAlbumView((current) =>
-          current
-            ? { ...current, loading: false, error: 'Could not load this official album. Check your connection and retry.' }
-            : current
+          current ? { ...current, loading: false, error: 'Could not load this official album. Check your connection and retry.' } : current
         );
       }
     }
@@ -458,20 +374,12 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
     setPlaylistTargetTrack(null);
   };
 
-  const filteredOnlineResults = useMemo(
-    () =>
-      filterAndRankTracks(onlineResults, {
-        selectedArtistName: selectedArtist?.name,
-        queryText: selectedArtist ? undefined : trimmed,
-      }),
-    [onlineResults, selectedArtist, trimmed]
-  );
+  const filteredOnlineResults = onlineResults;
 
   const matchingPlaylists = useMemo(
-    () =>
-      playlists.filter((playlist) =>
-        `${playlist.name} ${playlist.description ?? ''}`.toLowerCase().includes(trimmed)
-      ),
+    () => playlists.filter((playlist) =>
+      `${playlist.name} ${playlist.description ?? ''}`.toLowerCase().includes(trimmed)
+    ),
     [playlists, trimmed]
   );
   const showCategory = (target: SearchCategory) => category === 'all' || category === target;
@@ -482,21 +390,16 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
       )
     : undefined;
   const featuredTrack = filteredOnlineResults[0];
-  const activeCategoryHasResults =
-    category === 'all'
-      ? filteredOnlineResults.length +
-          localResults.tracks.length +
-          onlineArtists.length +
-          officialAlbums.length +
-          matchingPlaylists.length >
-        0
-      : category === 'tracks'
-        ? filteredOnlineResults.length + localResults.tracks.length > 0
-        : category === 'profiles'
-          ? onlineArtists.length > 0
-          : category === 'albums'
-            ? officialAlbums.length > 0
-            : matchingPlaylists.length > 0;
+  const activeCategoryHasResults = category === 'all'
+    ? filteredOnlineResults.length + localResults.tracks.length + onlineArtists.length +
+      officialAlbums.length + matchingPlaylists.length > 0
+    : category === 'tracks'
+      ? filteredOnlineResults.length + localResults.tracks.length > 0
+      : category === 'profiles'
+        ? onlineArtists.length > 0
+        : category === 'albums'
+          ? officialAlbums.length > 0
+          : matchingPlaylists.length > 0;
 
   const openPlaylist = (playlist: Playlist) => {
     const playlistTracks = playlist.trackIds
@@ -517,7 +420,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
     return (
       <PlaylistDetailView
         data={selectedAlbumView}
-        currentTrackId={currentTrackId}
+        currentTrackId={null}
         isLight={isLight}
         onPlayTrack={(track, albumTracks) => onPlayOnlineTrack(track, albumTracks, 'collection')}
         onShuffle={(albumTracks) => {
@@ -541,7 +444,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
     return (
       <PlaylistDetailView
         data={selectedPlaylistView}
-        currentTrackId={currentTrackId}
+        currentTrackId={null}
         isLight={isLight}
         onPlayTrack={(track, playlistTracks) => onPlayOnlineTrack(track, playlistTracks, 'collection')}
         onShuffle={(playlistTracks) => {
@@ -584,7 +487,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         )}
         <button
           type="button"
-          onClick={() => setScope((current) => (current === 'online' ? 'library' : 'online'))}
+          onClick={() => setScope((current) => current === 'online' ? 'library' : 'online')}
           className={`absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-2 transition ${
             scope === 'library' ? 'bg-white text-black' : 'text-white/70 hover:bg-white/10 hover:text-white'
           }`}
@@ -620,6 +523,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         ))}
       </div>
 
+      {/* Empty Search / Recent Searches */}
       {!trimmed && !selectedArtist && (
         <section className="space-y-3">
           <div className="flex items-center justify-between">
@@ -672,11 +576,8 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                 >
                   <button
                     onClick={() => {
-                      if (item.track && !isBlockedSearchTrack(item.track)) {
-                        onPlayOnlineTrack(item.track, undefined, 'search');
-                      } else {
-                        onPlayTrack(item.id);
-                      }
+                      if (item.track) onPlayOnlineTrack(item.track, undefined, 'search');
+                      else onPlayTrack(item.id);
                     }}
                     className="flex items-center gap-3 min-w-0 flex-1 text-left"
                   >
@@ -706,6 +607,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         </section>
       )}
 
+      {/* Selected Artist Header */}
       {selectedArtist && (
         <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-white/[0.06] border border-white/10">
           <div className="flex items-center gap-3 min-w-0">
@@ -723,10 +625,10 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
           <div className="flex items-center gap-2 shrink-0">
             {filteredOnlineResults.length > 0 && onShuffleOnlineTracks && (
               <button
-                onClick={() => onShuffleOnlineTracks(filteredOnlineResults, filteredOnlineResults[0] ?? null)}
+                onClick={() => onShuffleOnlineTracks(filteredOnlineResults)}
                 className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-extrabold transition active:scale-95 shadow"
                 style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
-                title={`Shuffle ${selectedArtist.name}`}
+                title={`Shuffle ${selectedArtist.name} & Similar`}
               >
                 <Shuffle className="w-3.5 h-3.5" />
                 <span>Shuffle</span>
@@ -769,6 +671,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         />
       )}
 
+      {/* Online Search Results */}
       {scope !== 'library' && (trimmed || selectedArtist) && (
         <section className="space-y-4">
           {isSearchingOnline ? (
@@ -801,8 +704,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                               {topArtist.verified && <BadgeCheck className="h-4 w-4 shrink-0 text-sky-400" />}
                             </span>
                             <span className={`mt-1 block text-xs ${muted}`}>
-                              Profile
-                              {topArtist.followers !== undefined
+                              Profile{topArtist.followers !== undefined
                                 ? ` · ${topArtist.followers.toLocaleString()} followers`
                                 : ''}
                             </span>
@@ -813,9 +715,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                             type="button"
                             onClick={() => {
                               if (featuredAlbum) void handleOpenAlbum(featuredAlbum);
-                              else if (featuredTrack) {
-                                onPlayOnlineTrack(featuredTrack, filteredOnlineResults, 'search');
-                              }
+                              else if (featuredTrack) onPlayOnlineTrack(featuredTrack, filteredOnlineResults, 'search');
                             }}
                             className="flex min-w-0 flex-1 items-center gap-3 text-left"
                             disabled={!featuredAlbum && !featuredTrack}
@@ -832,9 +732,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                               objectPosition="center"
                             />
                             <span className="min-w-0">
-                              <span className="block text-[10px] font-bold uppercase tracking-wider text-white/50">
-                                Featured release
-                              </span>
+                              <span className="block text-[10px] font-bold uppercase tracking-wider text-white/50">Featured release</span>
                               <span className="block truncate text-xs font-bold">
                                 {featuredAlbum?.title || featuredTrack?.title || 'Artist discography'}
                               </span>
@@ -865,11 +763,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                       <div className="flex items-center justify-between">
                         <h2 className="text-sm font-black">Profiles</h2>
                         {category === 'all' && onlineArtists.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => setCategory('profiles')}
-                            className="rounded-full border border-white/15 px-3 py-1 text-[10px] font-bold"
-                          >
+                          <button type="button" onClick={() => setCategory('profiles')} className="rounded-full border border-white/15 px-3 py-1 text-[10px] font-bold">
                             See all
                           </button>
                         )}
@@ -931,11 +825,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                       Albums
                     </h2>
                     {category === 'all' && (
-                      <button
-                        type="button"
-                        onClick={() => setCategory('albums')}
-                        className="rounded-full border border-white/15 px-3 py-1 text-[10px] font-bold"
-                      >
+                      <button type="button" onClick={() => setCategory('albums')} className="rounded-full border border-white/15 px-3 py-1 text-[10px] font-bold">
                         See all
                       </button>
                     )}
@@ -974,9 +864,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                 </section>
               )}
               {albumSearchError && showCategory('albums') && (
-                <p role="status" className="text-xs text-amber-300">
-                  {albumSearchError}
-                </p>
+                <p role="status" className="text-xs text-amber-300">{albumSearchError}</p>
               )}
 
               {onlineError && (
@@ -1001,91 +889,91 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                     Tracks
                   </h2>
                   <div className="space-y-1.5">
-                    {filteredOnlineResults.map((track) => (
-                      <div
-                        key={track.id}
-                        className="flex items-center justify-between gap-2.5 py-1.5 px-1.5 rounded-xl hover:bg-white/[0.05] transition"
-                      >
-                        <button
-                          onClick={() =>
-                            onPlayOnlineTrack(
-                              track,
-                              filteredOnlineResults,
-                              selectedArtist ? 'artist' : 'search'
-                            )
-                          }
-                          className="flex items-center gap-3 min-w-0 flex-1 text-left"
-                        >
-                          <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0">
-                            <img src={track.coverUrl} alt={track.title} className="w-full h-full object-cover" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-[14px] font-bold truncate">{track.title}</div>
-                            <div className={`text-xs truncate ${muted}`}>
-                              {track.artist} • {formatTime(track.duration)}
-                            </div>
-                          </div>
-                        </button>
-                        <div className="flex items-center gap-0.5 shrink-0">
-                          {onOpenTrackMenu ? (
-                            <button
-                              onClick={() => onOpenTrackMenu(track)}
-                              className="p-2 rounded-full opacity-70 hover:opacity-100 hover:bg-white/10 shrink-0"
-                              title="Add to Playlist & Options"
-                              aria-label={`Options for ${track.title}`}
-                            >
-                              <MoreVertical className="w-4 h-4" />
-                            </button>
-                          ) : (
-                            <>
-                              {(onAddOnlineTrackToPlaylist || onAddTrackToPlaylist) && (
-                                <button
-                                  onClick={() => setPlaylistTargetTrack(track)}
-                                  className="p-2 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10 shrink-0"
-                                  title="Add to Playlist"
-                                  aria-label={`Add ${track.title} to playlist`}
-                                >
-                                  <ListPlus className="w-4 h-4" />
-                                </button>
-                              )}
-                              {onDownloadTrack && track.audioUrl && (
-                                <button
-                                  onClick={() => onDownloadTrack(track)}
-                                  className="p-2 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10 shrink-0"
-                                  title="Download Song to Device"
-                                  aria-label={`Download ${track.title}`}
-                                >
-                                  <ArrowDownToLine className="w-4 h-4" />
-                                </button>
-                              )}
-                              <button
-                                onClick={() => onAddOnlineTrackToQueue(track)}
-                                className="p-2 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10 shrink-0"
-                                title="Add to Queue"
-                                aria-label={`Queue ${track.title}`}
-                              >
-                                <Plus className="w-4 h-4" />
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-
-                    {onlineHasMore && scope === 'online' && (
+                  {filteredOnlineResults.map((track) => (
+                    <div
+                      key={track.id}
+                      className="flex items-center justify-between gap-2.5 py-1.5 px-1.5 rounded-xl hover:bg-white/[0.05] transition"
+                    >
                       <button
-                        onClick={() => void handleLoadMoreOnline()}
-                        disabled={isLoadingMore}
-                        className="w-full py-3 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] text-xs font-bold flex items-center justify-center gap-2 transition"
+                        onClick={() =>
+                          onPlayOnlineTrack(
+                            track,
+                            filteredOnlineResults,
+                            selectedArtist ? 'artist' : 'search'
+                          )
+                        }
+                        className="flex items-center gap-3 min-w-0 flex-1 text-left"
                       >
-                        {isLoadingMore ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <ChevronDown className="w-4 h-4" />
-                        )}
-                        Load More ({onlineTotal}+ available)
+                        <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0">
+                          <img src={track.coverUrl} alt={track.title} className="w-full h-full object-cover" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[14px] font-bold truncate">{track.title}</div>
+                          <div className={`text-xs truncate ${muted}`}>
+                            {track.artist} • {formatTime(track.duration)}
+                          </div>
+                        </div>
                       </button>
-                    )}
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        {onOpenTrackMenu ? (
+                          <button
+                            onClick={() => onOpenTrackMenu(track)}
+                            className="p-2 rounded-full opacity-70 hover:opacity-100 hover:bg-white/10 shrink-0"
+                            title="Add to Playlist & Options"
+                            aria-label={`Options for ${track.title}`}
+                          >
+                            <MoreVertical className="w-4 h-4" />
+                          </button>
+                        ) : (
+                          <>
+                            {(onAddOnlineTrackToPlaylist || onAddTrackToPlaylist) && (
+                              <button
+                                onClick={() => setPlaylistTargetTrack(track)}
+                                className="p-2 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10 shrink-0"
+                                title="Add to Playlist"
+                                aria-label={`Add ${track.title} to playlist`}
+                              >
+                                <ListPlus className="w-4 h-4" />
+                              </button>
+                            )}
+                            {onDownloadTrack && track.audioUrl && (
+                              <button
+                                onClick={() => onDownloadTrack(track)}
+                                className="p-2 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10 shrink-0"
+                                title="Download Song to Device"
+                                aria-label={`Download ${track.title}`}
+                              >
+                                <ArrowDownToLine className="w-4 h-4" />
+                              </button>
+                            )}
+                            <button
+                              onClick={() => onAddOnlineTrackToQueue(track)}
+                              className="p-2 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10 shrink-0"
+                              title="Add to Queue"
+                              aria-label={`Queue ${track.title}`}
+                            >
+                              <Plus className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+
+                  {onlineHasMore && scope === 'online' && (
+                    <button
+                      onClick={() => void handleLoadMoreOnline()}
+                      disabled={isLoadingMore}
+                      className="w-full py-3 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] text-xs font-bold flex items-center justify-center gap-2 transition"
+                    >
+                      {isLoadingMore ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4" />
+                      )}
+                      Load More ({onlineTotal}+ available)
+                    </button>
+                  )}
                   </div>
                 </section>
               )}
@@ -1136,6 +1024,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         </div>
       )}
 
+      {/* Local Library Search Results */}
       {showCategory('tracks') && (scope === 'library' || trimmed) && localResults.tracks.length > 0 && (
         <section className="space-y-2.5">
           {scope === 'library' && (
@@ -1208,6 +1097,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         </div>
       )}
 
+      {/* Playlist Picker Modal for any Searched Song */}
       {playlistTargetTrack && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
@@ -1278,6 +1168,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
           </div>
         </div>
       )}
+
     </div>
   );
 });

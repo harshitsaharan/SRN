@@ -5,81 +5,11 @@ import {
   savePlaybackEvent,
 } from '../storage/indexedDb';
 import { loadSavedOnlineTracks } from '../storage/localSettings';
-import { extractPrimaryArtistName } from '../storage/followedArtists';
-import { fetchSmartShuffleRecommendations, fetchStationMixFast } from './ytMusicCatalog';
-import { recommendCandidates, scoreVibeSimilarity } from './recommendationAlgorithms';
-import { DEFAULT_VIBE_WEIGHTS, evaluateMusicalMatch } from './universalRecommendationEngine';
+import { fetchSmartShuffleRecommendations } from './ytMusicCatalog';
+import { recommendCandidates } from './recommendationAlgorithms';
 
 const EVENT_DEBOUNCE_MS = 500;
 const recentEventWrites = new Map<string, number>();
-
-function pruneStaleDebounceEntries(now: number): void {
-  if (recentEventWrites.size <= 100) return;
-  for (const [key, timestamp] of recentEventWrites) {
-    if (now - timestamp >= EVENT_DEBOUNCE_MS) {
-      recentEventWrites.delete(key);
-    }
-  }
-}
-
-function normalizeTitleKey(title: string): string {
-  return title
-    .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
-    .toLowerCase()
-    .replace(/\(.*?\)|\[.*?\]/g, '')
-    .replace(
-      /\b(slowed|reverb|lofi|lo fi|remix|unplugged|acoustic|karaoke|instrumental|live|sped up|nightcore|8d|official|version|edit)\b/g,
-      ''
-    )
-    .replace(/[^\p{L}\p{N}\s]/gu, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function buildVibeQuery(track: Track): string {
-  const rawLang = (track.language || '').trim().toLowerCase();
-  const haystack = `${track.title} ${track.album} ${track.genre} ${(track.genres ?? []).join(' ')} ${(
-    track.moodTags ?? []
-  ).join(' ')}`.toLowerCase();
-  const isPunjabi = /\b(punjabi|bhangra|jatt|gabru|pind|yaari|mitran|akhiyan|qismat)\b/.test(
-    haystack
-  );
-  const isHindi =
-    /\b(hindi|bollywood|zamana|zindagi|mohabbat|ishq|pyaar|pyar|dil|tanhai|bewafa|yaad|safar|ho\s+gaya)\b/.test(
-      haystack
-    );
-  const langPrefix = isPunjabi
-    ? 'punjabi '
-    : isHindi
-      ? 'hindi '
-      : rawLang && !['unknown', 'english', 'instrumental', 'none'].includes(rawLang)
-        ? `${rawLang} `
-        : '';
-  const primaryArtist = extractPrimaryArtistName(track.artist);
-  const cleanArtist =
-    primaryArtist &&
-    !['artist', 'unknown artist', 'local library'].includes(primaryArtist.toLowerCase())
-      ? primaryArtist
-      : '';
-
-  if (/\b(sad|heartbreak|bewafa|dard|broken|emotional|tanhai|judai)\b/.test(haystack)) {
-    return `${langPrefix}sad emotional songs`.trim();
-  }
-  if (/\b(romantic|love|ishq|pyaar|pyar|dil|mohabbat)\b/.test(haystack)) {
-    return `${langPrefix}romantic love songs`.trim();
-  }
-  if (/\b(hip[\s-]?hop|rap|drill|trap)\b/.test(haystack)) {
-    return `${langPrefix}${cleanArtist ? `${cleanArtist} ` : ''}hip hop rap songs`.trim();
-  }
-  if (/\b(banger|party|dance|hype|club|bhangra)\b/.test(haystack)) {
-    return `${langPrefix}party dance hits`.trim();
-  }
-  if (/\b(lo-?fi|lofi|chill|acoustic|unplugged|ambient|mellow)\b/.test(haystack)) {
-    return `${langPrefix}chill acoustic songs`.trim();
-  }
-  return `${langPrefix}${cleanArtist || track.title} songs`.trim();
-}
 
 export async function getRecommendedTracks({
   userId,
@@ -89,7 +19,6 @@ export async function getRecommendedTracks({
   limit = 15,
   currentTrack: providedTrack,
   historyTracks = [],
-  signal,
 }: {
   userId: string;
   currentTrackId: string;
@@ -98,107 +27,36 @@ export async function getRecommendedTracks({
   limit?: number;
   currentTrack?: Track;
   historyTracks?: Track[];
-  signal?: AbortSignal;
 }): Promise<Track[]> {
-  if (limit <= 0 || signal?.aborted) return [];
-  const effectiveUserId = userId.trim() || 'local-user';
-  const savedTracksMap = loadSavedOnlineTracks();
-  const savedTrack = savedTracksMap[currentTrackId];
+  if (!userId || limit <= 0) return [];
+  const savedTrack = loadSavedOnlineTracks()[currentTrackId];
   const currentTrack =
     providedTrack?.id === currentTrackId
       ? providedTrack
       : savedTrack ?? (await loadImportedTrackMetadata(currentTrackId));
-  if (!currentTrack || signal?.aborted) return [];
+  if (!currentTrack) return [];
 
   const excluded = new Set([currentTrackId, ...excludeTrackIds]);
-  const excludedTitleSet = new Set(
-    excludeTrackTitles.map((title) => normalizeTitleKey(title)).filter(Boolean)
-  );
-  const seedVariantKey = normalizeTitleKey(currentTrack.title);
-  if (seedVariantKey) excludedTitleSet.add(seedVariantKey);
-
   const since = Date.now() - 7 * 86400000;
-  const vibeQuery = buildVibeQuery(currentTrack);
-
-  const [events, smartCandidates, vibeMixTracks] = await Promise.all([
-    loadPlaybackEvents(effectiveUserId, since),
+  const [events, candidates] = await Promise.all([
+    loadPlaybackEvents(userId, since),
     fetchSmartShuffleRecommendations(
       currentTrack,
       excluded,
-      excludedTitleSet,
-      Math.max(limit * 3, 24),
-      signal
+      new Set(excludeTrackTitles.map((title) => title.toLocaleLowerCase())),
+      Math.max(limit * 3, 24)
     ),
-    !currentTrack.isBuiltIn && vibeQuery
-      ? fetchStationMixFast(vibeQuery, signal).catch(() => [] as Track[])
-      : Promise.resolve([] as Track[]),
   ]);
-  if (signal?.aborted) return [];
-
-  const candidateMap = new Map<string, Track>();
-  const seenTitles = new Set<string>(excludedTitleSet);
-
-  const combinedPool = [...smartCandidates, ...vibeMixTracks];
-  for (const track of combinedPool) {
-    if (!track?.id || excluded.has(track.id) || candidateMap.has(track.id)) continue;
-    const titleKey = normalizeTitleKey(track.title || '');
-    if (titleKey && seenTitles.has(titleKey)) continue;
-    if (titleKey) seenTitles.add(titleKey);
-    candidateMap.set(track.id, track);
-  }
-
-  const candidates = Array.from(candidateMap.values());
-  if (candidates.length === 0) return [];
-
-  const matchedPool = candidates.filter((cand) => {
-    const match = evaluateMusicalMatch(currentTrack, cand, DEFAULT_VIBE_WEIGHTS, 0.42);
-    if (match.accepted) return true;
-    if (
-      !match.rejectionReason?.startsWith('vibe_clash') &&
-      !match.rejectionReason?.startsWith('audio_feature_clash') &&
-      !match.rejectionReason?.startsWith('language_mismatch')
-    ) {
-      return scoreVibeSimilarity(currentTrack, cand) >= 0.35;
-    }
-    return false;
-  });
-
-  const finalPool =
-    matchedPool.length >= Math.min(limit, 4)
-      ? matchedPool
-      : [
-          ...matchedPool,
-          ...candidates.filter((c) => !matchedPool.some((m) => m.id === c.id)),
-        ].slice(0, Math.max(limit, 10));
-
-  if (signal?.aborted || finalPool.length === 0) return [];
-
   const recentEvents = events.filter((event) => event.created_at >= since);
-
-  const mergedHistoryMap = new Map<string, Track>();
-  for (const track of Object.values(savedTracksMap)) {
-    mergedHistoryMap.set(track.id, track);
-  }
-  for (const track of historyTracks) {
-    mergedHistoryMap.set(track.id, track);
-  }
-  mergedHistoryMap.set(currentTrack.id, currentTrack);
-  for (const track of finalPool) {
-    if (!mergedHistoryMap.has(track.id)) {
-      mergedHistoryMap.set(track.id, track);
-    }
-  }
-
-  const ranked = recommendCandidates(
+  return recommendCandidates(
     currentTrack,
-    finalPool,
+    candidates,
     recentEvents,
     [...excluded],
     limit,
     Date.now(),
-    Array.from(mergedHistoryMap.values())
+    historyTracks.length > 0 ? historyTracks : candidates
   );
-  return signal?.aborted ? [] : ranked;
 }
 
 export function recordPlaybackEvent(
@@ -206,20 +64,15 @@ export function recordPlaybackEvent(
   trackId: string,
   eventType: PlaybackEvent['event_type']
 ): void {
-  if (!trackId) return;
-  const effectiveUserId = userId.trim() || 'local-user';
   const now = Date.now();
-  const debounceKey = `${effectiveUserId}:${trackId}:${eventType}`;
-
-  if (now - (recentEventWrites.get(debounceKey) ?? 0) < EVENT_DEBOUNCE_MS) {
-    return;
+  const debounceKey = `${userId}:${trackId}:${eventType}`;
+  if (eventType === 'like') {
+    if (now - (recentEventWrites.get(debounceKey) ?? 0) < EVENT_DEBOUNCE_MS) return;
+    recentEventWrites.set(debounceKey, now);
   }
-  recentEventWrites.set(debounceKey, now);
-  pruneStaleDebounceEntries(now);
-
   const event: PlaybackEvent = {
-    id: `${effectiveUserId}:${trackId}:${eventType}:${now}:${Math.random().toString(36).slice(2)}`,
-    user_id: effectiveUserId,
+    id: `${userId}:${trackId}:${eventType}:${now}:${Math.random().toString(36).slice(2)}`,
+    user_id: userId,
     track_id: trackId,
     event_type: eventType,
     created_at: now,

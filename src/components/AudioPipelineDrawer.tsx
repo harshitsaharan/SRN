@@ -21,7 +21,6 @@ interface AudioPipelineDrawerProps {
   settings: AppSettings;
   isPlaying: boolean;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
-  onToggleAutoplaySimilar?: () => void;
   onOpenTelemetry: () => void;
   onTestCrossfadeNow: () => void;
   hasNextTrack: boolean;
@@ -33,7 +32,6 @@ export const AudioPipelineDrawer: React.FC<AudioPipelineDrawerProps> = ({
   settings,
   isPlaying,
   onUpdateSettings,
-  onToggleAutoplaySimilar,
   onOpenTelemetry,
   onTestCrossfadeNow,
   hasNextTrack,
@@ -382,38 +380,6 @@ export const AudioPipelineDrawer: React.FC<AudioPipelineDrawerProps> = ({
               <span
                 className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white shadow transition-transform ${
                   settings.spatialEnabled ? 'translate-x-5' : 'translate-x-0'
-                }`}
-              />
-            </button>
-          </div>
-
-          {/* Smart Infinite Autoplay */}
-          <div className={`rounded-2xl border p-4 flex items-center justify-between gap-4 ${cardClass}`}>
-            <div className="space-y-0.5">
-              <h3 className="text-sm font-semibold flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-[var(--ink-primary)]" />
-                Smart Autoplay
-              </h3>
-              <p className={`text-xs ${mutedText}`}>
-                Continuously plays vibe-matched similar songs after your queue ends.
-              </p>
-            </div>
-            <button
-              onClick={() => {
-                if (onToggleAutoplaySimilar) onToggleAutoplaySimilar();
-                else onUpdateSettings({ autoplaySimilar: !settings.autoplaySimilar });
-              }}
-              className={`relative w-12 h-7 rounded-full transition-colors shrink-0 ${
-                settings.autoplaySimilar ? '' : isLight ? 'bg-zinc-300' : 'bg-white/15'
-              }`}
-              style={settings.autoplaySimilar ? { background: 'var(--ink-primary)' } : undefined}
-              role="switch"
-              aria-checked={settings.autoplaySimilar}
-              aria-label="Toggle Smart Autoplay"
-            >
-              <span
-                className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white shadow transition-transform ${
-                  settings.autoplaySimilar ? 'translate-x-5' : 'translate-x-0'
                 }`}
               />
             </button>

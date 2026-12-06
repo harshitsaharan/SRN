@@ -81,7 +81,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   preservesPitch: true,
   volume: 0.92,
   muted: false,
-  repeatMode: 'off',
+  repeatMode: 'all',
   shuffleEnabled: true,
   smartShuffleEnabled: true,
   autoplaySimilar: true,
