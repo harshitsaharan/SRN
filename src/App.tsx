@@ -299,6 +299,9 @@ type TrackLanguageBucket =
   | 'english'
   | 'hindi'
   | 'punjabi'
+  | 'malayalam'
+  | 'tamil'
+  | 'telugu'
   | 'cjk'
   | 'arabic'
   | 'cyrillic'
@@ -310,6 +313,22 @@ type VibeCluster =
   | 'chill_soft_acoustic'
   | 'upbeat_hype_energy'
   | 'pop_rb';
+
+const JUNK_COMPILATION_PATTERNS = [
+  /\bbest\s+(hip\s*hop|rap|bollywood|punjabi|hindi|songs|hits|party|gym|romantic)\b/i,
+  /\bromantic\s+song\b/i,
+  /\bromantic\s+center\b/i,
+  /\berotic\s+massage\b/i,
+  /\bsexy\s+jazz\b/i,
+  /\btop\s+\d+\s+(songs|hits|tracks)\b/i,
+  /\bnon[\s-]?stop\s+(dj|mix|songs|hits)\b/i,
+  /\bmega\s+mix\b/i,
+];
+
+function isJunkCompilationTrack(track: Track): boolean {
+  const combined = `${track.title || ''} ${track.artist || ''} ${track.album || ''}`.trim();
+  return JUNK_COMPILATION_PATTERNS.some((rx) => rx.test(combined));
+}
 
 const PUNJABI_MARKERS = [
   'punjabi',
@@ -395,6 +414,40 @@ const HARYANVI_DESI_MARKERS = [
   'chhori',
 ];
 
+const MALAYALAM_MARKERS = [
+  'malayalam',
+  'ouseppachan',
+  'mullavalliyum',
+  'thenmavum',
+  'ks chithra',
+  'mg sreekumar',
+  'vidhu prathap',
+  'shankar mahadevan',
+  'kerala',
+];
+
+const TAMIL_MARKERS = [
+  'tamil',
+  'kollywood',
+  'anirudh',
+  'ar rahman',
+  'a. r. rahman',
+  'yuvan',
+  'ilayaraaja',
+  'sid sriram',
+  'gv prakash',
+  'dhanush',
+];
+
+const TELUGU_MARKERS = [
+  'telugu',
+  'tollywood',
+  'dsp',
+  'devi sri prasad',
+  'thaman',
+  'anurag kulkarni',
+];
+
 const VIBE_KEYWORDS: Record<VibeCluster, string[]> = {
   hiphop_rap: [
     'hip hop',
@@ -430,40 +483,10 @@ const VIBE_KEYWORDS: Record<VibeCluster, string[]> = {
     'ye',
     'playboi carti',
     'metro boomin',
-    'nas',
-    'jay-z',
-    'tupac',
-    '2pac',
-    'biggie',
-    'snoop',
-    'ice cube',
-    'mac miller',
-    'logic',
-    'joey bada',
-    'denzel curry',
-    'pusha t',
-    'ski mask',
-    'slump god',
-    'xxxtentacion',
     'juice wrld',
+    'internet money',
     'trippie redd',
     'lil uzi',
-    'ynw melly',
-    'kodak black',
-    'polo g',
-    'rod wave',
-    'nbayoungboy',
-    'youngboy',
-    'king von',
-    'pop smoke',
-    'chief keef',
-    'gunna',
-    'young thug',
-    'lil durk',
-    'lil yachty',
-    'yeat',
-    'ken carson',
-    'destroy lonely',
     'sidhu',
     'karan aujla',
     'shubh',
@@ -581,6 +604,18 @@ function hasCyrillicScript(text: string): boolean {
   return /[\u0400-\u04ff]/.test(text);
 }
 
+function hasMalayalamScript(text: string): boolean {
+  return /[\u0D00-\u0D7F]/.test(text);
+}
+
+function hasTamilScript(text: string): boolean {
+  return /[\u0B80-\u0BFF]/.test(text);
+}
+
+function hasTeluguScript(text: string): boolean {
+  return /[\u0C00-\u0C7F]/.test(text);
+}
+
 function hasGurmukhi(text: string): boolean {
   return /[\u0A00-\u0A7F]/.test(text);
 }
@@ -597,6 +632,9 @@ function containsToken(haystack: string, marker: string): boolean {
 export function detectTrackLanguageBucket(track: Track): TrackLanguageBucket {
   const direct = (track.language || '').trim().toLowerCase();
   if (direct === 'punjabi' || direct === 'pa') return 'punjabi';
+  if (direct === 'malayalam' || direct === 'ml') return 'malayalam';
+  if (direct === 'tamil' || direct === 'ta') return 'tamil';
+  if (direct === 'telugu' || direct === 'te') return 'telugu';
   if (direct === 'hindi' || direct === 'hi' || direct === 'haryanvi' || direct === 'bgc') {
     return 'hindi';
   }
@@ -608,6 +646,15 @@ export function detectTrackLanguageBucket(track: Track): TrackLanguageBucket {
   if (hasCjkScript(raw)) return 'cjk';
   if (hasArabicScript(raw)) return 'arabic';
   if (hasCyrillicScript(raw)) return 'cyrillic';
+  if (hasMalayalamScript(raw) || MALAYALAM_MARKERS.some((m) => containsToken(lower, m))) {
+    return 'malayalam';
+  }
+  if (hasTamilScript(raw) || TAMIL_MARKERS.some((m) => containsToken(lower, m))) {
+    return 'tamil';
+  }
+  if (hasTeluguScript(raw) || TELUGU_MARKERS.some((m) => containsToken(lower, m))) {
+    return 'telugu';
+  }
   if (hasGurmukhi(raw) || PUNJABI_MARKERS.some((m) => containsToken(lower, m))) {
     return 'punjabi';
   }
@@ -643,23 +690,28 @@ export function getTrackVibeClusters(track: Track): Set<VibeCluster> {
 }
 
 export function isCompatibleWithSessionAnchor(anchor: Track | null, candidate: Track): boolean {
+  if (isJunkCompilationTrack(candidate)) return false;
   if (!anchor) return true;
 
   const anchorLang = detectTrackLanguageBucket(anchor);
   const candLang = detectTrackLanguageBucket(candidate);
 
-  if (anchorLang === 'english') {
-    if (candLang !== 'english') return false;
-  } else if (anchorLang === 'punjabi') {
-    if (candLang !== 'punjabi') return false;
-  } else if (anchorLang === 'hindi') {
-    if (candLang !== 'hindi') return false;
-  } else if (candLang !== anchorLang) {
+  if (candLang !== anchorLang) {
     return false;
   }
 
   const anchorVibes = getTrackVibeClusters(anchor);
   const candVibes = getTrackVibeClusters(candidate);
+
+  if (
+    anchorVibes.has('hiphop_rap') &&
+    !anchorVibes.has('chill_soft_acoustic') &&
+    candVibes.has('chill_soft_acoustic') &&
+    !candVibes.has('hiphop_rap') &&
+    !candVibes.has('late_night_dark')
+  ) {
+    return false;
+  }
 
   if (
     anchorVibes.has('chill_soft_acoustic') &&
@@ -706,6 +758,9 @@ export function scoreTrackAgainstContext(
   candidate: Track,
   ctx?: ShuffleContextOptions
 ): number {
+  if (isJunkCompilationTrack(candidate)) {
+    return -5000;
+  }
   if (ctx?.failedStreamIds?.has(candidate.id)) {
     return -2000;
   }
@@ -722,7 +777,7 @@ export function scoreTrackAgainstContext(
 
   let score = 0;
   if (anchor && !isCompatibleWithSessionAnchor(anchor, candidate)) {
-    score -= 90;
+    score -= 250;
   }
 
   const reference = currentTrack ?? anchor;
@@ -736,14 +791,9 @@ export function scoreTrackAgainstContext(
   const refLang = detectTrackLanguageBucket(reference);
   const candLang = detectTrackLanguageBucket(candidate);
   if (refLang === candLang) {
-    score += 28;
-  } else if (
-    (refLang === 'punjabi' || refLang === 'hindi') &&
-    (candLang === 'punjabi' || candLang === 'hindi')
-  ) {
-    score += 12;
+    score += 36;
   } else {
-    score -= 80;
+    score -= 220;
   }
 
   const refArtist = getNormalizedArtistKey(reference);
@@ -751,15 +801,15 @@ export function scoreTrackAgainstContext(
 
   if (refArtist && candArtistKey) {
     if (candArtistKey === refArtist) {
-      score += ctx?.sessionPlayedArtists?.has(candArtistKey) ? 10 : 28;
+      score += ctx?.sessionPlayedArtists?.has(candArtistKey) ? 12 : 34;
     } else if (candArtistKey.includes(refArtist) || refArtist.includes(candArtistKey)) {
-      score += 18;
+      score += 22;
     }
   }
 
   if (anchor && anchor.id !== reference.id && anchorArtist && candArtistKey) {
     if (candArtistKey === anchorArtist || candArtistKey.includes(anchorArtist)) {
-      score += 14;
+      score += 18;
     }
   }
 
@@ -784,12 +834,12 @@ export function scoreTrackAgainstContext(
   let vibeMatches = 0;
   for (const v of refVibes) {
     if (candVibes.has(v)) {
-      score += 24;
+      score += 26;
       vibeMatches += 1;
     }
   }
   if (refVibes.size > 0 && vibeMatches === 0 && candVibes.size > 0) {
-    score -= 42;
+    score -= 55;
   }
 
   const candTitle = (candidate.title || '').toLowerCase();
@@ -814,7 +864,7 @@ function spotifyStyleShuffleIds(
   sessionPlayedArtists?: ReadonlySet<string>,
   failedStreamIds?: ReadonlySet<string>
 ): string[] {
-  const knownIds = ids.filter((id) => Boolean(tracksById[id]));
+  const knownIds = ids.filter((id) => Boolean(tracksById[id]) && !isJunkCompilationTrack(tracksById[id]));
   const unknownIds = ids.filter((id) => !tracksById[id]);
 
   const healthyKnownIds = knownIds.filter((id) => !failedStreamIds?.has(id));
@@ -867,9 +917,7 @@ function spotifyStyleShuffleIds(
 
     const topCutoff = Math.max(1, Math.ceil(ranked.length * 0.5));
     const topTier = gentleSwapShuffle(ranked.slice(0, topCutoff));
-    const midTier = gentleSwapShuffle(
-      ranked.slice(topCutoff, Math.ceil(ranked.length * 0.85))
-    );
+    const midTier = gentleSwapShuffle(ranked.slice(topCutoff, Math.ceil(ranked.length * 0.85)));
     const tailTier = gentleSwapShuffle(ranked.slice(Math.ceil(ranked.length * 0.85)));
 
     return [...topTier, ...midTier, ...tailTier].map((t) => t.id);
@@ -963,7 +1011,9 @@ export function App() {
     const loaded = loadSavedOnlineTracks();
     const cleaned: Record<string, Track> = {};
     for (const [id, tr] of Object.entries(loaded)) {
-      cleaned[id] = sanitizeTrack(tr);
+      if (!isJunkCompilationTrack(tr)) {
+        cleaned[id] = sanitizeTrack(tr);
+      }
     }
     return cleaned;
   });
@@ -1014,9 +1064,7 @@ export function App() {
   const [sleepAfterTrack, setSleepAfterTrack] = useState(false);
   const [sleepRemainingSec, setSleepRemainingSec] = useState<number | null>(null);
   const [sleepModalOpen, setSleepModalOpen] = useState(false);
-
   const [searchHistory, setSearchHistory] = useState<SearchHistoryItem[]>(() => loadSearchHistory());
-
   const [navHistory, setNavHistory] = useState<NavTab[]>([]);
   const subViewBackRef = useRef<(() => boolean) | null>(null);
 
@@ -1079,7 +1127,9 @@ export function App() {
   const tracksById = useMemo(() => {
     const map: Record<string, Track> = {};
     for (const [id, t] of Object.entries(onlineTracksMap)) {
-      map[id] = sanitizeTrack(t);
+      if (!isJunkCompilationTrack(t)) {
+        map[id] = sanitizeTrack(t);
+      }
     }
     for (const t of tracks) {
       map[t.id] = sanitizeTrack(t);
@@ -1137,7 +1187,9 @@ export function App() {
   const mergeOnlineIntoStateRef = useCallback((entries: Record<string, Track>) => {
     const cleanedEntries: Record<string, Track> = {};
     for (const [k, v] of Object.entries(entries)) {
-      cleanedEntries[k] = sanitizeTrack(v);
+      if (!isJunkCompilationTrack(v)) {
+        cleanedEntries[k] = sanitizeTrack(v);
+      }
     }
     const offlineOverrides: Record<string, Track> = {};
     for (const lt of stateRef.current.tracks) {
@@ -1176,7 +1228,7 @@ export function App() {
     const queueTracks: Record<string, Track> = {};
     for (const id of q.slice(0, 60)) {
       const t = map[id];
-      if (t && !t.isBuiltIn) {
+      if (t && !t.isBuiltIn && !isJunkCompilationTrack(t)) {
         queueTracks[id] = t;
       }
     }
@@ -1286,9 +1338,7 @@ export function App() {
           loadPlaylists(),
           loadFolders(),
         ]);
-      } catch {
-        // IndexedDB unavailable fallback
-      }
+      } catch {}
 
       if (!mounted) return;
       const userImported = imported.filter((t) => !t.isBuiltIn).map(sanitizeTrack);
@@ -1303,7 +1353,9 @@ export function App() {
       };
       const restoredOnlineTracks: Record<string, Track> = {};
       for (const [k, v] of Object.entries(rawOnline)) {
-        restoredOnlineTracks[k] = sanitizeTrack(v);
+        if (!isJunkCompilationTrack(v)) {
+          restoredOnlineTracks[k] = sanitizeTrack(v);
+        }
       }
       if (Object.keys(restoredOnlineTracks).length > 0) {
         setOnlineTracksMap((prev) => ({ ...restoredOnlineTracks, ...prev }));
@@ -1475,6 +1527,7 @@ export function App() {
 
     const baseCandidates = allTracks.filter(
       (t) =>
+        !isJunkCompilationTrack(t) &&
         !banned.includes(t.id) &&
         !excludeIds.includes(t.id) &&
         !failedStreamTrackIdsRef.current.has(t.id) &&
@@ -1495,7 +1548,7 @@ export function App() {
       const st = stats[t.id];
       let score = Math.random() * (6 + discoveryRatio * 6);
       if (anchor && !isCompatibleWithSessionAnchor(anchor, t)) {
-        score -= 80;
+        score -= 250;
       }
       const famWeight = 1.2 - discoveryRatio * 0.6;
       if (favs.includes(t.id)) score += 22 * famWeight;
@@ -1551,7 +1604,9 @@ export function App() {
 
       const isAllowed = (rawCandidate: Track, strictAnchor = true): Track | null => {
         if (!rawCandidate || !rawCandidate.id || !rawCandidate.title) return null;
+        if (isJunkCompilationTrack(rawCandidate)) return null;
         const candidate = sanitizeTrack(rawCandidate);
+        if (isJunkCompilationTrack(candidate)) return null;
         if (failedStreamTrackIdsRef.current.has(candidate.id)) return null;
         if (excludeIds.has(candidate.id) || banned.includes(candidate.id)) return null;
         if (sessionPlayedIdsRef.current.has(candidate.id)) return null;
@@ -1608,7 +1663,7 @@ export function App() {
           addUnique(item, artistPool, true);
         } else if (matchesAnchorArtist && !sessionPlayedArtistsRef.current.has(itemArtist)) {
           addUnique(item, artistPool, true);
-        } else if (scoreTrackAgainstContext(anchor, activeTrack, item, ctxOpts) >= 12) {
+        } else if (scoreTrackAgainstContext(anchor, activeTrack, item, ctxOpts) >= 16) {
           addUnique(item, relatedPool, true);
         }
       }
@@ -1626,19 +1681,19 @@ export function App() {
 
       const q1 =
         !anchor.isBuiltIn && seedArtistForMix
-          ? `${seedArtistForMix} ${anchor.title} ${langPrefix} ${vibeLabel} mix`.trim()
+          ? `${seedArtistForMix} ${anchor.title} ${langPrefix} ${vibeLabel} song`.trim()
           : '';
       const q2 =
         !anchor.isBuiltIn && seedArtistForMix
-          ? `${langPrefix} ${vibeLabel} ${seedArtistForMix} similar artists mix`.trim()
+          ? `${langPrefix} ${vibeLabel} ${seedArtistForMix} similar artist song`.trim()
           : '';
       const q3 =
         !activeTrack.isBuiltIn &&
         activeArtist &&
         activeArtist.toLowerCase() !== seedArtistForMix.toLowerCase()
-          ? `${activeArtist} ${activeTrack.title} ${langPrefix} mix`.trim()
+          ? `${activeArtist} ${activeTrack.title} ${langPrefix} song`.trim()
           : seedArtistForMix
-          ? `${langPrefix} ${seedArtistForMix} ${vibeLabel} songs`.trim()
+          ? `${langPrefix} ${seedArtistForMix} ${vibeLabel} official audio`.trim()
           : '';
 
       const [resArtist, resVibe, resArtistBroad, resRecs] = await Promise.allSettled([
@@ -1669,10 +1724,11 @@ export function App() {
 
       if (signal?.aborted) return [];
 
-      const consume = (list: Track[], strictAnchor = true) => {
+      const consume = (list: Track[]) => {
         for (const rawCand of list) {
+          if (isJunkCompilationTrack(rawCand)) continue;
           const cand = sanitizeTrack(rawCand);
-          if (strictAnchor && !isCompatibleWithSessionAnchor(anchor, cand)) continue;
+          if (!isCompatibleWithSessionAnchor(anchor, cand)) continue;
           const cArtist = getNormalizedArtistKey(cand);
           if (
             activeArtistLower &&
@@ -1681,17 +1737,17 @@ export function App() {
               cArtist.includes(activeArtistLower) ||
               activeArtistLower.includes(cArtist))
           ) {
-            addUnique(cand, artistPool, strictAnchor);
+            addUnique(cand, artistPool, true);
           } else {
-            addUnique(cand, relatedPool, strictAnchor);
+            addUnique(cand, relatedPool, true);
           }
         }
       };
 
-      if (resArtist.status === 'fulfilled') consume(resArtist.value, true);
-      if (resArtistBroad.status === 'fulfilled') consume(resArtistBroad.value, true);
-      if (resVibe.status === 'fulfilled') consume(resVibe.value, true);
-      if (resRecs.status === 'fulfilled') consume(resRecs.value, true);
+      if (resArtist.status === 'fulfilled') consume(resArtist.value);
+      if (resArtistBroad.status === 'fulfilled') consume(resArtistBroad.value);
+      if (resVibe.status === 'fulfilled') consume(resVibe.value);
+      if (resRecs.status === 'fulfilled') consume(resRecs.value);
 
       const rankedArtist = [...artistPool].sort(
         (a, b) =>
@@ -1716,40 +1772,22 @@ export function App() {
         }
       }
 
-      if (blended.length < Math.min(4, limit)) {
-        const allFetched = [
-          ...(resArtist.status === 'fulfilled' ? resArtist.value : []),
-          ...(resArtistBroad.status === 'fulfilled' ? resArtistBroad.value : []),
-          ...(resVibe.status === 'fulfilled' ? resVibe.value : []),
-          ...(resRecs.status === 'fulfilled' ? resRecs.value : []),
-          ...localTracks,
-        ];
-        for (const t of allFetched) {
-          if (blended.length >= limit) break;
-          const safe = isAllowed(t, true);
-          if (safe && !seenIds.has(safe.id)) {
-            seenIds.add(safe.id);
-            blended.push(safe);
-          }
-        }
-      }
-
       return blended.slice(0, limit);
     },
     []
   );
 
   const playAtQueueIndex = useCallback(
-    async (
-      idx: number,
-      useCrossfade = false,
-      seekAfterLoad?: number,
-      retryCount = 0
-    ) => {
+    async (idx: number, useCrossfade = false, seekAfterLoad?: number, retryCount = 0) => {
       const { queueIds: q, tracksById: map, settings: cfg } = stateRef.current;
       if (idx < 0 || idx >= q.length) return;
       const rawTrack = map[q[idx]];
-      if (!rawTrack) return;
+      if (!rawTrack || isJunkCompilationTrack(rawTrack)) {
+        if (retryCount < 6 && idx + 1 < q.length) {
+          void playAtQueueIndex(idx + 1, false, undefined, retryCount + 1);
+        }
+        return;
+      }
       const track = sanitizeTrack(rawTrack);
 
       if (!sessionAnchorTrackRef.current) {
@@ -2042,7 +2080,8 @@ export function App() {
 
       while (
         nextIdx < workingQueue.length &&
-        failedStreamTrackIdsRef.current.has(workingQueue[nextIdx]) &&
+        (failedStreamTrackIdsRef.current.has(workingQueue[nextIdx]) ||
+          (map[workingQueue[nextIdx]] && isJunkCompilationTrack(map[workingQueue[nextIdx]]))) &&
         nextIdx !== idx
       ) {
         nextIdx += 1;
@@ -2081,7 +2120,7 @@ export function App() {
             .then((recs) => {
               const compatibleRecs = anchor
                 ? recs.filter((r) => isCompatibleWithSessionAnchor(anchor, r))
-                : recs;
+                : recs.filter((r) => !isJunkCompilationTrack(r));
               if (compatibleRecs.length > 0) {
                 const smartRecs = compatibleRecs.map((r) =>
                   sanitizeTrack({ ...r, isSmartPick: true })
@@ -2467,6 +2506,7 @@ export function App() {
           .filter(
             (id) =>
               !map[id]?.isSmartPick &&
+              !isJunkCompilationTrack(map[id]) &&
               !banned.includes(id) &&
               !failedStreamTrackIdsRef.current.has(id)
           );
@@ -2517,6 +2557,7 @@ export function App() {
           .filter(
             (id) =>
               !stateRef.current.tracksById[id]?.isSmartPick &&
+              !isJunkCompilationTrack(stateRef.current.tracksById[id]) &&
               !latest.bannedIds.includes(id) &&
               !failedStreamTrackIdsRef.current.has(id)
           )
@@ -2547,11 +2588,16 @@ export function App() {
               isCompatibleWithSessionAnchor(anchor, stateRef.current.tracksById[id])
           );
 
-        const nextQ = [...latestHead, ...wovenTail];
+        const nextQ =
+          latestHead.length + wovenTail.length > 0
+            ? [...latestHead, ...wovenTail]
+            : latest.queueIds.length > 0
+            ? latest.queueIds
+            : [activeTrack.id];
         stateRef.current.queueIds = nextQ;
-        stateRef.current.currentIndex = latestIdx;
+        stateRef.current.currentIndex = Math.max(0, Math.min(nextQ.length - 1, latestIdx));
         setQueueIds(nextQ);
-        setCurrentIndex(latestIdx);
+        setCurrentIndex(stateRef.current.currentIndex);
       } catch (error) {
         if (!controller.signal.aborted) {
           console.warn('Could not load Smart Shuffle recommendations', error);
@@ -2638,6 +2684,10 @@ export function App() {
 
   const handlePlayOnlineTrack = useCallback(
     (rawTrack: Track, contextTracks?: Track[], mode?: PlayOnlineMode) => {
+      if (isJunkCompilationTrack(rawTrack)) {
+        showToast('Skipped compilation/mix track');
+        return;
+      }
       const track = sanitizeTrack(rawTrack);
       setFlowActive(false);
       playlistModeRef.current = false;
@@ -2651,7 +2701,7 @@ export function App() {
 
       const batch =
         contextTracks && contextTracks.length > 0
-          ? contextTracks.map(sanitizeTrack)
+          ? contextTracks.filter((t) => !isJunkCompilationTrack(t)).map(sanitizeTrack)
           : [track];
       const newMapEntries: Record<string, Track> = { [track.id]: track };
       for (const t of batch) newMapEntries[t.id] = t;
@@ -2677,10 +2727,7 @@ export function App() {
       const compatibleBatchIds = batch
         .filter((t) => t.id !== track.id && isCompatibleWithSessionAnchor(track, t))
         .map((t) => t.id);
-      const rawRest =
-        compatibleBatchIds.length > 0
-          ? compatibleBatchIds
-          : batch.filter((t) => t.id !== track.id).map((t) => t.id);
+      const rawRest = compatibleBatchIds;
       const cappedRest = resolvedMode === 'artist' ? rawRest.slice(0, 14) : rawRest;
       const orderedRest = shuffleEnabled
         ? spotifyStyleShuffleIds(
@@ -2696,18 +2743,7 @@ export function App() {
           )
         : cappedRest;
 
-      const fallbackIds =
-        contextTracks && contextTracks.length > 0
-          ? []
-          : queueIds.filter(
-              (id) =>
-                id !== track.id &&
-                !orderedRest.includes(id) &&
-                Boolean(stateRef.current.tracksById[id]) &&
-                isCompatibleWithSessionAnchor(track, stateRef.current.tracksById[id])
-            );
-
-      const nextQ = [track.id, ...orderedRest, ...fallbackIds];
+      const nextQ = [track.id, ...orderedRest];
       stateRef.current.queueIds = nextQ;
       setQueueIds(nextQ);
       void playAtQueueIndex(0, false);
@@ -2722,8 +2758,8 @@ export function App() {
       extendSmartQueueForTrack,
       mergeOnlineIntoStateRef,
       playAtQueueIndex,
-      queueIds,
       resetCurrentSessionMemory,
+      showToast,
       weaveSmartShuffleForTrack,
     ]
   );
@@ -2747,28 +2783,28 @@ export function App() {
 
   const handleShuffleOnlineTracks = useCallback(
     (rawList: Track[], preferredAnchor?: Track | null) => {
-      if (rawList.length === 0) return;
-      const list = rawList.map(sanitizeTrack);
+      const cleanList = rawList.filter((t) => !isJunkCompilationTrack(t)).map(sanitizeTrack);
+      if (cleanList.length === 0) return;
       setFlowActive(false);
       playlistModeRef.current = false;
       unshuffledQueueRef.current = null;
       smartSeedKeyRef.current = null;
 
       const newMapEntries: Record<string, Track> = {};
-      for (const t of list) newMapEntries[t.id] = t;
+      for (const t of cleanList) newMapEntries[t.id] = t;
       setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
       mergeOnlineIntoStateRef(newMapEntries);
 
-      const safePreferred = preferredAnchor ? sanitizeTrack(preferredAnchor) : null;
-      const resolvedAnchor =
-        safePreferred ??
-        list.find((t) => detectTrackLanguageBucket(t) === 'english') ??
-        list[0];
+      const safePreferred =
+        preferredAnchor && !isJunkCompilationTrack(preferredAnchor)
+          ? sanitizeTrack(preferredAnchor)
+          : null;
+      const resolvedAnchor = safePreferred ?? cleanList[0];
 
       const compatibleList = resolvedAnchor
-        ? list.filter((t) => isCompatibleWithSessionAnchor(resolvedAnchor, t))
-        : list;
-      const poolToShuffle = compatibleList.length > 0 ? compatibleList : list;
+        ? cleanList.filter((t) => isCompatibleWithSessionAnchor(resolvedAnchor, t))
+        : cleanList;
+      const poolToShuffle = compatibleList.length > 0 ? compatibleList : [resolvedAnchor];
 
       const shuffledIds = spotifyStyleShuffleIds(
         poolToShuffle.map((t) => t.id),
@@ -2782,7 +2818,7 @@ export function App() {
         failedStreamTrackIdsRef.current
       );
 
-      const seedTrack = newMapEntries[shuffledIds[0]] ?? resolvedAnchor ?? list[0];
+      const seedTrack = newMapEntries[shuffledIds[0]] ?? resolvedAnchor;
       sessionAnchorTrackRef.current = seedTrack;
       resetCurrentSessionMemory(seedTrack);
 
@@ -3015,7 +3051,7 @@ export function App() {
       const seen = new Set<string>();
       const validIds: string[] = [];
       for (const id of trackIds) {
-        if (!seen.has(id) && map[id]) {
+        if (!seen.has(id) && map[id] && !isJunkCompilationTrack(map[id])) {
           seen.add(id);
           validIds.push(id);
         }
@@ -3648,6 +3684,7 @@ export function App() {
   );
 
   const recordSearchHistory = useCallback((rawTrack: Track) => {
+    if (isJunkCompilationTrack(rawTrack)) return;
     const track = sanitizeTrack(rawTrack);
     setSearchHistory((prev) => {
       const entry: SearchHistoryItem = {
@@ -3921,9 +3958,7 @@ export function App() {
           showToast('Copied song info to clipboard');
           return;
         }
-      } catch {
-        // User cancelled or share unsupported
-      }
+      } catch {}
       showToast(shareText);
     },
     [showToast]
@@ -4042,9 +4077,7 @@ export function App() {
                 [saved.id]: saved,
               };
             }
-          } catch {
-            // Continue saving remaining songs
-          }
+          } catch {}
         }
         showToast(
           savedCount > 0
@@ -4264,9 +4297,7 @@ export function App() {
       if (!window.history.state?.srnApp) {
         window.history.pushState({ srnApp: true }, '', window.location.href);
       }
-    } catch {
-      // Ignore history API restrictions in embedded shells.
-    }
+    } catch {}
 
     let startX = 0;
     let startY = 0;
@@ -4288,9 +4319,7 @@ export function App() {
       handleGoBack();
       try {
         window.history.pushState({ srnApp: true }, '', window.location.href);
-      } catch {
-        // Keep Android/system back handling available even if history is restricted.
-      }
+      } catch {}
     };
 
     window.addEventListener('touchstart', onTouchStart, { passive: true });
@@ -4462,13 +4491,7 @@ export function App() {
       setProfileActionError(actionError);
       showToast(`Welcome to SRN, ${profile.name}!`);
     },
-    [
-      applyLocalProfileSettings,
-      profileEditorMode,
-      profileEditingProfile,
-      showToast,
-      userProfile,
-    ]
+    [applyLocalProfileSettings, profileEditorMode, profileEditingProfile, showToast, userProfile]
   );
 
   const handleNextTrack = useCallback(() => {
@@ -4681,9 +4704,7 @@ export function App() {
           artwork,
         });
         navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
-      } catch {
-        // Ignore MediaMetadata errors on unsupported browsers
-      }
+      } catch {}
     };
 
     const rawCover = currentTrack.coverUrl;
@@ -4769,9 +4790,7 @@ export function App() {
         playbackRate: settings.playbackRate || 1,
         position: Number.isFinite(pos) ? pos : 0,
       });
-    } catch {
-      // Ignore invalid position state on unsupported platforms
-    }
+    } catch {}
   }, [currentTrack?.id, duration, isPlaying, settings.playbackRate]);
 
   useEffect(() => {
@@ -4823,9 +4842,7 @@ export function App() {
     for (const [action, handler] of handlers) {
       try {
         navigator.mediaSession.setActionHandler(action, handler);
-      } catch {
-        // Ignore unsupported MediaSession action handlers
-      }
+      } catch {}
     }
   }, [advanceNext, handleExplicitPause, handleExplicitPlay, handlePrev, handleSeekTrack]);
 
@@ -5212,803 +5229,3 @@ export function App() {
                             <span className="block truncate text-xs font-extrabold">{profile.name}</span>
                             <span className="block truncate text-[9px] text-white/50">
                               {active ? 'Active profile' : profile.handle || 'Local profile'}
-                            </span>
-                          </span>
-                          {active && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-300" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openEditLocalProfile(profile)}
-                          className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-white/60 transition hover:bg-white/10 hover:text-white"
-                          aria-label={`Edit ${profile.name}`}
-                          title="Edit profile"
-                        >
-                          <Settings className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteLocalProfile(profile)}
-                          className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-white/50 transition hover:bg-rose-400/15 hover:text-rose-200"
-                          aria-label={`Delete ${profile.name}`}
-                          title="Delete local profile"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    );
-                  })}
-                  {savedProfiles.length === 0 && (
-                    <p className="rounded-2xl border border-dashed border-white/15 px-3 py-4 text-center text-[11px] text-white/55">
-                      Create a local profile to personalize SRN on this device.
-                    </p>
-                  )}
-                  {profileActionError && (
-                    <p role="alert" className="px-2 text-[10px] font-semibold text-rose-200">
-                      {profileActionError}
-                    </p>
-                  )}
-                </div>
-
-                <div className="space-y-0.5 border-t border-white/10 pt-1 text-xs font-semibold">
-                  <button
-                    onClick={() => {
-                      setAccountMenuOpen(false);
-                      setProfileDashboardOpen(true);
-                    }}
-                    className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
-                  >
-                    <User className="w-4 h-4 opacity-85" />
-                    <span>My Profile</span>
-                  </button>
-                  <button
-                    onClick={() => openEditLocalProfile(userProfile)}
-                    className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
-                  >
-                    <UserCheck className="w-4 h-4 opacity-85" />
-                    <span>Manage Pass &amp; Studio</span>
-                  </button>
-                  <button
-                    onClick={() => {
-                      setAccountMenuOpen(false);
-                      setSettingsOpen(true);
-                    }}
-                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
-                  >
-                    <span className="flex items-center gap-3">
-                      <Disc3 className="w-4 h-4 opacity-85" />
-                      <span>Music catalogue</span>
-                    </span>
-                    <span className="text-[11px] text-white/65 font-semibold">
-                      {catalogueMode === 'hires' ? 'Hi-Res' : 'Worldwide'}
-                    </span>
-                  </button>
-                  <button
-                    onClick={() => {
-                      setAccountMenuOpen(false);
-                      setDspDrawerOpen(true);
-                    }}
-                    className="w-full flex items-center justify-between gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
-                  >
-                    <span className="flex items-center gap-3">
-                      <Sliders className="w-4 h-4 opacity-85" />
-                      <span>Audio DSP &amp; 10-Band EQ</span>
-                    </span>
-                    {settings.singMode !== 'off' && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--ink-primary)]">
-                        SING
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    onClick={() => {
-                      setAccountMenuOpen(false);
-                      setSleepModalOpen(true);
-                    }}
-                    className="w-full flex items-center justify-between gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
-                  >
-                    <span className="flex items-center gap-3">
-                      <Moon className="w-4 h-4 opacity-85" />
-                      <span>Sleep Timer</span>
-                    </span>
-                    {(sleepRemainingSec !== null || sleepAfterTrack) && (
-                      <span className="text-[10px] font-mono text-[var(--ink-primary)]">
-                        {sleepAfterTrack
-                          ? '1 Track'
-                          : `${Math.floor((sleepRemainingSec ?? 0) / 60)}m`}
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    onClick={() => {
-                      setAccountMenuOpen(false);
-                      setSettingsOpen(true);
-                    }}
-                    className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
-                  >
-                    <Settings className="w-4 h-4 opacity-85" />
-                    <span>Settings</span>
-                  </button>
-                </div>
-              </>
-            ) : (
-              <div className="space-y-3 srn-fade-in">
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setAccountMenuView('main')}
-                    className="p-1.5 rounded-full hover:bg-white/10 transition"
-                    aria-label="Back to account menu"
-                  >
-                    <ArrowLeft className="w-4 h-4" />
-                  </button>
-                  <div className="text-[15px] font-extrabold">Catalogue</div>
-                </div>
-                <p className="text-[11px] text-white/60 leading-relaxed px-1">
-                  SRN applies your active music catalog routing live across Search &amp; Home.
-                </p>
-
-                <div className="space-y-2 pt-1">
-                  <button
-                    onClick={() => {
-                      setCatalogueMode('worldwide');
-                      try {
-                        localStorage.setItem('srn_catalogue_mode', 'worldwide');
-                      } catch {}
-                      updateSettings({ audioQuality: 'studio' });
-                      setAccountMenuView('main');
-                      showToast('Switched to Worldwide Music Catalogue');
-                    }}
-                    className={`w-full p-3 rounded-2xl text-left transition flex items-start justify-between gap-3 ${
-                      catalogueMode === 'worldwide'
-                        ? 'bg-white/[0.11] border border-white/25'
-                        : 'bg-white/[0.04] hover:bg-white/[0.08] border border-transparent'
-                    }`}
-                  >
-                    <div className="space-y-0.5">
-                      <div className="text-xs font-extrabold">Worldwide All Music</div>
-                      <div className="text-[11px] text-white/55 leading-snug">
-                        Full-length songs across worldwide music catalogs in every language.
-                      </div>
-                    </div>
-                    {catalogueMode === 'worldwide' && (
-                      <Check className="w-4 h-4 text-white shrink-0 mt-0.5" />
-                    )}
-                  </button>
-
-                  <button
-                    onClick={() => {
-                      setCatalogueMode('hires');
-                      try {
-                        localStorage.setItem('srn_catalogue_mode', 'hires');
-                      } catch {}
-                      updateSettings({ audioQuality: 'high' });
-                      setAccountMenuView('main');
-                      showToast('Prioritizing 320K Hi-Res Studio streams');
-                    }}
-                    className={`w-full p-3 rounded-2xl text-left transition flex items-start justify-between gap-3 ${
-                      catalogueMode === 'hires'
-                        ? 'bg-white/[0.11] border border-white/25'
-                        : 'bg-white/[0.04] hover:bg-white/[0.08] border border-transparent'
-                    }`}
-                  >
-                    <div className="space-y-0.5">
-                      <div className="text-xs font-extrabold">320K Hi-Res Direct</div>
-                      <div className="text-[11px] text-white/55 leading-snug">
-                        Uncolored 320kbps AAC direct CDN streams with Replay/Flow telemetry priority.
-                      </div>
-                    </div>
-                    {catalogueMode === 'hires' && (
-                      <Check className="w-4 h-4 text-white shrink-0 mt-0.5" />
-                    )}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      <main className="relative z-10 flex-1 min-w-0 px-3.5 sm:px-8 pt-4 lg:pt-6 pb-40 lg:pb-28">
-        <div key={activeTab} className="max-w-6xl mx-auto space-y-6 srn-tab-enter">
-          {activeTab === 'home' && (
-            <HomeView
-              tracks={tracks}
-              tracksById={tracksById}
-              recentIds={recentIds}
-              favoriteIds={favoriteIds}
-              bannedIds={bannedIds}
-              flowStats={flowStats}
-              flowActive={flowActive}
-              currentTrackId={currentTrack?.id ?? null}
-              isPlaying={isPlaying}
-              settings={settings}
-              onStartFlow={handleStartFlow}
-              onPlayTrack={handlePlayTrack}
-              onAddToQueue={handleAddToQueue}
-              onPlayOnlineTrack={handlePlayOnlineTrack}
-              onShuffleOnlineTracks={handleShuffleOnlineTracks}
-              onAddOnlineTrackToQueue={handleAddOnlineTrackToQueue}
-              onToggleLike={handleToggleLike}
-              onUnbanAll={handleUnbanAll}
-              onOpenCustomisation={handleOpenCustomisation}
-              onUpdateFlowTuner={handleUpdateFlowTuner}
-              onOpenSearch={handleOpenSearchTab}
-              registerBackHandler={registerSubViewBack}
-              onNotify={showToast}
-              onDownloadTrack={handleDownloadSong}
-              onOpenTrackMenu={setActionModalTrack}
-              userName={userProfile?.name}
-              favoriteArtists={settings.favoriteArtists}
-              followedArtists={followedArtists}
-              onToggleFollowArtist={handleToggleFollowArtist}
-            />
-          )}
-
-          {activeTab === 'ytmusic' && (
-            <Suspense
-              fallback={
-                <div className="py-16 text-center text-xs text-white/50">Loading Explore...</div>
-              }
-            >
-              <YtMusicView
-                currentTrackId={currentTrack?.id ?? null}
-                favoriteIds={favoriteIds}
-                followedArtists={followedArtists}
-                settings={settings}
-                onPlayOnlineTrack={handlePlayOnlineTrack}
-                onShuffleOnlineTracks={handleShuffleOnlineTracks}
-                onAddOnlineTrackToQueue={handleAddOnlineTrackToQueue}
-                onToggleLike={handleToggleLike}
-                onToggleFollowArtist={handleToggleFollowArtist}
-                onOpenTrackMenu={setActionModalTrack}
-                registerBackHandler={registerSubViewBack}
-              />
-            </Suspense>
-          )}
-
-          {activeTab === 'search' && (
-            <Suspense
-              fallback={
-                <div className="py-16 text-center text-xs text-white/50">Loading Search...</div>
-              }
-            >
-              <SearchView
-                tracks={tracks}
-                tracksById={tracksById}
-                flowStats={flowStats}
-                playlists={playlists}
-                followedArtists={followedArtists}
-                settings={settings}
-                searchHistory={searchHistory}
-                onPlayTrack={(id, seekTo) => {
-                  const t = tracksById[id];
-                  if (t) recordSearchHistory(t);
-                  handlePlayTrack(id, seekTo);
-                }}
-                onAddToQueue={handleAddToQueue}
-                onPlayOnlineTrack={(track, ctx, mode) => {
-                  recordSearchHistory(track);
-                  handlePlayOnlineTrack(track, ctx, mode);
-                }}
-                onShuffleOnlineTracks={handleShuffleOnlineTracks}
-                onAddOnlineTrackToQueue={handleAddOnlineTrackToQueue}
-                onAddTrackToPlaylist={handleAddTrackToPlaylist}
-                onAddOnlineTrackToPlaylist={handleAddOnlineTrackToPlaylist}
-                onCreatePlaylist={handleCreatePlaylist}
-                onToggleFollowArtist={handleToggleFollowArtist}
-                onOpenTrackMenu={setActionModalTrack}
-                onDownloadTrack={handleDownloadSong}
-                onRemoveSearchHistory={handleRemoveSearchHistory}
-                onClearSearchHistory={handleClearSearchHistory}
-                registerBackHandler={registerSubViewBack}
-                onBackToHome={() => navigateTab('home')}
-              />
-            </Suspense>
-          )}
-
-          {activeTab === 'library' && (
-            <Suspense
-              fallback={
-                <div className="py-16 text-center text-xs text-white/50">Loading Library...</div>
-              }
-            >
-              <LibraryView
-                tracks={tracks}
-                tracksById={tracksById}
-                playlists={playlists}
-                folders={folders}
-                favoriteIds={favoriteIds}
-                followedArtists={followedArtists}
-                currentTrackId={currentTrack?.id ?? null}
-                settings={settings}
-                isImporting={isImporting}
-                onImportFiles={handleImportFiles}
-                onPlayTrackList={handlePlayTrackList}
-                onAddToQueue={handleAddToQueue}
-                onToggleLike={handleToggleLike}
-                onToggleFollowArtist={handleToggleFollowArtist}
-                onPlayFollowedArtist={handlePlayFollowedArtist}
-                onDeleteImportedTrack={handleDeleteImportedTrack}
-                onCreatePlaylist={handleCreatePlaylist}
-                onRenamePlaylist={handleRenamePlaylist}
-                onDeletePlaylist={handleDeletePlaylist}
-                onAddTrackToPlaylist={handleAddTrackToPlaylist}
-                onRemoveTrackFromPlaylist={handleRemoveTrackFromPlaylist}
-                onCreateFolder={handleCreateFolder}
-                onDeleteFolder={handleDeleteFolder}
-                onAddTrackToFolder={handleAddTrackToFolder}
-                onSaveListOffline={handleSaveListOffline}
-                batchOfflineBusy={batchOfflineBusy}
-                registerBackHandler={registerSubViewBack}
-              />
-            </Suspense>
-          )}
-
-          {activeTab === 'classipod' && (
-            <Suspense
-              fallback={
-                <div className="py-16 text-center text-xs text-white/50">Loading ClassiPod...</div>
-              }
-            >
-              <ClassipodView
-                tracks={tracks}
-                playlists={playlists}
-                favoriteIds={favoriteIds}
-                currentTrack={currentTrack}
-                isPlaying={isPlaying}
-                currentTime={currentTime}
-                duration={duration}
-                settings={settings}
-                onPlayTrackList={handlePlayTrackList}
-                onStartFlow={handleStartFlow}
-                onTogglePlay={handleTogglePlay}
-                onPrev={handlePrev}
-                onNext={() => advanceNext(settings.automixEnabled, true)}
-                onSeek={handleSeekTrack}
-                onUpdateSettings={updateSettings}
-              />
-            </Suspense>
-          )}
-        </div>
-      </main>
-
-      <MiniPlayer
-        track={currentTrack}
-        isPlaying={isPlaying}
-        isBuffering={isBuffering}
-        currentTime={currentTime}
-        duration={duration}
-        isLiked={currentTrack ? favoriteIds.includes(currentTrack.id) : false}
-        settings={settings}
-        onTogglePlay={handleTogglePlay}
-        onPrev={handlePrev}
-        onNext={handleNextTrack}
-        onToggleLike={handleToggleLike}
-        onExpand={handleExpandNowPlaying}
-        onToggleQueue={handleToggleQueueDrawer}
-        onCycleSing={handleCycleSing}
-        onToggleShuffle={handleToggleShuffle}
-      />
-
-      <div className="lg:hidden fixed bottom-0 left-3 right-3 z-30 pb-[max(0.6rem,env(safe-area-inset-bottom))] srn-gpu">
-        <nav
-          className="grid h-[52px] w-full grid-cols-4 items-center gap-0.5 rounded-full border border-white/10 bg-gradient-to-b from-zinc-800/95 to-zinc-950/95 px-1.5 shadow-2xl backdrop-blur-xl"
-          aria-label="Mobile Navigation"
-        >
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => navigateTab(item.id)}
-                aria-current={active ? 'page' : undefined}
-                className={`h-[44px] min-w-0 rounded-full flex flex-col items-center justify-center gap-0.5 text-[9px] font-semibold transition active:scale-95 ${
-                  active ? 'text-white' : 'text-white/55 hover:text-white/90'
-                }`}
-              >
-                <Icon className={`h-[15px] w-[15px] ${active ? 'stroke-[2.2]' : 'stroke-[1.7]'}`} />
-                <span className="max-w-full truncate">{item.shortLabel}</span>
-              </button>
-            );
-          })}
-        </nav>
-      </div>
-
-      <Suspense fallback={null}>
-        <NowPlayingOverlay
-          isOpen={nowPlayingOpen}
-          onClose={handleCloseNowPlaying}
-          track={currentTrack}
-          tracksById={tracksById}
-          queueIds={queueIds}
-          currentIndex={currentIndex}
-          flowActive={flowActive}
-          isPlaying={isPlaying}
-          isBuffering={isBuffering}
-          currentTime={currentTime}
-          duration={duration}
-          isLiked={currentTrack ? favoriteIds.includes(currentTrack.id) : false}
-          settings={settings}
-          onTogglePlay={handleTogglePlay}
-          onPrev={handlePrev}
-          onNext={handleNextTrack}
-          onSeek={handleSeekTrack}
-          onToggleLike={handleToggleLike}
-          onBanTrack={handleBanTrack}
-          onUpdateSettings={updateSettings}
-          onCycleSing={handleCycleSing}
-          onOpenDsp={handleOpenDspDrawer}
-          onOpenTelemetry={handleOpenTelemetryModal}
-          onAttachLrcFile={handleAttachLrcFile}
-          onPlayAtIndex={handlePlayAtIndex}
-          onReorderQueue={handleReorderQueue}
-          onRemoveAtIndex={handleRemoveQueueIndex}
-          onClearUpcoming={handleClearUpcoming}
-          onShuffleUpcoming={handleShuffleUpcoming}
-          onSaveQueue={handleSaveQueueAsPlaylist}
-          onDownloadUpcoming={handleDownloadUpcoming}
-          onToggleShuffle={handleToggleShuffle}
-          smartShuffleLoading={smartShuffleLoading}
-          onRefreshSmartShuffle={handleRefreshSmartShuffle}
-          onOpenSleepTimer={handleOpenSleepModal}
-          sleepTimerActive={sleepDeadlineMs !== null || sleepAfterTrack}
-          onShareTrack={handleShareTrack}
-          onStartRadio={handleStartSongRadio}
-          onDownloadTrack={handleDownloadSong}
-          onSaveOffline={handleSaveTrackOffline}
-          onRemoveOffline={handleRemoveOfflineTrack}
-          isSavingOffline={currentTrack ? Boolean(savingOfflineIds[currentTrack.id]) : false}
-          autoplaySimilar={settings.autoplaySimilar}
-          onToggleAutoplaySimilar={() =>
-            updateSettings({ autoplaySimilar: !settings.autoplaySimilar })
-          }
-          onNotify={showToast}
-          lyricsLoading={lyricsLoading}
-          onRetryFetchLyrics={handleRetryFetchLyrics}
-        />
-      </Suspense>
-
-      {profileModalOpen && (
-        <Suspense fallback={null}>
-          <WelcomeLoginPage
-            key={`${profileEditorMode}:${
-              profileEditingProfile?.id ?? profileEditingProfile?.name ?? 'new'
-            }`}
-            initialProfile={profileEditingProfile}
-            initialName={profileEditingProfile?.name ?? ''}
-            initialAccent={profileEditingProfile?.accentColor ?? settings.manualInk.accent}
-            initialGlassStyle={profileEditingProfile?.glassStyle ?? settings.glassStyle}
-            initialAudioQuality={profileEditingProfile?.audioQuality ?? settings.audioQuality}
-            initialDataMode={profileEditingProfile?.dataNetworkMode ?? settings.dataNetworkMode}
-            initialInkMode={profileEditingProfile?.inkMode ?? settings.inkMode}
-            initialFavoriteArtists={
-              profileEditingProfile?.favoriteArtists ?? settings.favoriteArtists
-            }
-            previewTrack={currentTrack}
-            profileMode={profileEditorMode}
-            required={profileSetupRequired}
-            onComplete={handleSaveUserProfile}
-            onCancel={
-              profileSetupRequired
-                ? undefined
-                : () => {
-                    setProfileModalOpen(false);
-                    setProfileEditingProfile(null);
-                  }
-            }
-          />
-        </Suspense>
-      )}
-
-      {queueDrawerOpen && (
-        <div
-          className="fixed inset-0 z-40 flex justify-end bg-black/50 backdrop-blur-sm"
-          onClick={() => setQueueDrawerOpen(false)}
-        >
-          <div
-            className={`w-full max-w-md h-full border-l p-5 backdrop-blur-2xl shadow-2xl srn-drawer-right ${
-              isLight
-                ? 'bg-white/95 text-zinc-900 border-zinc-200'
-                : 'bg-zinc-950/95 text-white border-white/15'
-            }`}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <Suspense fallback={null}>
-              <QueuePanel
-                tracksById={tracksById}
-                queueIds={queueIds}
-                currentIndex={currentIndex}
-                flowActive={flowActive}
-                smartShuffleEnabled={settings.shuffleEnabled && settings.smartShuffleEnabled}
-                smartShuffleLoading={smartShuffleLoading}
-                autoplaySimilar={settings.autoplaySimilar}
-                onToggleAutoplaySimilar={() =>
-                  updateSettings({ autoplaySimilar: !settings.autoplaySimilar })
-                }
-                onRefreshSmartShuffle={() => {
-                  if (currentTrack) void weaveSmartShuffleForTrack(currentTrack, true);
-                }}
-                onPlayAtIndex={(idx) => void playAtQueueIndex(idx, false)}
-                onReorderQueue={handleReorderQueue}
-                onRemoveAtIndex={handleRemoveQueueIndex}
-                onClearUpcoming={handleClearUpcoming}
-                onShuffleUpcoming={handleShuffleUpcoming}
-                onSaveQueue={handleSaveQueueAsPlaylist}
-                onDownloadUpcoming={handleDownloadUpcoming}
-                onClose={() => setQueueDrawerOpen(false)}
-                isLight={isLight}
-              />
-            </Suspense>
-          </div>
-        </div>
-      )}
-
-      <Suspense fallback={null}>
-        <AudioPipelineDrawer
-          isOpen={dspDrawerOpen}
-          onClose={() => setDspDrawerOpen(false)}
-          settings={settings}
-          isPlaying={isPlaying}
-          onUpdateSettings={updateSettings}
-          onOpenTelemetry={() => setTelemetryOpen(true)}
-          onTestCrossfadeNow={() => advanceNext(true, true)}
-          hasNextTrack={hasNextTrack}
-        />
-      </Suspense>
-
-      <Suspense fallback={null}>
-        <CustomisationDrawer
-          isOpen={customDrawerOpen}
-          onClose={() => setCustomDrawerOpen(false)}
-          settings={settings}
-          autoInkPalette={autoInkPalette}
-          onUpdateSettings={updateSettings}
-          onExportBackup={handleExportBackup}
-          onImportBackup={handleImportBackup}
-        />
-      </Suspense>
-
-      <Suspense fallback={null}>
-        <SettingsPage
-          isOpen={settingsOpen}
-          settings={settings}
-          userName={userProfile?.name}
-          offlineCount={offlineCachedTracks.length}
-          offlineBytes={offlineStorageBytes}
-          onClose={() => setSettingsOpen(false)}
-          onOpenProfile={() => {
-            setSettingsOpen(false);
-            setProfileDashboardOpen(true);
-          }}
-          onOpenPassStudio={() => {
-            setSettingsOpen(false);
-            openEditLocalProfile(userProfile);
-          }}
-          onOpenPlaybackDsp={() => {
-            setSettingsOpen(false);
-            setDspDrawerOpen(true);
-          }}
-          onOpenAppearance={() => {
-            setSettingsOpen(false);
-            setCustomDrawerOpen(true);
-          }}
-          onOpenSleepTimer={() => {
-            setSettingsOpen(false);
-            setSleepModalOpen(true);
-          }}
-          onOpenTelemetry={() => {
-            setSettingsOpen(false);
-            setTelemetryOpen(true);
-          }}
-          onClearOfflineCache={handleClearOfflineCache}
-          onUpdateSettings={updateSettings}
-        />
-      </Suspense>
-
-      <Suspense fallback={null}>
-        <SleepTimerModal
-          isOpen={sleepModalOpen}
-          onClose={() => setSleepModalOpen(false)}
-          deadlineMs={sleepDeadlineMs}
-          remainingSeconds={sleepRemainingSec}
-          afterCurrentTrack={sleepAfterTrack}
-          onStartMinutes={(mins) => {
-            setSleepAfterTrack(false);
-            setSleepDeadlineMs(Date.now() + mins * 60_000);
-            showToast(`Sleep timer set for ${mins} minutes`);
-          }}
-          onStartAfterTrack={() => {
-            setSleepDeadlineMs(null);
-            setSleepAfterTrack(true);
-            showToast('Playback will pause after the current track ends');
-          }}
-          onCancel={() => {
-            setSleepDeadlineMs(null);
-            setSleepAfterTrack(false);
-            showToast('Sleep timer cancelled');
-          }}
-        />
-      </Suspense>
-
-      <Suspense fallback={null}>
-        <SignalTelemetryModal
-          isOpen={telemetryOpen}
-          onClose={() => setTelemetryOpen(false)}
-          currentTrack={currentTrack}
-          automixEnabled={settings.automixEnabled}
-          automixDuration={settings.automixDuration}
-        />
-      </Suspense>
-
-      <HiddenYtAudioEngine
-        ref={hiddenYtRef}
-        onTimeUpdate={(t, d) => {
-          if (!usingHiddenYtRef.current) return;
-          stateRef.current.currentTime = t;
-          setCurrentTime(t);
-          if (d > 0 && Number.isFinite(d)) setDuration(d);
-          const nowMsTick = Date.now();
-          if (nowMsTick - lastPlaybackSaveRef.current >= 3000) {
-            lastPlaybackSaveRef.current = nowMsTick;
-            persistCurrentPlaybackState(t);
-          }
-          if (nowMsTick - lastMediaPosSyncRef.current >= 5000 && d > 0 && Number.isFinite(d)) {
-            lastMediaPosSyncRef.current = nowMsTick;
-            const nativeBridge = (
-              window as unknown as {
-                SrnNative?: {
-                  updateMediaSession?: (
-                    title: string,
-                    artist: string,
-                    album: string,
-                    coverUrl: string,
-                    isPlaying: boolean,
-                    positionMs: number,
-                    durationMs: number,
-                    playbackRate: number
-                  ) => void;
-                };
-              }
-            ).SrnNative;
-            const activeTrack =
-              stateRef.current.currentIndex >= 0
-                ? stateRef.current.tracksById[stateRef.current.queueIds[stateRef.current.currentIndex]]
-                : undefined;
-            if (nativeBridge?.updateMediaSession && activeTrack) {
-              nativeBridge.updateMediaSession(
-                activeTrack.title,
-                activeTrack.artist,
-                activeTrack.album || 'SRN',
-                resolvedMediaArtworkRef.current || activeTrack.coverUrl || '',
-                stateRef.current.isPlaying,
-                Math.round(Math.max(0, t) * 1000),
-                Math.round(d * 1000),
-                stateRef.current.settings.playbackRate || 1
-              );
-            } else if (
-              'mediaSession' in navigator &&
-              typeof navigator.mediaSession.setPositionState === 'function'
-            ) {
-              try {
-                navigator.mediaSession.setPositionState({
-                  duration: d,
-                  playbackRate: stateRef.current.settings.playbackRate || 1,
-                  position: Math.max(0, Math.min(d, t)),
-                });
-              } catch {}
-            }
-          }
-        }}
-        onStateChange={(st) => {
-          if (!usingHiddenYtRef.current) return;
-          if (st === 'playing') {
-            setIsBuffering(false);
-            setIsPlaying(true);
-          } else if (st === 'paused') {
-            setIsBuffering(false);
-            setIsPlaying(false);
-          } else if (st === 'buffering') {
-            setIsBuffering(true);
-          }
-        }}
-        onEnded={() => {
-          if (!usingHiddenYtRef.current) return;
-          setIsBuffering(false);
-          advanceNext(false, false);
-        }}
-        onError={() => {
-          if (!usingHiddenYtRef.current) return;
-          setIsBuffering(false);
-          const { queueIds: q, currentIndex: idx } = stateRef.current;
-          const failedId = idx >= 0 ? q[idx] : undefined;
-          if (failedId) {
-            failedStreamTrackIdsRef.current.add(failedId);
-          }
-          if (idx >= 0 && idx + 1 < q.length) {
-            void playAtQueueIndex(idx + 1, false, undefined, 1);
-          } else {
-            setIsPlaying(false);
-          }
-        }}
-      />
-
-      <TrackActionModal
-        track={actionModalTrack}
-        playlists={playlists}
-        isLiked={actionModalTrack ? favoriteIds.includes(actionModalTrack.id) : false}
-        isArtistFollowed={
-          actionModalTrack
-            ? isArtistFollowed(
-                followedArtists,
-                extractPrimaryArtistName(actionModalTrack.artist)
-              )
-            : false
-        }
-        onClose={() => setActionModalTrack(null)}
-        onPlayNow={(t) => {
-          if (t.audioUrl.startsWith('http') || t.ytVideoId) {
-            handlePlayOnlineTrack(t);
-          } else {
-            handlePlayTrack(t.id);
-          }
-        }}
-        onPlayNext={handlePlayNextTrack}
-        onAddToQueue={(t) => {
-          if (t.audioUrl.startsWith('http') || t.ytVideoId) {
-            handleAddOnlineTrackToQueue(t);
-          } else {
-            handleAddToQueue(t.id);
-          }
-        }}
-        onToggleLike={handleToggleLike}
-        onToggleFollowArtist={handleToggleFollowArtist}
-        onStartRadio={handleStartSongRadio}
-        onAddToPlaylist={handleAddOnlineTrackToPlaylist}
-        onCreatePlaylistAndAdd={handleCreatePlaylistAndAddTrack}
-        onDownloadTrack={handleDownloadSong}
-        onSaveOffline={handleSaveTrackOffline}
-        onRemoveOffline={handleRemoveOfflineTrack}
-        isSavedOffline={
-          actionModalTrack
-            ? Boolean((tracksById[actionModalTrack.id] ?? actionModalTrack).cachedOffline)
-            : false
-        }
-        isSavingOffline={
-          actionModalTrack ? Boolean(savingOfflineIds[actionModalTrack.id]) : false
-        }
-      />
-
-      <Suspense fallback={null}>
-        <DownloadManagerModal
-          isOpen={downloadManagerOpen}
-          jobs={downloadJobs}
-          onClose={() => setDownloadManagerOpen(false)}
-          onClear={() => setDownloadJobs([])}
-          onCancel={handleCancelDownloadBatch}
-        />
-      </Suspense>
-
-      {(toastMessage || !isOnline) && (
-        <div className="fixed left-1/2 -translate-x-1/2 bottom-[calc(134px+env(safe-area-inset-bottom))] lg:bottom-[84px] z-50 pointer-events-none flex flex-col items-center gap-1.5 w-[min(92vw,380px)]">
-          {!isOnline && (
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/35 bg-zinc-950/90 px-3 py-1 text-[11px] font-semibold text-amber-200 shadow-lg backdrop-blur-xl">
-              <WifiOff className="w-3.5 h-3.5 shrink-0" />
-              <span>Offline mode · Cached &amp; local songs ready</span>
-            </div>
-          )}
-          {toastMessage && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="rounded-full border border-white/15 bg-zinc-950/92 px-4 py-2 text-center text-xs font-semibold text-white shadow-2xl backdrop-blur-xl srn-fade-in"
-            >
-              {toastMessage}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-export default App;
