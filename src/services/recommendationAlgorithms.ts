@@ -14,6 +14,20 @@ export interface BuildSpotifyShuffleQueueOptions {
   historyTracks?: Track[];
 }
 
+export interface VibeProfile {
+  moods: Set<string>;
+  genres: Set<string>;
+  language: string;
+  energy?: number;
+  tempo?: number;
+  danceability?: number;
+  acousticness?: number;
+  instrumentalness?: number;
+  isInstrumental: boolean;
+  isHighEnergyOrAggressive: boolean;
+  isLowEnergyOrSad: boolean;
+}
+
 const normalize = (value?: string) => (value ?? '').trim().toLocaleLowerCase();
 
 const primaryArtistName = (artist?: string) =>
@@ -119,6 +133,17 @@ function normalizedLanguage(track: Track): string {
   return '';
 }
 
+function clamp01(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  return Math.max(0, Math.min(1, value));
+}
+
+function validTempo(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  if (value < 40 || value > 240) return undefined;
+  return value;
+}
+
 function inferMoodsFromTrack(track: Track): Set<string> {
   const moods = new Set<string>();
   for (const m of track.moodTags ?? []) {
@@ -126,38 +151,135 @@ function inferMoodsFromTrack(track: Track): Set<string> {
     if (clean) moods.add(clean);
   }
   const haystack = `${track.title} ${track.album} ${track.genre} ${(track.genres ?? []).join(' ')}`.toLowerCase();
-  if (/\b(sad|heartbreak|bewafa|dard|broken|cry|pain|tanhai|judai|alone)\b/.test(haystack)) {
+
+  if (/\b(sad|heartbreak|bewafa|dard|broken|cry|pain|tanhai|judai|alone|emotional|tears|sorrow|melancholy)\b/.test(haystack)) {
     moods.add('sad');
+    moods.add('emotional');
   }
-  if (/\b(love|romantic|ishq|pyaar|pyar|dil|mohabbat|romance)\b/.test(haystack)) {
+  if (/\b(love|romantic|ishq|pyaar|pyar|dil|mohabbat|romance|soft|sweet)\b/.test(haystack)) {
     moods.add('romantic');
   }
-  if (/\b(hip[\s-]?hop|rap|gangsta|drill|trap|badmosh|mafia|jatt|gang)\b/.test(haystack)) {
+  if (/\b(happy|upbeat|feel good|joy|sunny|celebrate|vibe)\b/.test(haystack)) {
+    moods.add('happy');
+  }
+  if (/\b(hip[\s-]?hop|rap|gangsta|drill|trap|badmosh|mafia|jatt|gang|aggressive|hard|beast)\b/.test(haystack)) {
     moods.add('hip hop');
+    moods.add('energetic');
   }
-  if (/\b(party|dance|club|dj|bhangra|nach|disco|groove|banger)\b/.test(haystack)) {
+  if (/\b(party|dance|club|dj|bhangra|nach|disco|groove|banger|hype|energy)\b/.test(haystack)) {
     moods.add('party');
+    moods.add('energetic');
   }
-  if (/\b(lo-?fi|lofi|chill|acoustic|unplugged|slowed|reverb|ambient)\b/.test(haystack)) {
+  if (/\b(lo-?fi|lofi|chill|acoustic|unplugged|slowed|reverb|ambient|mellow|calm)\b/.test(haystack)) {
     moods.add('chill');
   }
-  if (/\b(workout|gym|pump|beast|power|cardio)\b/.test(haystack)) {
+  if (/\b(workout|gym|pump|power|cardio)\b/.test(haystack)) {
     moods.add('workout');
+    moods.add('energetic');
   }
   if (/\b(bhajan|aarti|chalisa|kirtan|sufi|gurbani|shabad|devotional|bhakti)\b/.test(haystack)) {
     moods.add('devotional');
   }
 
-  if (typeof track.energy === 'number' && Number.isFinite(track.energy)) {
-    if (track.energy >= 0.72) moods.add('party');
-    else if (track.energy <= 0.32) moods.add('chill');
+  const energy = clamp01(track.energy);
+  const tempo = validTempo(track.tempo);
+  if (energy !== undefined) {
+    if (energy >= 0.72) {
+      moods.add('energetic');
+      moods.add('party');
+    } else if (energy <= 0.35) {
+      moods.add('chill');
+    }
   }
-  if (typeof track.tempo === 'number' && Number.isFinite(track.tempo)) {
-    if (track.tempo >= 122) moods.add('party');
-    else if (track.tempo <= 82) moods.add('chill');
+  if (tempo !== undefined) {
+    if (tempo >= 122) moods.add('energetic');
+    else if (tempo <= 84) moods.add('chill');
   }
 
   return moods;
+}
+
+function stringSet(track: Track, field: 'genres' | 'moodTags'): Set<string> {
+  if (field === 'moodTags') {
+    return inferMoodsFromTrack(track);
+  }
+  const values = track.genres ?? (track.genre ? [track.genre] : []);
+  const genericGenres = new Set([
+    'online stream',
+    'worldwide',
+    'global stream',
+    'album',
+    'unknown',
+  ]);
+  return new Set(
+    values
+      .map(normalize)
+      .filter((value) => Boolean(value) && !genericGenres.has(value))
+  );
+}
+
+function buildVibeProfile(track: Track): VibeProfile {
+  const moods = inferMoodsFromTrack(track);
+  const genres = stringSet(track, 'genres');
+  const language = normalizedLanguage(track);
+  const anyTrack = track as Track & {
+    danceability?: unknown;
+    acousticness?: unknown;
+    instrumentalness?: unknown;
+  };
+  const energy = clamp01(track.energy);
+  const tempo = validTempo(track.tempo);
+  const danceability = clamp01(anyTrack.danceability);
+  const acousticness = clamp01(anyTrack.acousticness);
+  const instrumentalness = clamp01(anyTrack.instrumentalness);
+
+  const text = `${track.title} ${track.album} ${track.genre} ${(track.genres ?? []).join(' ')}`.toLowerCase();
+  const isInstrumental =
+    (instrumentalness !== undefined && instrumentalness >= 0.65) ||
+    /\b(instrumental|karaoke|lo-?fi|lofi|ambient)\b/.test(text);
+
+  const isHighEnergyOrAggressive =
+    moods.has('energetic') ||
+    moods.has('party') ||
+    moods.has('hip hop') ||
+    moods.has('workout') ||
+    (energy !== undefined && energy >= 0.72) ||
+    (tempo !== undefined && tempo >= 125) ||
+    /\b(aggressive|hard|drill|trap|banger|hype|beast)\b/.test(text);
+
+  const isLowEnergyOrSad =
+    moods.has('sad') ||
+    moods.has('emotional') ||
+    moods.has('chill') ||
+    (energy !== undefined && energy <= 0.38) ||
+    (tempo !== undefined && tempo <= 86) ||
+    /\b(sad|emotional|slowed|acoustic|unplugged|mellow|calm|lofi|lo-?fi)\b/.test(text);
+
+  return {
+    moods,
+    genres,
+    language,
+    energy,
+    tempo,
+    danceability,
+    acousticness,
+    instrumentalness,
+    isInstrumental,
+    isHighEnergyOrAggressive,
+    isLowEnergyOrSad,
+  };
+}
+
+function overlap(left: Set<string>, right: Set<string>): number {
+  if (left.size === 0 || right.size === 0) return 0;
+  let matches = 0;
+  for (const value of left) if (right.has(value)) matches++;
+  return matches / Math.max(left.size, right.size);
+}
+
+function normalizedProximity(a: number | undefined, b: number | undefined, maxDiff: number): number | undefined {
+  if (a === undefined || b === undefined || maxDiff <= 0) return undefined;
+  return Math.max(0, 1 - Math.abs(a - b) / maxDiff);
 }
 
 function shuffle<T>(values: T[], random: RandomSource): T[] {
@@ -234,7 +356,7 @@ export function smartShuffle(
     );
     const previousArtist = previous ? artistKey(previous) : '';
     const previousAlbum = previous ? albumKey(previous) : '';
-    const previousLang = previous ? normalizedLanguage(previous) : '';
+    const previousProfile = previous ? buildVibeProfile(previous) : undefined;
     const otherArtistAvailable = availableGroups.some(
       ([artist]) => artist !== previousArtist
     );
@@ -248,7 +370,7 @@ export function smartShuffle(
     for (const [artist, group] of artistCandidates) {
       const candidate = group[0];
       const candidateAlbum = albumKey(candidate);
-      const candidateLang = normalizedLanguage(candidate);
+      const candidateProfile = buildVibeProfile(candidate);
       const candidateFp = trackContentFingerprint(candidate);
       const targets = targetPositions.get(artist) ?? [];
       const targetIndex = (artistCounts.get(artist) ?? group.length) - group.length;
@@ -263,10 +385,21 @@ export function smartShuffle(
         previousAlbum === candidateAlbum
           ? 1_000
           : 0;
-      const langClashPenalty =
-        previousLang && candidateLang && previousLang !== candidateLang
-          ? uniqueTracks.length * 0.75
-          : 0;
+
+      let vibeClashPenalty = 0;
+      if (previousProfile) {
+        if (
+          (previousProfile.isLowEnergyOrSad && candidateProfile.isHighEnergyOrAggressive) ||
+          (previousProfile.isHighEnergyOrAggressive && candidateProfile.isLowEnergyOrSad)
+        ) {
+          vibeClashPenalty += uniqueTracks.length * 0.9;
+        }
+        const moodSim = overlap(previousProfile.moods, candidateProfile.moods);
+        if (previousProfile.moods.size > 0 && candidateProfile.moods.size > 0 && moodSim === 0) {
+          vibeClashPenalty += uniqueTracks.length * 0.35;
+        }
+      }
+
       const isRecent = recentSet.has(candidate.id) || recentFingerprints.has(candidateFp);
       const recentPenalty = isRecent ? uniqueTracks.length * 1.25 : 0;
 
@@ -274,7 +407,7 @@ export function smartShuffle(
         Math.abs(position - target) +
         artistPenalty +
         albumPenalty +
-        langClashPenalty +
+        vibeClashPenalty +
         recentPenalty;
       if (score < bestScore) {
         bestScore = score;
@@ -290,78 +423,99 @@ export function smartShuffle(
   return output;
 }
 
-function stringSet(track: Track, field: 'genres' | 'moodTags'): Set<string> {
-  if (field === 'moodTags') {
-    return inferMoodsFromTrack(track);
+export function scoreVibeSimilarity(seed: Track, candidate: Track): number {
+  const seedProfile = buildVibeProfile(seed);
+  const candProfile = buildVibeProfile(candidate);
+
+  let weightedSum = 0;
+  let totalWeight = 0;
+
+  // 1. Mood compatibility (primary vibe anchor)
+  if (seedProfile.moods.size > 0 && candProfile.moods.size > 0) {
+    const moodScore = overlap(seedProfile.moods, candProfile.moods);
+    const w = 0.34;
+    weightedSum += moodScore * w;
+    totalWeight += w;
   }
-  const values = track.genres ?? (track.genre ? [track.genre] : []);
-  const genericGenres = new Set([
-    'online stream',
-    'worldwide',
-    'global stream',
-    'album',
-    'unknown',
-  ]);
-  return new Set(
-    values
-      .map(normalize)
-      .filter((value) => Boolean(value) && !genericGenres.has(value))
-  );
-}
 
-function overlap(left: Set<string>, right: Set<string>): number {
-  if (left.size === 0 || right.size === 0) return 0;
-  let matches = 0;
-  for (const value of left) if (right.has(value)) matches++;
-  return matches / Math.max(left.size, right.size);
-}
+  // 2. Energy & Tempo / Rhythm compatibility
+  const energySim = normalizedProximity(seedProfile.energy, candProfile.energy, 1);
+  if (energySim !== undefined) {
+    const w = 0.2;
+    weightedSum += energySim * w;
+    totalWeight += w;
+  }
 
-function contentSimilarity(seed: Track, candidate: Track): number {
-  const genreScore = overlap(
-    stringSet(seed, 'genres'),
-    stringSet(candidate, 'genres')
-  );
-  const moodScore = overlap(
-    stringSet(seed, 'moodTags'),
-    stringSet(candidate, 'moodTags')
-  );
-  const sameArtist =
-    artistKey(seed) && artistKey(seed) === artistKey(candidate) ? 1 : 0;
-  const seedLang = normalizedLanguage(seed);
-  const candLang = normalizedLanguage(candidate);
+  const tempoSim = normalizedProximity(seedProfile.tempo, candProfile.tempo, 110);
+  if (tempoSim !== undefined) {
+    const w = 0.14;
+    weightedSum += tempoSim * w;
+    totalWeight += w;
+  }
 
-  const languageAdjustment =
-    seedLang && candLang
-      ? seedLang === candLang
-        ? 0.28
-        : sameArtist
-          ? -0.05
-          : -0.55
-      : 0;
+  // 3. Genre / subgenre compatibility
+  if (seedProfile.genres.size > 0 && candProfile.genres.size > 0) {
+    const genreScore = overlap(seedProfile.genres, candProfile.genres);
+    const w = 0.16;
+    weightedSum += genreScore * w;
+    totalWeight += w;
+  }
 
-  const yearScore =
-    seed.releaseYear && candidate.releaseYear
-      ? Math.max(0, 1 - Math.abs(seed.releaseYear - candidate.releaseYear) / 30)
-      : 0;
-  const energyScore =
-    typeof seed.energy === 'number' && typeof candidate.energy === 'number'
-      ? Math.max(0, 1 - Math.abs(seed.energy - candidate.energy))
-      : 0;
-  const tempoScore =
-    typeof seed.tempo === 'number' && typeof candidate.tempo === 'number'
-      ? Math.max(0, 1 - Math.abs(seed.tempo - candidate.tempo) / 120)
-      : 0;
+  // 4. Audio characteristics (danceability, acousticness, instrumental/vocal feel)
+  const danceSim = normalizedProximity(seedProfile.danceability, candProfile.danceability, 1);
+  if (danceSim !== undefined) {
+    const w = 0.08;
+    weightedSum += danceSim * w;
+    totalWeight += w;
+  }
 
-  const baseScore =
-    genreScore * 0.35 +
-    moodScore * 0.25 +
-    sameArtist * 0.2 +
-    yearScore * 0.1 +
-    energyScore * 0.05 +
-    tempoScore * 0.05 +
-    languageAdjustment;
+  const acousticSim = normalizedProximity(seedProfile.acousticness, candProfile.acousticness, 1);
+  if (acousticSim !== undefined) {
+    const w = 0.08;
+    weightedSum += acousticSim * w;
+    totalWeight += w;
+  }
 
-  return Math.max(0, Math.min(1, baseScore));
+  const vocalMatchScore =
+    seedProfile.isInstrumental === candProfile.isInstrumental ? 1 : 0.25;
+  const vocalWeight = 0.06;
+  weightedSum += vocalMatchScore * vocalWeight;
+  totalWeight += vocalWeight;
+
+  // Release era closeness when both years exist
+  if (seed.releaseYear && candidate.releaseYear) {
+    const yearSim = Math.max(0, 1 - Math.abs(seed.releaseYear - candidate.releaseYear) / 25);
+    const w = 0.06;
+    weightedSum += yearSim * w;
+    totalWeight += w;
+  }
+
+  // Normalize strictly across available features (never treating missing features as zero)
+  let similarity = totalWeight > 0 ? weightedSum / totalWeight : 0.45;
+
+  // Mild bonus if same artist, but never required
+  if (artistKey(seed) && artistKey(seed) === artistKey(candidate)) {
+    similarity += 0.08;
+  }
+
+  // Cross-language vibe boost when moods match; soft adjustment only on hard mood clash
+  if (
+    seedProfile.language &&
+    candProfile.language &&
+    seedProfile.language === candProfile.language
+  ) {
+    similarity += 0.06;
+  }
+
+  // Penalize sharp energy/mood mismatches (e.g., sad/chill vs energetic/hip-hop/party)
+  if (
+    (seedProfile.isLowEnergyOrSad && candProfile.isHighEnergyOrAggressive) ||
+    (seedProfile.isHighEnergyOrAggressive && candProfile.isLowEnergyOrSad)
+  ) {
+    similarity -= 0.45;
+  }
+
+  return Math.max(0, Math.min(1, similarity));
 }
 
 export function recommendCandidates(
@@ -377,8 +531,6 @@ export function recommendCandidates(
   const excludedIds = new Set([seed.id, ...excludeTrackIds]);
   const excludedFingerprints = new Set<string>([trackContentFingerprint(seed)]);
   const historyById = new Map(historyTracks.map((track) => [track.id, track]));
-  const seedLang = normalizedLanguage(seed);
-  const seedArtist = artistKey(seed);
 
   for (const id of excludeTrackIds) {
     const histTrack = historyById.get(id);
@@ -397,7 +549,6 @@ export function recommendCandidates(
   const seenIds = new Set<string>();
   const seenFingerprints = new Set<string>();
   const filtered: Track[] = [];
-  const languageFallback: Track[] = [];
 
   for (const track of candidates) {
     if (
@@ -416,25 +567,9 @@ export function recommendCandidates(
     }
     seenIds.add(track.id);
     seenFingerprints.add(fingerprint);
-
-    const candLang = normalizedLanguage(track);
-    if (
-      seedLang &&
-      candLang &&
-      candLang !== seedLang &&
-      artistKey(track) !== seedArtist
-    ) {
-      languageFallback.push(track);
-      continue;
-    }
     filtered.push(track);
   }
-
-  const pool =
-    filtered.length >= Math.min(limit, 4)
-      ? filtered
-      : [...filtered, ...languageFallback].slice(0, Math.max(limit * 2, 12));
-  if (pool.length === 0) return [];
+  if (filtered.length === 0) return [];
 
   const chronologicalEvents = [...events].sort(
     (a, b) => a.created_at - b.created_at
@@ -506,12 +641,13 @@ export function recommendCandidates(
     }
   }
 
-  const scored = pool.map((track) => {
+  const scored = filtered.map((track) => {
     const artist = artistKey(track);
     const genres = stringSet(track, 'genres');
-    const content = contentSimilarity(seed, track);
+    // Vibe/musical similarity is the primary driver across all states
+    const vibe = scoreVibeSimilarity(seed, track);
     const skipPenalty =
-      Math.min(artistSkipCounts.get(artist) ?? 0, 3) * 0.12 +
+      Math.min(artistSkipCounts.get(artist) ?? 0, 3) * 0.14 +
       [...genres].reduce(
         (total, genre) =>
           total + Math.min(genreSkipCounts.get(genre) ?? 0, 3) * 0.08,
@@ -521,89 +657,77 @@ export function recommendCandidates(
       0,
       Math.min(
         1,
-        (likedTracks.has(track.id) ? 0.75 : 0) +
-          (completedTracks.has(track.id) ? 0.55 : 0) +
-          (artistAffinity.get(artist) ?? 0) * 0.35 +
+        (likedTracks.has(track.id) ? 0.65 : 0) +
+          (completedTracks.has(track.id) ? 0.45 : 0) +
+          (artistAffinity.get(artist) ?? 0) * 0.25 +
           [...genres].reduce(
-            (total, genre) => total + (genreAffinity.get(genre) ?? 0) * 0.2,
+            (total, genre) => total + (genreAffinity.get(genre) ?? 0) * 0.15,
             0
           ) -
           skipPenalty
       )
     );
-    const exploration =
-      (!playedArtists.has(artist) ? 0.65 : 0) +
-      (artist && artist !== artistKey(seed) ? 0.2 : 0) +
+    const discoveryBonus =
+      (!playedArtists.has(artist) ? 0.25 : 0) +
       Math.min(
         Math.log1p(
           Math.max(0, track.playCount ?? 0) + (localPlayCounts.get(track.id) ?? 0)
-        ) / 12,
-        0.15
+        ) / 14,
+        0.1
       );
+
     const coldStart = chronologicalEvents.length < 5;
     const score = coldStart
-      ? content * 0.75 +
-        Math.min(Math.log1p(Math.max(0, track.playCount ?? 0)) / 12, 0.25)
-      : content * 0.45 +
-        behavior * 0.35 +
-        Math.min(1, exploration) * 0.2;
-    return { track, score, exploration };
+      ? vibe * 0.88 + discoveryBonus * 0.12
+      : vibe * 0.68 + behavior * 0.22 + discoveryBonus * 0.1;
+
+    return { track, score, vibe };
   });
 
-  scored.sort((a, b) => b.score - a.score);
-  const resultLength = Math.min(limit, pool.length);
-  const maxExplorationSlots =
-    chronologicalEvents.length < 5 ? 0 : Math.ceil(resultLength * 0.25);
-  let usedExplorationSlots = 0;
+  scored.sort((a, b) => b.score - a.score || b.vibe - a.vibe);
 
-  const exploratory = [...scored].sort((a, b) => b.exploration - a.exploration);
+  const resultLength = Math.min(limit, filtered.length);
   const selected: Track[] = [];
   const selectedIds = new Set<string>();
   const artistPickCounts = new Map<string, number>();
-  const uniqueArtistCount = new Set(pool.map(artistKey)).size;
+  const uniqueArtistCount = new Set(filtered.map(artistKey)).size;
 
+  // Encourage cross-artist discovery while keeping strong vibe matches at the top
   const maxPerArtist =
     uniqueArtistCount >= 5
-      ? Math.max(2, Math.ceil(resultLength / 5))
+      ? Math.max(2, Math.ceil(resultLength / 4))
       : uniqueArtistCount >= 3
         ? 2
         : resultLength;
 
   for (let index = 0; index < resultLength; index++) {
-    const isExplorationSlot =
-      usedExplorationSlots < maxExplorationSlots &&
-      ((index + 1) % 4 === 0 || index === resultLength - 1);
-    if (isExplorationSlot) usedExplorationSlots++;
-
-    const primary = isExplorationSlot ? exploratory : scored;
-    const secondary = isExplorationSlot ? scored : exploratory;
     const lastTrack = selected[selected.length - 1];
     const lastArtist = lastTrack ? artistKey(lastTrack) : '';
 
-    const pick = (ordered: typeof scored) =>
-      ordered.find(
+    const pick =
+      scored.find(
         ({ track }) =>
           !selectedIds.has(track.id) &&
           (!lastArtist || artistKey(track) !== lastArtist) &&
           (artistPickCounts.get(artistKey(track)) ?? 0) < maxPerArtist
       ) ??
-      ordered.find(
+      scored.find(
         ({ track }) =>
           !selectedIds.has(track.id) &&
           (!lastArtist || artistKey(track) !== lastArtist)
       ) ??
-      ordered.find(({ track }) => !selectedIds.has(track.id));
+      scored.find(({ track }) => !selectedIds.has(track.id));
 
-    const picked = pick(primary) ?? pick(secondary);
-    if (!picked) break;
-    selected.push(picked.track);
-    selectedIds.add(picked.track.id);
-    const pickedArtist = artistKey(picked.track);
+    if (!pick) break;
+    selected.push(pick.track);
+    selectedIds.add(pick.track.id);
+    const pickedArtist = artistKey(pick.track);
     artistPickCounts.set(
       pickedArtist,
       (artistPickCounts.get(pickedArtist) ?? 0) + 1
     );
   }
+
   return selected;
 }
 
@@ -645,7 +769,7 @@ export function buildSpotifyShuffleQueue(
           ...(currentTrack ? [currentTrack.id] : []),
           ...recentHistory,
         ],
-        Math.max(12, Math.ceil(limit * 0.45)),
+        Math.max(12, Math.ceil(limit * 0.55)),
         now,
         combinedHistoryCatalog
       )
@@ -674,7 +798,7 @@ export function buildSpotifyShuffleQueue(
     merged.length < limit &&
     (recCursor < recs.length || baseCursor < baseShuffled.length)
   ) {
-    if (recCursor < recs.length && (merged.length + 1) % 3 === 0) {
+    if (recCursor < recs.length && (merged.length + 1) % 2 === 0) {
       const candidate = recs[recCursor++];
       const prev = merged[merged.length - 1] ?? currentTrack;
       if (prev && artistKey(prev) === artistKey(candidate)) {
