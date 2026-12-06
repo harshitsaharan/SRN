@@ -84,6 +84,10 @@ const JUNK_COMPILATION_REGEX = [
   /\bcompilation\b/i,
 ];
 
+function getOptionalMeta(track?: Track | null): Record<string, unknown> {
+  return (track ?? {}) as unknown as Record<string, unknown>;
+}
+
 export function isGenericJunkTrack(track?: Track | null): boolean {
   if (!track) return true;
   const text = `${track.title || ''} ${track.artist || ''} ${track.album || ''}`.trim();
@@ -133,7 +137,8 @@ export function normalizeSongTitleKey(title?: string | null): string {
 
 export function inferLanguageCode(track?: Track | null): string {
   if (!track) return 'unknown';
-  const explicit = (track.language || '').trim().toLowerCase();
+  const meta = getOptionalMeta(track);
+  const explicit = typeof meta.language === 'string' ? meta.language.trim().toLowerCase() : '';
   if (explicit) {
     if (explicit === 'en' || explicit.startsWith('eng')) return 'en';
     if (explicit === 'hi' || explicit.startsWith('hin')) return 'hi';
@@ -166,7 +171,8 @@ function inferEraBucket(
   track?: Track | null
 ): 'classic' | 'golden_00s' | 'modern_10s' | 'contemporary_20s' | 'unknown' {
   if (!track) return 'unknown';
-  const year = track.year;
+  const meta = getOptionalMeta(track);
+  const year = typeof meta.year === 'number' ? meta.year : undefined;
   if (typeof year === 'number' && Number.isFinite(year)) {
     if (year < 1995) return 'classic';
     if (year < 2010) return 'golden_00s';
@@ -185,11 +191,17 @@ function inferEraBucket(
   return 'unknown';
 }
 
+function getExtraTagString(track: Track): string {
+  const meta = getOptionalMeta(track);
+  const genres = Array.isArray(meta.genres) ? meta.genres.join(' ') : '';
+  const moodTags = Array.isArray(meta.moodTags) ? meta.moodTags.join(' ') : '';
+  return `${genres} ${moodTags}`.trim();
+}
+
 function tokenizeTrackStyle(track: Track): string[] {
   const raw = [
     track.genre || '',
-    ...(track.genres || []),
-    ...(track.moodTags || []),
+    getExtraTagString(track),
     track.album || '',
     track.title || '',
   ]
@@ -219,9 +231,7 @@ function computeVibeVector(tracks: Track[]) {
   const hasAny = (text: string, patterns: RegExp[]) => patterns.some((rx) => rx.test(text));
 
   for (const tr of tracks) {
-    const text = `${tr.title || ''} ${tr.artist || ''} ${tr.album || ''} ${tr.genre || ''} ${(
-      tr.genres || []
-    ).join(' ')} ${(tr.moodTags || []).join(' ')}`.toLowerCase();
+    const text = `${tr.title || ''} ${tr.artist || ''} ${tr.album || ''} ${tr.genre || ''} ${getExtraTagString(tr)}`.toLowerCase();
 
     if (
       hasAny(text, [
@@ -386,10 +396,6 @@ function buildCandidateProfile(track: Track): ArtistIdentityProfile {
   };
 }
 
-/**
- * Hard coherency gate: enforces language alignment and blocks jarring energy/vibe collisions.
- * Never falls back to tracks that violate language or extreme vibe safety.
- */
 export function isMusicallyCoherent(
   anchorTrack: Track | null | undefined,
   candidate: Track
@@ -522,7 +528,6 @@ export function scoreUniversalCandidate(
     score -= Math.max(12, 36 - recentIdx * 2);
   }
 
-  score += Math.random() * 4;
   return score;
 }
 
@@ -557,7 +562,6 @@ export function rankUniversalRecommendations(
     .map((tr) => ({ track: tr, score: scoreUniversalCandidate(tr, ctx) }))
     .sort((a, b) => b.score - a.score);
 
-  // Minimum relevance gate when strictRelevance is enabled
   const minThreshold = ctx.strictRelevance ? 30 : -50;
   const aboveThreshold = scoredList.filter((item) => item.score >= minThreshold).map((item) => item.track);
   const pool = aboveThreshold.length > 0 ? aboveThreshold : scoredList.map((item) => item.track);
