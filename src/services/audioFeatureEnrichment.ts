@@ -1,187 +1,435 @@
+import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import type { Track } from '../types/music';
-import { inferTrackVibe } from './universalRecommendationEngine';
 
-export interface AudioFeatureProfile {
-  valence: number;
-  acousticness: number;
-  danceability: number;
-  instrumentalness: number;
-  speechiness: number;
+export interface ReccoAudioFeatures {
+  id: string;
+  acousticness?: number;
+  danceability?: number;
   energy?: number;
+  instrumentalness?: number;
+  speechiness?: number;
   tempo?: number;
+  valence?: number;
 }
 
-export type TrackWithAudioMeta = Track &
-  Partial<AudioFeatureProfile> & {
-    smartReason?: string;
-    recommendationOrigin?: string;
+const FEATURE_CACHE_TTL_MS = 30 * 60 * 1000;
+const NEGATIVE_CACHE_TTL_MS = 5 * 60 * 1000;
+const trackFeatureCache = new Map<string, { features: Partial<Track> | null; expiresAt: number }>();
+const inFlightLookups = new Map<string, Promise<Partial<Track> | null>>();
+
+const GENERIC_GENRES = new Set([
+  '',
+  'online stream',
+  'worldwide',
+  'global stream',
+  'official global catalog',
+  'youtube music',
+  'youtube music radio',
+  'jiosaavn',
+  'album',
+  'unknown',
+  'music',
+  'english',
+  'hindi',
+  'punjabi',
+  'tamil',
+  'telugu',
+  'korean',
+  'spanish',
+  'urdu',
+]);
+
+// Serialize & gently pace ReccoBeats requests so batch enrichment avoids 429 burst limits
+let activeReccoCount = 0;
+const reccoWaitQueue: Array<() => void> = [];
+const RECCO_MAX_CONCURRENT = 3;
+
+async function withReccoSlot<T>(task: () => Promise<T>): Promise<T> {
+  if (activeReccoCount >= RECCO_MAX_CONCURRENT) {
+    await new Promise<void>((resolve) => reccoWaitQueue.push(resolve));
+  }
+  activeReccoCount++;
+  try {
+    return await task();
+  } finally {
+    await new Promise<void>((r) => setTimeout(r, 85));
+    activeReccoCount--;
+    const next = reccoWaitQueue.shift();
+    if (next) next();
+  }
+}
+
+function cleanTitleForLookup(title: string): string {
+  return title
+    .replace(/\(.*?\)|\[.*?\]/g, ' ')
+    .replace(
+      /\b(official\s*(music\s*)?(video|audio|lyric(s)?)|full\s*(song|video|audio)|slowed|reverb|lofi|lo-?fi|remix|unplugged|acoustic|live|karaoke|instrumental|8d)\b/gi,
+      ' '
+    )
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function primaryArtistForLookup(artist: string): string {
+  return (
+    artist
+      .split(/[,&|•]|\bfeat(?:uring)?\.?\b|\bft\.?\b/i)[0]
+      .replace(/\b(official|vevo|topic|music|records)\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim() || artist.trim()
+  );
+}
+
+function normalizeMatchToken(value: string): string {
+  return value
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function artistMatchesCredit(expectedArtist: string, candidateArtists: string[]): boolean {
+  const expected = normalizeMatchToken(expectedArtist);
+  if (!expected || expected === 'artist' || expected === 'local library') return true;
+  const expectedWords = expected.split(' ').filter((w) => w.length >= 2);
+  if (expectedWords.length === 0) return true;
+
+  for (const rawCand of candidateArtists) {
+    const cand = normalizeMatchToken(rawCand);
+    if (!cand) continue;
+    if (cand === expected || cand.includes(expected) || expected.includes(cand)) {
+      return true;
+    }
+    const overlapCount = expectedWords.filter((w) => cand.includes(w)).length;
+    if (overlapCount >= Math.min(2, expectedWords.length)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function fetchJsonSafe<T = unknown>(url: string, timeoutMs = 4600): Promise<T | null> {
+  const isRecco = url.includes('reccobeats');
+  const attempt = async (): Promise<{ status: number; data: T | null }> => {
+    if (Capacitor.isNativePlatform()) {
+      const targetUrl = url.startsWith('/api/reccobeats')
+        ? `https://api.reccobeats.com${url.slice('/api/reccobeats'.length)}`
+        : url;
+      const res = await CapacitorHttp.get({
+        url: targetUrl,
+        headers: { Accept: 'application/json' },
+        connectTimeout: timeoutMs,
+        readTimeout: timeoutMs,
+      });
+      if (res.status < 200 || res.status >= 300) return { status: res.status, data: null };
+      return {
+        status: res.status,
+        data: (typeof res.data === 'string' ? JSON.parse(res.data) : res.data) as T,
+      };
+    }
+
+    const ctrl = new AbortController();
+    const tid = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { signal: ctrl.signal });
+      if (!res.ok) return { status: res.status, data: null };
+      return { status: res.status, data: (await res.json()) as T };
+    } finally {
+      clearTimeout(tid);
+    }
   };
 
-function clamp01(val: unknown, fallback: number): number {
-  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
-  if (val < 0) return 0;
-  if (val > 1) return 1;
-  return Number(val.toFixed(3));
+  try {
+    if (!isRecco) {
+      return (await attempt()).data;
+    }
+    return await withReccoSlot(async () => {
+      const first = await attempt();
+      if (first.status === 429) {
+        await new Promise<void>((r) => setTimeout(r, 550));
+        return (await attempt()).data;
+      }
+      return first.data;
+    });
+  } catch {
+    return null;
+  }
 }
 
-export function extractAudioFeatures(track: TrackWithAudioMeta): AudioFeatureProfile {
-  const vibe = inferTrackVibe(track);
-  const text = `${track.title} ${track.artist} ${track.album || ''} ${track.genre || ''}`.toLowerCase();
-
-  let valence = 0.52;
-  let acousticness = 0.25;
-  let danceability = 0.55;
-  let instrumentalness = 0.08;
-  let speechiness = 0.08;
-  let energy = typeof track.energy === 'number' ? track.energy : 0.6;
-
-  switch (vibe) {
-    case 'sad':
-      valence = 0.22;
-      acousticness = 0.52;
-      danceability = 0.34;
-      energy = track.energy ?? 0.35;
-      break;
-    case 'romantic':
-      valence = 0.64;
-      acousticness = 0.46;
-      danceability = 0.48;
-      energy = track.energy ?? 0.48;
-      break;
-    case 'chill_lofi':
-      valence = 0.45;
-      acousticness = 0.58;
-      danceability = 0.44;
-      instrumentalness = 0.24;
-      energy = track.energy ?? 0.38;
-      break;
-    case 'hiphop_urban':
-      valence = 0.54;
-      acousticness = 0.14;
-      danceability = 0.74;
-      speechiness = 0.26;
-      energy = track.energy ?? 0.72;
-      break;
-    case 'party_hype':
-      valence = 0.82;
-      acousticness = 0.08;
-      danceability = 0.85;
-      speechiness = 0.12;
-      energy = track.energy ?? 0.88;
-      break;
-    case 'devotional_sufi':
-      valence = 0.58;
-      acousticness = 0.62;
-      danceability = 0.38;
-      energy = track.energy ?? 0.45;
-      break;
-    default:
-      valence = 0.55;
-      acousticness = 0.28;
-      danceability = 0.56;
-      energy = track.energy ?? 0.6;
-      break;
-  }
-
-  if (/\b(unplugged|acoustic|piano|guitar|strings|sitar|flute)\b/i.test(text)) {
-    acousticness = clamp01(acousticness + 0.22, acousticness);
-    danceability = clamp01(danceability - 0.12, danceability);
-  }
-  if (/\b(instrumental|karaoke|beat|bgm|score|theme)\b/i.test(text)) {
-    instrumentalness = clamp01(Math.max(instrumentalness, 0.78), instrumentalness);
-    speechiness = 0.03;
-  }
-  if (/\b(rap|hip\s*hop|cypher|freestyle|diss|poetry|shayari)\b/i.test(text)) {
-    speechiness = clamp01(Math.max(speechiness, 0.34), speechiness);
-  }
-
-  const profile: AudioFeatureProfile = {
-    valence: clamp01(track.valence, valence),
-    acousticness: clamp01(track.acousticness, acousticness),
-    danceability: clamp01(track.danceability, danceability),
-    instrumentalness: clamp01(track.instrumentalness, instrumentalness),
-    speechiness: clamp01(track.speechiness, speechiness),
-    energy: clamp01(energy, 0.6),
-  };
-
-  if (typeof track.tempo === 'number' && Number.isFinite(track.tempo) && track.tempo > 0) {
-    profile.tempo = Math.round(track.tempo);
-  }
-
-  return profile;
+function clampUnit(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(0, Math.min(1, value))
+    : undefined;
 }
 
-export function buildFeaturePatch(
-  track: TrackWithAudioMeta,
-  rawFeatures?: Partial<AudioFeatureProfile> | null
-): AudioFeatureProfile {
-  const base = extractAudioFeatures(track);
-  const src: Partial<AudioFeatureProfile> = rawFeatures ?? {};
-
-  const patch: AudioFeatureProfile = {
-    valence: clamp01(src.valence, base.valence),
-    acousticness: clamp01(src.acousticness, base.acousticness),
-    danceability: clamp01(src.danceability, base.danceability),
-    instrumentalness: clamp01(src.instrumentalness, base.instrumentalness),
-    speechiness: clamp01(src.speechiness, base.speechiness),
-    energy: clamp01(src.energy, base.energy ?? 0.6),
-  };
-
-  if (typeof src.tempo === 'number' && Number.isFinite(src.tempo) && src.tempo > 0) {
-    patch.tempo = Math.round(src.tempo);
-  } else if (base.tempo !== undefined) {
-    patch.tempo = base.tempo;
-  }
-
-  return patch;
+function validBpm(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 35 && value <= 240
+    ? value
+    : undefined;
 }
 
-export function applyFeaturesToTrack(
-  track: TrackWithAudioMeta,
-  rawFeatures?: Partial<AudioFeatureProfile> | null
-): Track {
-  const patch = buildFeaturePatch(track, rawFeatures);
+function deriveVerifiedMoodTags(feats: Partial<Track>): string[] {
+  const tags: string[] = [];
+  const { energy, valence, acousticness, danceability, instrumentalness, speechiness, tempo } = feats;
+
+  if (valence !== undefined && energy !== undefined) {
+    const isDanceableClub =
+      (danceability === undefined || danceability >= 0.55) &&
+      (acousticness === undefined || acousticness < 0.45);
+    if (valence <= 0.36 && energy <= 0.58) {
+      tags.push('sad', 'emotional');
+    } else if (valence >= 0.65 && energy >= 0.65 && isDanceableClub) {
+      tags.push('happy', 'energetic');
+    }
+  }
+  if (acousticness !== undefined) {
+    if (acousticness >= 0.45 && (energy === undefined || energy <= 0.78) && (danceability === undefined || danceability <= 0.56)) {
+      tags.push('acoustic');
+      if (valence === undefined || valence >= 0.25) {
+        tags.push('romantic');
+      } else {
+        tags.push('sad', 'emotional');
+      }
+    }
+  }
+  if (energy !== undefined && energy <= 0.44 && (tempo === undefined || tempo <= 105)) {
+    tags.push('chill');
+  }
+  if (instrumentalness !== undefined && instrumentalness >= 0.55) {
+    tags.push('instrumental');
+  }
+  if (danceability !== undefined && energy !== undefined && danceability >= 0.66 && energy >= 0.68) {
+    tags.push('party');
+  }
+  if (speechiness !== undefined && speechiness >= 0.17) {
+    tags.push('rhythmic', 'hip hop');
+  }
+  return Array.from(new Set(tags));
+}
+
+async function lookupReccoBeatsId(
+  cleanTitle: string,
+  primaryArtist: string
+): Promise<string | null> {
+  if (!cleanTitle || cleanTitle.length < 2) return null;
+  const searchBase = Capacitor.isNativePlatform()
+    ? 'https://api.reccobeats.com'
+    : '/api/reccobeats';
+  const data = await fetchJsonSafe<{
+    content?: {
+      id?: string;
+      trackTitle?: string;
+      artists?: { name?: string }[];
+    }[];
+  }>(`${searchBase}/v1/track/search?searchText=${encodeURIComponent(cleanTitle)}&size=15`, 4800);
+
+  const items = Array.isArray(data?.content) ? data.content : [];
+  if (items.length === 0) return null;
+
+  const titleNorm = normalizeMatchToken(cleanTitle);
+  const artistVerified = items.find((item) => {
+    const names = (item.artists || []).map((a) => a.name || '').filter(Boolean);
+    if (!artistMatchesCredit(primaryArtist, names)) return false;
+    const itemTitle = normalizeMatchToken(item.trackTitle || '');
+    return Boolean(itemTitle && (itemTitle.includes(titleNorm) || titleNorm.includes(itemTitle)));
+  });
+
+  if (artistVerified?.id) return artistVerified.id;
+
+  // Accept looser title match with verified artist credit (handles subtitles on Hindi/Punjabi tracks)
+  const looserArtistHit = items.find((item) => {
+    const names = (item.artists || []).map((a) => a.name || '').filter(Boolean);
+    return artistMatchesCredit(primaryArtist, names);
+  });
+
+  return looserArtistHit?.id ?? null;
+}
+
+async function lookupItunesGenres(cleanTitle: string, primaryArtist: string): Promise<string[]> {
+  if (!cleanTitle || !primaryArtist) return [];
+  const term = `${cleanTitle} ${primaryArtist}`.slice(0, 80);
+  const trackData = await fetchJsonSafe<{ results?: { primaryGenreName?: string }[] }>(
+    `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&media=music&limit=2`,
+    2200
+  );
+  const gTrack = String(trackData?.results?.[0]?.primaryGenreName || '').trim();
+  const genres: string[] = [];
+  if (gTrack && !GENERIC_GENRES.has(gTrack.toLowerCase())) {
+    genres.push(gTrack);
+  }
+
+  // When track genre is missing or only marks Soundtrack/Film/Pop, also fetch artist's primary musical genre
+  const needsArtistGenre =
+    genres.length === 0 ||
+    /^(soundtrack|film|bollywood|indian\s*pop|pop|original\s*score)$/i.test(genres[0]);
+  if (needsArtistGenre && primaryArtist.length >= 2) {
+    const artistData = await fetchJsonSafe<{ results?: { primaryGenreName?: string }[] }>(
+      `https://itunes.apple.com/search?term=${encodeURIComponent(primaryArtist)}&entity=musicArtist&limit=1`,
+      2200
+    );
+    const gArtist = String(artistData?.results?.[0]?.primaryGenreName || '').trim();
+    if (gArtist && !GENERIC_GENRES.has(gArtist.toLowerCase()) && !genres.includes(gArtist)) {
+      genres.push(gArtist);
+    }
+  }
+  return genres;
+}
+
+function getCacheKey(track: Track): string {
+  const t = normalizeMatchToken(cleanTitleForLookup(track.title));
+  const a = normalizeMatchToken(primaryArtistForLookup(track.artist));
+  return `${t}::${a}`;
+}
+
+export function applyEnrichedFeatures(track: Track, patch: Partial<Track> | null): Track {
+  if (!patch) return track;
+  const mergedGenres = Array.from(
+    new Set([...(track.genres ?? []), ...(patch.genres ?? [])].filter(Boolean))
+  );
+  const mergedMoods = Array.from(
+    new Set([...(track.moodTags ?? []), ...(patch.moodTags ?? [])].filter(Boolean))
+  );
 
   return {
     ...track,
-    valence: patch.valence,
-    acousticness: patch.acousticness,
-    danceability: patch.danceability,
-    instrumentalness: patch.instrumentalness,
-    speechiness: patch.speechiness,
-    energy: patch.energy,
-    ...(patch.tempo !== undefined ? { tempo: patch.tempo } : {}),
+    genres: mergedGenres,
+    genre:
+      GENERIC_GENRES.has((track.genre || '').trim().toLowerCase()) && mergedGenres[0]
+        ? mergedGenres[0]
+        : track.genre,
+    moodTags: mergedMoods,
+    energy: track.energy ?? patch.energy,
+    tempo: track.tempo ?? patch.tempo,
+    danceability: track.danceability ?? patch.danceability,
+    acousticness: track.acousticness ?? patch.acousticness,
+    instrumentalness: track.instrumentalness ?? patch.instrumentalness,
+    valence: track.valence ?? patch.valence,
+    speechiness: track.speechiness ?? patch.speechiness,
   };
 }
 
+/**
+ * Enriches a list of tracks with real Spotify-grade audio features from ReccoBeats
+ * (matched strictly by verified title + artist credit) and official Apple iTunes genres.
+ * Never fabricates audio features; missing fields remain undefined.
+ */
 export async function enrichTracksWithAudioFeatures(
-  tracks: Track[],
-  concurrency = 4,
+  tracks: readonly Track[],
+  maxLookups = 14,
   signal?: AbortSignal
 ): Promise<Track[]> {
-  if (!Array.isArray(tracks) || tracks.length === 0) return [];
+  if (tracks.length === 0 || signal?.aborted) return [...tracks];
 
-  const results: Track[] = new Array(tracks.length);
-  const workerCount = Math.max(1, Math.min(concurrency, tracks.length));
-  let nextIndex = 0;
+  const needResolution: { track: Track; key: string; cleanTitle: string; primaryArtist: string }[] = [];
+  const resultsByKey = new Map<string, Partial<Track> | null>();
 
-  const runWorker = async () => {
-    while (nextIndex < tracks.length) {
-      if (signal?.aborted) break;
-      const idx = nextIndex++;
-      const current = tracks[idx];
-      if (!current) continue;
-      results[idx] = applyFeaturesToTrack(current);
+  for (const t of tracks) {
+    const hasCoreAudio =
+      typeof t.energy === 'number' &&
+      typeof t.tempo === 'number' &&
+      typeof t.valence === 'number';
+    if (hasCoreAudio) continue;
+
+    const key = getCacheKey(t);
+    if (!key || key === '::') continue;
+
+    const cached = trackFeatureCache.get(key);
+    if (cached && cached.expiresAt > Date.now()) {
+      resultsByKey.set(key, cached.features);
+      continue;
     }
-  };
 
-  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
-
-  for (let i = 0; i < tracks.length; i++) {
-    if (!results[i]) {
-      results[i] = applyFeaturesToTrack(tracks[i]);
+    if (
+      needResolution.length < maxLookups &&
+      !needResolution.some((entry) => entry.key === key)
+    ) {
+      const cleanTitle = cleanTitleForLookup(t.title) || t.title.trim();
+      const primaryArtist = primaryArtistForLookup(t.artist);
+      needResolution.push({ track: t, key, cleanTitle, primaryArtist });
     }
   }
 
-  return results;
+  if (needResolution.length > 0 && !signal?.aborted) {
+    const idHits = await Promise.all(
+      needResolution.map(async (entry) => {
+        const existingInFlight = inFlightLookups.get(entry.key);
+        if (existingInFlight) {
+          const cachedVal = await existingInFlight;
+          resultsByKey.set(entry.key, cachedVal);
+          return null;
+        }
+        const existingGenres = [...(entry.track.genres ?? []), entry.track.genre || '']
+          .map((g) => g.trim().toLowerCase())
+          .filter((g) => Boolean(g) && !GENERIC_GENRES.has(g));
+        const needGenre =
+          existingGenres.length === 0 ||
+          existingGenres.every((g) => /^(soundtrack|film|bollywood|pop)$/.test(g));
+        let [reccoId, itunesGenres] = await Promise.all([
+          lookupReccoBeatsId(entry.cleanTitle, entry.primaryArtist),
+          needGenre ? lookupItunesGenres(entry.cleanTitle, entry.primaryArtist) : Promise.resolve([] as string[]),
+        ]);
+        if (!reccoId && maxLookups <= 2 && !signal?.aborted) {
+          reccoId = await lookupReccoBeatsId(entry.cleanTitle, entry.primaryArtist);
+        }
+        return { ...entry, reccoId, itunesGenres };
+      })
+    );
+
+    const activeLookups = idHits.filter(
+      (h): h is NonNullable<typeof h> => Boolean(h)
+    );
+    const reccoIds = activeLookups.map((h) => h.reccoId).filter((id): id is string => Boolean(id));
+    const featuresByReccoId = new Map<string, ReccoAudioFeatures>();
+
+    if (reccoIds.length > 0 && !signal?.aborted) {
+      const base = Capacitor.isNativePlatform()
+        ? 'https://api.reccobeats.com'
+        : '/api/reccobeats';
+      const batch = await fetchJsonSafe<{ content?: ReccoAudioFeatures[] }>(
+        `${base}/v1/audio-features?ids=${encodeURIComponent(reccoIds.join(','))}`,
+        3000
+      );
+      for (const item of batch?.content || []) {
+        if (item?.id) featuresByReccoId.set(item.id, item);
+      }
+    }
+
+    for (const hit of activeLookups) {
+      const feat = hit.reccoId ? featuresByReccoId.get(hit.reccoId) : undefined;
+      const patch: Partial<Track> = {};
+      if (feat) {
+        patch.energy = clampUnit(feat.energy);
+        patch.tempo = validBpm(feat.tempo);
+        patch.danceability = clampUnit(feat.danceability);
+        patch.acousticness = clampUnit(feat.acousticness);
+        patch.instrumentalness = clampUnit(feat.instrumentalness);
+        patch.valence = clampUnit(feat.valence);
+        patch.speechiness = clampUnit(feat.speechiness);
+        patch.moodTags = deriveVerifiedMoodTags(patch);
+      }
+      if (hit.itunesGenres.length > 0) {
+        patch.genres = hit.itunesGenres;
+      }
+
+      const hasUseful =
+        Object.values(patch).some((v) =>
+          Array.isArray(v) ? v.length > 0 : v !== undefined
+        );
+      const val = hasUseful ? patch : null;
+      resultsByKey.set(hit.key, val);
+      trackFeatureCache.set(hit.key, {
+        features: val,
+        expiresAt: Date.now() + (val ? FEATURE_CACHE_TTL_MS : NEGATIVE_CACHE_TTL_MS),
+      });
+    }
+  }
+
+  return tracks.map((t) => {
+    const key = getCacheKey(t);
+    const patch = resultsByKey.get(key) ?? null;
+    return applyEnrichedFeatures(t, patch);
+  });
 }

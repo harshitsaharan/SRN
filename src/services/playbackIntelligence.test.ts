@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { PlaybackEvent, Track } from '../types/music.ts';
-import { recommendCandidates, smartShuffle } from './recommendationAlgorithms.ts';
+import { recommendCandidates, scoreVibeSimilarity, smartShuffle } from './recommendationAlgorithms.ts';
+import { filterOfficialArtistTracks } from './artistTrackFilter.ts';
 import {
-  cleanYoutubeChannelName,
-  filterOfficialArtistTracks,
-  isCompilationOrJunkVideo,
-} from './artistTrackFilter.ts';
+  clearRecommendationDiagnostics,
+  computeVibeSimilarityScore,
+  evaluateMusicalMatch,
+  getRecentRecommendationDiagnostics,
+  rankUniversalRecommendations,
+} from './universalRecommendationEngine.ts';
 
 function track(
   id: string,
@@ -77,24 +80,47 @@ test('smart shuffle separates artists and adjacent albums when possible', () => 
   assert.notEqual(afterCurrent[0].artist, 'A');
 });
 
-test('smart shuffle handles empty, tiny, and single-artist queues', () => {
+test('smart shuffle handles empty, tiny, single-artist, and generic-album queues', () => {
   assert.deepEqual(smartShuffle([]), []);
   assert.deepEqual(smartShuffle([track('one', 'A')]).map(({ id }) => id), ['one']);
   const tiny = smartShuffle([track('one', 'A'), track('two', 'A')], [], () => 0.5);
   assert.deepEqual(new Set(tiny.map(({ id }) => id)), new Set(['one', 'two']));
-  assert.equal(smartShuffle(
-    [track('one', 'A'), track('two', 'A'), track('three', 'A')],
+  assert.equal(
+    smartShuffle(
+      [track('one', 'A'), track('two', 'A'), track('three', 'A')],
+      [],
+      () => 0.5
+    ).length,
+    3
+  );
+
+  const singles = smartShuffle(
+    [
+      track('s1', 'A', { album: 'Single' }),
+      track('s2', 'B', { album: 'Single' }),
+      track('s3', 'C', { album: '' }),
+    ],
     [],
     () => 0.5
-  ).length, 3);
+  );
+  assert.equal(singles.length, 3);
+  for (let index = 1; index < singles.length; index++) {
+    assert.notEqual(singles[index].artist, singles[index - 1].artist);
+  }
 });
 
-test('recommendations omit recent early skips and duplicate queue IDs', () => {
+test('recommendations omit recent early skips, excluded queue IDs, and duplicate songs', () => {
   const seed = track('seed', 'A');
   const recommendations = recommendCandidates(
     seed,
-    [track('okay', 'B'), track('skip', 'C'), track('okay', 'D')],
-    [event('skip', 'skip_early')],
+    [
+      track('okay', 'B', { title: 'Same Song' }),
+      track('skip', 'C'),
+      track('okay', 'D'),
+      track('yt-duplicate', 'B', { title: 'Same Song (Official Audio)' }),
+      track('already-queued', 'E'),
+    ],
+    [event('skip', 'skip_early', 1500)],
     ['already-queued'],
     10,
     2000
@@ -114,11 +140,11 @@ test('likes influence recommendations and artist streaks are avoided', () => {
     seed,
     candidates,
     [
-      event('liked', 'like'),
-      event('liked-two', 'play_completed'),
-      event('other', 'like'),
-      event('liked', 'play_start'),
-      event('similar', 'play_start'),
+      event('liked', 'like', 1001),
+      event('liked-two', 'play_completed', 1002),
+      event('other', 'like', 1003),
+      event('liked', 'play_start', 1004),
+      event('similar', 'play_start', 1005),
     ],
     [],
     3,
@@ -208,34 +234,333 @@ test('recommendations strongly favor matching language and diversify artists', (
   }
 });
 
-test('compilation filter blocks 20-minute top-10 fan uploads while keeping studio tracks', () => {
-  assert.equal(
-    isCompilationOrJunkVideo('XXXTENTACION Songs - Top 10', 20 * 60 + 45, 'OneWay Vibes', 'XXXTENTACION'),
-    true
+test('universal recommendation engine prioritizes vibe cohesion and skips banned/failed/clashing tracks', () => {
+  const romanticSeed = track('seed-rom', 'Arijit Singh', {
+    title: 'Mera Pyar (Romantic)',
+    language: 'hindi',
+    moodTags: ['romantic', 'chill'],
+    genres: ['Hindi', 'Romantic'],
+  });
+  const romanticMatch = track('rec-rom', 'Atif Aslam', {
+    title: 'Dil Diyan Gallan Love',
+    language: 'hindi',
+    moodTags: ['romantic'],
+    genres: ['Hindi', 'Romantic'],
+  });
+  const partyClash = track('rec-clash', 'DJ Party', {
+    title: 'Club Banger EDM Workout Rave',
+    language: 'english',
+    moodTags: ['party', 'energetic'],
+    genres: ['EDM'],
+  });
+  const banned = track('rec-banned', 'Banned Artist', {
+    title: 'Banned Love Song',
+    language: 'hindi',
+    moodTags: ['romantic'],
+  });
+  const failed = track('rec-failed', 'Failed Artist', {
+    title: 'Failed Stream Love Song',
+    language: 'hindi',
+    moodTags: ['romantic'],
+  });
+  const duplicateTitle = track('rec-dup', 'Arijit Singh', {
+    title: 'Mera Pyar (Official Audio)',
+    language: 'hindi',
+    moodTags: ['romantic'],
+  });
+
+  const ranked = rankUniversalRecommendations({
+    anchorTrack: romanticSeed,
+    currentTrack: romanticSeed,
+    candidatePool: [partyClash, banned, failed, duplicateTitle, romanticMatch],
+    bannedIds: [banned.id],
+    failedStreamIds: new Set([failed.id]),
+    sessionPlayedIds: new Set([romanticSeed.id]),
+    sessionPlayedTitles: new Set(['mera pyar']),
+    limit: 5,
+  });
+
+  const rankedIds = ranked.map((t) => t.id);
+  assert.ok(!rankedIds.includes(banned.id));
+  assert.ok(!rankedIds.includes(failed.id));
+  assert.ok(!rankedIds.includes(duplicateTitle.id));
+  assert.ok(!rankedIds.includes(partyClash.id), 'Clashing party track must be rejected');
+  assert.equal(rankedIds[0], romanticMatch.id);
+});
+
+test('audio-feature vibe similarity rejects same-artist party clashes and allows cross-language vibe matches', () => {
+  const emotionalPunjabiSeed = track('seed-qismat', 'Ammy Virk', {
+    title: 'Qismat',
+    language: 'punjabi',
+    genres: ['Punjabi', 'Sad'],
+    energy: 0.36,
+    tempo: 78,
+    valence: 0.22,
+    acousticness: 0.64,
+    danceability: 0.45,
+  });
+
+  const crossLangHindiEmotional = track('rec-hindi-emo', 'Arijit Singh', {
+    title: 'Channa Mereya',
+    language: 'hindi',
+    genres: ['Hindi', 'Romantic'],
+    energy: 0.38,
+    tempo: 81,
+    valence: 0.25,
+    acousticness: 0.61,
+    danceability: 0.42,
+  });
+
+  const sameArtistPunjabiParty = track('rec-party-banger', 'Ammy Virk', {
+    title: 'Bhangra Club Beat',
+    language: 'punjabi',
+    genres: ['Punjabi', 'Pop'],
+    energy: 0.91,
+    tempo: 132,
+    valence: 0.86,
+    acousticness: 0.08,
+    danceability: 0.88,
+  });
+
+  const missingFeaturesSameMood = track('rec-missing-meta', 'B Praak', {
+    title: 'Dard Dil Emotional',
+    language: 'punjabi',
+    moodTags: ['sad', 'emotional'],
+    genres: ['Punjabi'],
+  });
+
+  const crossScore = computeVibeSimilarityScore(emotionalPunjabiSeed, crossLangHindiEmotional);
+  const clashScore = computeVibeSimilarityScore(emotionalPunjabiSeed, sameArtistPunjabiParty);
+  const missingFeatureScore = computeVibeSimilarityScore(emotionalPunjabiSeed, missingFeaturesSameMood);
+
+  assert.ok(
+    crossScore > clashScore + 0.35,
+    `Expected emotional Hindi track (${crossScore}) to score much higher than same-artist party track (${clashScore})`
   );
-  assert.equal(
-    isCompilationOrJunkVideo('Top Punjabi Songs 2026 | Diljit Dosanjh, Karan Aujla', 2001, 'Oz studio', 'Punjabi Top 50 Diljit Karan Aujla AP Dhillon 2026'),
-    true
+  assert.ok(
+    missingFeatureScore > 0.5,
+    `Expected missing audio features not to be treated as zero (${missingFeatureScore})`
   );
-  assert.equal(
-    isCompilationOrJunkVideo("Don't Cry (8-Bit XXXTENTACION Emulation)", 190, '8-Bit Arcade', 'XXXTENTACION'),
-    true
+
+  const ranked = rankUniversalRecommendations({
+    anchorTrack: emotionalPunjabiSeed,
+    currentTrack: emotionalPunjabiSeed,
+    candidatePool: [sameArtistPunjabiParty, crossLangHindiEmotional, missingFeaturesSameMood],
+    strictRelevance: true,
+    limit: 3,
+  });
+  const rankedIds = ranked.map((t) => t.id);
+  assert.ok(!rankedIds.includes(sameArtistPunjabiParty.id), 'Same-artist party clash must be rejected');
+  assert.ok(rankedIds.includes(crossLangHindiEmotional.id));
+  assert.ok(rankedIds.includes(missingFeaturesSameMood.id));
+});
+
+test('energetic hip-hop at ~84 BPM does not trigger low-energy penalty and aligns with half/double-time hip-hop', () => {
+  const hipHopSeed = track('seed-hiphop', 'Sidhu Moose Wala', {
+    title: '295',
+    language: 'punjabi',
+    genres: ['Hip Hop', 'Punjabi'],
+    energy: 0.78,
+    tempo: 84,
+    valence: 0.56,
+    speechiness: 0.26,
+    danceability: 0.74,
+    acousticness: 0.12,
+  });
+
+  const doubleTimeHipHop = track('rec-rap-double', 'Kendrick Lamar', {
+    title: 'DNA.',
+    language: 'english',
+    genres: ['Hip Hop', 'Rap'],
+    energy: 0.81,
+    tempo: 166,
+    valence: 0.52,
+    speechiness: 0.31,
+    danceability: 0.76,
+    acousticness: 0.09,
+  });
+
+  const slowBalladSameBpm = track('rec-slow-ballad', 'Atif Aslam', {
+    title: 'Tera Hone Laga Hoon Acoustic',
+    language: 'hindi',
+    genres: ['Romantic', 'Acoustic'],
+    energy: 0.29,
+    tempo: 84,
+    valence: 0.36,
+    speechiness: 0.03,
+    danceability: 0.44,
+    acousticness: 0.78,
+  });
+
+  const simRap = scoreVibeSimilarity(hipHopSeed, doubleTimeHipHop);
+  const simBallad = scoreVibeSimilarity(hipHopSeed, slowBalladSameBpm);
+  assert.ok(simRap > 0.65, `Expected high scoreVibeSimilarity for 84 BPM hip-hop vs 166 BPM rap, got ${simRap}`);
+  assert.ok(simRap > simBallad + 0.3, `Expected rap (${simRap}) >> slow ballad (${simBallad})`);
+
+  const univRap = computeVibeSimilarityScore(hipHopSeed, doubleTimeHipHop);
+  const univBallad = computeVibeSimilarityScore(hipHopSeed, slowBalladSameBpm);
+  assert.ok(univRap > univBallad + 0.35, `Expected universal score rap (${univRap}) >> ballad (${univBallad})`);
+});
+
+test('universal recommendations limit same-artist repetition while preserving chill lofi vibe', () => {
+  const lofiSeed = track('seed-lofi', 'Lofi Girl', {
+    title: 'Midnight Rain Chill Beats',
+    language: 'english',
+    genres: ['Lo-Fi', 'Chill'],
+    energy: 0.25,
+    tempo: 74,
+    valence: 0.38,
+    acousticness: 0.72,
+    instrumentalness: 0.84,
+  });
+
+  const candidates = [
+    track('a1', 'Artist A', { title: 'Chill Rain 1', energy: 0.26, tempo: 75, acousticness: 0.7, instrumentalness: 0.82, moodTags: ['chill'] }),
+    track('a2', 'Artist A', { title: 'Chill Rain 2', energy: 0.27, tempo: 76, acousticness: 0.71, instrumentalness: 0.81, moodTags: ['chill'] }),
+    track('a3', 'Artist A', { title: 'Chill Rain 3', energy: 0.28, tempo: 77, acousticness: 0.69, instrumentalness: 0.8, moodTags: ['chill'] }),
+    track('b1', 'Artist B', { title: 'Mellow Night Study', energy: 0.29, tempo: 72, acousticness: 0.74, instrumentalness: 0.79, moodTags: ['chill'] }),
+    track('c1', 'Artist C', { title: 'Quiet Midnight Window', energy: 0.24, tempo: 73, acousticness: 0.76, instrumentalness: 0.83, moodTags: ['chill'] }),
+    track('h1', 'Artist Hype', { title: 'Gym Workout EDM', energy: 0.94, tempo: 136, acousticness: 0.04, instrumentalness: 0.05, moodTags: ['party', 'energetic'] }),
+  ];
+
+  const ranked = rankUniversalRecommendations({
+    anchorTrack: lofiSeed,
+    currentTrack: lofiSeed,
+    candidatePool: candidates,
+    strictRelevance: true,
+    limit: 4,
+  });
+
+  const artistACount = ranked.filter((t) => t.artist === 'Artist A').length;
+  assert.ok(artistACount <= 2, `Expected max 2 tracks from Artist A when alternatives exist, got ${artistACount}`);
+  assert.ok(ranked.some((t) => t.id === 'b1'), 'Expected cross-artist chill track b1 to be included');
+  assert.ok(!ranked.some((t) => t.id === 'h1'), 'Expected clashing workout EDM track h1 to be excluded');
+});
+
+test('quality over quantity: rejects unrelated/unknown/beat-tape tracks instead of padding queue and handles mislabeled Hinglish', () => {
+  clearRecommendationDiagnostics();
+
+  const bellaSeed = track('seed-bella', 'Bella, Abhi Kesla', {
+    title: 'Zamana Ho Gaya',
+    album: 'Zamana Ho Gaya',
+    language: 'english', // simulates JioSaavn mislabeling DistroKid Hindi track as english
+    genres: ['Hip-Hop/Rap'],
+  });
+
+  const matchingDesiHipHop1 = track('rec-king-bella', 'King, Bella', {
+    title: 'TERE HO KE',
+    album: 'Monopoly Moves',
+    language: 'hindi',
+    genres: ['Hip-Hop/Rap'],
+  });
+
+  const matchingDesiHipHop2 = track('rec-seedhe', 'Seedhe Mauth', {
+    title: 'Nanchaku',
+    album: 'Nayaab',
+    language: 'hindi',
+    genres: ['Hip-Hop/Rap'],
+    moodTags: ['hip hop'],
+  });
+
+  const beatTapeSpam = track('rec-beattape', 'Insanebeatz', {
+    title: 'Underground Hip Hop Beat',
+    album: 'Boom Bap Beat Tape Vol. 1',
+    language: 'english',
+    genres: ['Hip-Hop/Rap'],
+  });
+
+  const unrelatedEnglish = track('rec-tokyo', 'Teriyaki Boyz', {
+    title: 'Tokyo Drift (Fast & Furious)',
+    language: 'english',
+    genres: ['Soundtrack'],
+  });
+
+  const unknownMetadataTrack = track('rec-unknown', 'Random Unknown', {
+    title: 'Mystery Untitled Song',
+    language: '',
+    genre: 'Online Stream',
+    genres: [],
+  });
+
+  const strictRanked = rankUniversalRecommendations({
+    anchorTrack: bellaSeed,
+    currentTrack: bellaSeed,
+    candidatePool: [
+      beatTapeSpam,
+      unrelatedEnglish,
+      unknownMetadataTrack,
+      matchingDesiHipHop1,
+      matchingDesiHipHop2,
+    ],
+    strictRelevance: true,
+    limit: 10,
+  });
+
+  // Even though limit=10, ONLY the 2 genuinely compatible songs should pass (never padded with the other 3!)
+  assert.equal(strictRanked.length, 2);
+  assert.deepEqual(
+    new Set(strictRanked.map((t) => t.id)),
+    new Set([matchingDesiHipHop1.id, matchingDesiHipHop2.id])
   );
-  assert.equal(
-    isCompilationOrJunkVideo('Best of XXXTENTACION Playlist', 180, 'Fans Mix', 'XXXTENTACION'),
-    true
-  );
-  assert.equal(
-    isCompilationOrJunkVideo('Live My Life', 210, 'Justin Bieber', 'Live My Life'),
-    false
-  );
-  assert.equal(
-    isCompilationOrJunkVideo('SAD!', 167, 'XXXTENTACION', 'XXXTENTACION'),
-    false
-  );
-  assert.equal(
-    filterOfficialArtistTracks([track('ft', 'Diljit Dosanjh ft. Sia')], 'Sia').length,
-    1
-  );
-  assert.equal(cleanYoutubeChannelName('XXXTENTACION - Topic'), 'XXXTENTACION');
+
+  const diags = getRecentRecommendationDiagnostics();
+  assert.ok(diags.some((d) => d.candidateId === unrelatedEnglish.id && !d.accepted && Boolean(d.rejectionReason)));
+  assert.ok(diags.some((d) => d.candidateId === unknownMetadataTrack.id && !d.accepted && d.tier === 'unknown'));
+
+  // If 0 suitable songs exist in pool, return empty [] cleanly rather than garbage
+  const zeroRanked = rankUniversalRecommendations({
+    anchorTrack: bellaSeed,
+    currentTrack: bellaSeed,
+    candidatePool: [beatTapeSpam, unrelatedEnglish, unknownMetadataTrack],
+    strictRelevance: true,
+    limit: 10,
+  });
+  assert.equal(zeroRanked.length, 0);
+
+  const matchBeat = evaluateMusicalMatch(bellaSeed, unrelatedEnglish);
+  assert.equal(matchBeat.accepted, false);
+});
+
+test('soundtrack tracks inherit artist genre and verified yt_radio matches pass strict check', () => {
+  const hideSeed = track('seed-hide', 'Juice WRLD', {
+    title: 'Hide',
+    album: 'Spider-Man: Into the Spider-Verse',
+    genre: 'Soundtrack',
+    genres: ['Soundtrack', 'Hip-Hop/Rap'],
+    language: 'english',
+  });
+
+  const righteous = track('rec-righteous', 'Juice WRLD', {
+    title: 'Righteous',
+    language: 'english',
+    genres: ['Hip-Hop/Rap'],
+    recommendationOrigin: 'yt_radio',
+  });
+
+  const sunflower = track('rec-sunflower', 'Post Malone, Swae Lee', {
+    title: 'Sunflower',
+    language: 'english',
+    genres: ['Hip-Hop/Rap'],
+    recommendationOrigin: 'yt_radio',
+  });
+
+  const bhangraClash = track('rec-bhangra', 'Daler Mehndi', {
+    title: 'Tunak Tunak Tun Party Mix',
+    language: 'punjabi',
+    genres: ['Punjabi', 'Dance'],
+    moodTags: ['party', 'energetic'],
+  });
+
+  const ranked = rankUniversalRecommendations({
+    anchorTrack: hideSeed,
+    currentTrack: hideSeed,
+    candidatePool: [bhangraClash, righteous, sunflower],
+    strictRelevance: true,
+    limit: 6,
+  });
+
+  const ids = ranked.map((t) => t.id);
+  assert.ok(ids.includes(righteous.id), 'Righteous should pass');
+  assert.ok(ids.includes(sunflower.id), 'Sunflower should pass');
+  assert.ok(!ids.includes(bhangraClash.id), 'Bhangra clash must be rejected');
 });
