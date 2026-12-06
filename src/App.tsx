@@ -1065,37 +1065,51 @@ export function App() {
         (seedTrack.language && !['unknown', 'english'].includes(seedTrack.language.toLowerCase())
           ? seedTrack.language.toLowerCase()
           : '');
-      const vibePhrase = `${langHint ? `${langHint} ` : ''}${vibeLabelByBucket[activeVibe] || 'melodic'} songs`.trim();
+      const primaryArtist = extractPrimaryArtistName(seedTrack.artist || '').trim();
+      const vibePhrase = `${langHint ? `${langHint} ` : ''}${
+        vibeLabelByBucket[activeVibe] || 'melodic'
+      } songs`.trim();
+      const artistQuery =
+        primaryArtist && primaryArtist.toLowerCase() !== 'unknown artist'
+          ? `${primaryArtist} ${langHint} songs`.trim()
+          : vibePhrase;
 
-      const resRecs = await withTimeout(
-        getRecommendedTracks({
-          userId: stateRef.current.telemetryUserId,
-          currentTrackId: seedTrack.id,
-          currentTrack: seedTrack,
-          excludeTrackIds: [...excludeIds],
-          excludeTrackTitles: [...excludeTitles],
-          limit: Math.max(18, limit),
-          signal,
-        }).catch(() => [] as Track[]),
-        8500,
-        [] as Track[]
-      );
-
-      if (signal?.aborted) return [];
-
-      const fallbackStation =
-        resRecs.length < 4
-          ? await withTimeout(
-              fetchStationMixFast(vibePhrase, signal).catch(() => [] as Track[]),
-              3200,
+      const [resRecs, stationByVibe, stationByArtist] = await Promise.all([
+        withTimeout(
+          getRecommendedTracks({
+            userId: stateRef.current.telemetryUserId,
+            currentTrackId: seedTrack.id,
+            currentTrack: seedTrack,
+            excludeTrackIds: [...excludeIds],
+            excludeTrackTitles: [...excludeTitles],
+            limit: Math.max(18, limit),
+            signal,
+          }).catch(() => [] as Track[]),
+          6000,
+          [] as Track[]
+        ),
+        withTimeout(
+          fetchStationMixFast(vibePhrase, signal).catch(() => [] as Track[]),
+          4500,
+          [] as Track[]
+        ),
+        artistQuery !== vibePhrase
+          ? withTimeout(
+              fetchStationMixFast(artistQuery, signal).catch(() => [] as Track[]),
+              4500,
               [] as Track[]
             )
-          : ([] as Track[]);
+          : Promise.resolve([] as Track[]),
+      ]);
 
       if (signal?.aborted) return [];
 
-      const rawCandidates: Track[] = [...resRecs, ...fallbackStation];
-      rawCandidates.push(...knownPool);
+      const rawCandidates: Track[] = [
+        ...resRecs,
+        ...stationByArtist,
+        ...stationByVibe,
+        ...knownPool,
+      ];
 
       const dedupedPool: Track[] = [];
       const seenPre = new Set<string>();
@@ -1130,7 +1144,7 @@ export function App() {
         sessionPlayedArtists: sessionPlayedArtistsRef.current,
         failedStreamIds: failedStreamTrackIdsRef.current,
         preferDiscovery: true,
-        strictRelevance: true,
+        strictRelevance: false,
         limit,
       });
     },
@@ -1143,7 +1157,11 @@ export function App() {
       markAsSmartPick = false,
       replaceSmartPicks = false
     ): Promise<string[]> => {
-      if (inFlightExtendRef.current && inFlightExtendRef.current.trackId === activeTrack.id) {
+      if (
+        !replaceSmartPicks &&
+        inFlightExtendRef.current &&
+        inFlightExtendRef.current.trackId === activeTrack.id
+      ) {
         return inFlightExtendRef.current.promise;
       }
       smartExtendAbortRef.current?.abort();
@@ -1973,11 +1991,9 @@ export function App() {
         const nextQ = [track.id];
         stateRef.current.queueIds = nextQ;
         setQueueIds(nextQ);
+        lastAutoplayRefreshedIdRef.current = track.id;
         void playAtQueueIndex(0, false);
-        window.setTimeout(
-          () => void extendSmartQueueForTrack(track, smartShuffleEnabled || autoplaySimilar, false),
-          150
-        );
+        void extendSmartQueueForTrack(track, smartShuffleEnabled || autoplaySimilar, false);
         return;
       }
 
@@ -2002,11 +2018,9 @@ export function App() {
       setQueueIds(nextQ);
       void playAtQueueIndex(0, false);
 
-      if (nextQ.length < 8 && (autoplaySimilar || smartShuffleEnabled)) {
-        window.setTimeout(
-          () => void extendSmartQueueForTrack(track, smartShuffleEnabled, false),
-          200
-        );
+      if (nextQ.length < 8) {
+        lastAutoplayRefreshedIdRef.current = track.id;
+        void extendSmartQueueForTrack(track, smartShuffleEnabled || autoplaySimilar, false);
       }
     },
     [
@@ -2098,17 +2112,21 @@ export function App() {
       sessionAnchorTrackRef.current = currentTrack;
     }
 
-    const shouldRefill = settings.autoplaySimilar || settings.smartShuffleEnabled;
-    if (!shouldRefill) return;
-
     const remainingUpcoming = Math.max(0, queueIds.length - 1 - currentIndex);
     if (remainingUpcoming > 3) return;
 
+    const shouldRefill =
+      settings.autoplaySimilar ||
+      settings.smartShuffleEnabled ||
+      queueIds.length <= 1;
+    if (!shouldRefill) return;
+
     const trackChanged = lastAutoplayRefreshedIdRef.current !== currentTrack.id;
     const timer = window.setTimeout(() => {
+      if (inFlightExtendRef.current?.trackId === currentTrack.id) return;
       lastAutoplayRefreshedIdRef.current = currentTrack.id;
       void extendSmartQueueForTrack(currentTrack, settings.smartShuffleEnabled, false);
-    }, trackChanged ? 280 : 450);
+    }, trackChanged ? 300 : 500);
     return () => window.clearTimeout(timer);
   }, [
     currentIndex,
@@ -3846,7 +3864,9 @@ export function App() {
         const idx = stateRef.current.currentIndex;
         const safeIdx = idx >= 0 ? idx : 0;
         const prefix = prev.slice(0, safeIdx + 1);
-        const upcoming = prev.slice(safeIdx + 1).filter((id) => !stateRef.current.tracksById[id]?.isSmartPick);
+        const upcoming = prev
+          .slice(safeIdx + 1)
+          .filter((id) => !stateRef.current.tracksById[id]?.isSmartPick);
         const updated = [...prefix, ...upcoming];
         stateRef.current.queueIds = updated;
         return updated;
