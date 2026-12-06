@@ -91,7 +91,8 @@ export function scoreVibeSimilarity(
   seedTrack: Track,
   candidate: Track,
   flowStats: Record<string, FlowTrackStats> = {},
-  contextNeighborIds: Set<string> = new Set()
+  contextNeighborIds: Set<string> = new Set(),
+  favoriteIds: ReadonlySet<string> = new Set()
 ): number {
   if (seedTrack.id === candidate.id) return -999;
 
@@ -137,9 +138,9 @@ export function scoreVibeSimilarity(
     score -= 70;
   }
 
-  // 6. User affinity (liked or played tracks)
+  // 6. User affinity (liked via favoriteIds or played tracks)
+  if (favoriteIds.has(candidate.id)) score += 18;
   const stats = flowStats[candidate.id];
-  if (stats?.liked) score += 18;
   if (stats?.plays && stats.plays > 0) score += Math.min(20, stats.plays * 3);
 
   // Small controlled randomness so picks stay fresh
@@ -154,6 +155,7 @@ export function buildSmartVibeQueue(params: {
   currentIndex: number;
   bannedIds?: Set<string>;
   flowStats?: Record<string, FlowTrackStats>;
+  favoriteIds?: ReadonlySet<string>;
   limit?: number;
 }): Track[] {
   const {
@@ -163,6 +165,7 @@ export function buildSmartVibeQueue(params: {
     currentIndex,
     bannedIds = new Set<string>(),
     flowStats = {},
+    favoriteIds = new Set<string>(),
     limit = 18,
   } = params;
 
@@ -189,7 +192,13 @@ export function buildSmartVibeQueue(params: {
   const scored = candidates
     .map((track) => ({
       track,
-      score: scoreVibeSimilarity(seedTrack, track, flowStats, contextNeighborIds),
+      score: scoreVibeSimilarity(
+        seedTrack,
+        track,
+        flowStats,
+        contextNeighborIds,
+        favoriteIds
+      ),
     }))
     .sort((a, b) => b.score - a.score);
 
