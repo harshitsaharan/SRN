@@ -27,6 +27,7 @@ import {
   searchOfficialAlbums,
   searchOnlineCatalogPage,
 } from '../services/ytMusicCatalog';
+import { isAiOrJunkTrack } from '../services/universalRecommendationEngine';
 import { PlaylistDetailData, PlaylistDetailView } from './PlaylistDetailView';
 import { ArtistAvatar, isUsableAvatarUrl } from './ArtistAvatar';
 import { ArtistProfilePanel } from './ArtistProfilePanel';
@@ -38,6 +39,7 @@ import { formatTime } from '../utils/lrcParser';
 interface SearchViewProps {
   tracks: Track[];
   tracksById?: Record<string, Track>;
+  currentTrackId?: string | null;
   flowStats?: Record<string, FlowTrackStats>;
   playlists?: Playlist[];
   followedArtists?: FollowedArtist[];
@@ -46,7 +48,7 @@ interface SearchViewProps {
   onPlayTrack: (trackId: string, seekTo?: number) => void;
   onAddToQueue: (trackId: string) => void;
   onPlayOnlineTrack: (track: Track, contextTracks?: Track[], mode?: PlayOnlineMode) => void;
-  onShuffleOnlineTracks?: (tracks: Track[]) => void;
+  onShuffleOnlineTracks?: (tracks: Track[], preferredAnchor?: Track | null) => void;
   onAddOnlineTrackToQueue: (track: Track) => void;
   onAddTrackToPlaylist?: (playlistId: string, trackId: string) => void;
   onAddOnlineTrackToPlaylist?: (playlistId: string, track: Track) => void;
@@ -63,13 +65,6 @@ interface SearchViewProps {
 type SearchScope = 'online' | 'library';
 type SearchCategory = 'all' | 'tracks' | 'profiles' | 'playlists' | 'albums';
 
-// Sirf explicitly AI-generated / fake bot markers ko target karega, real songs ko nahi
-const EXPLICIT_AI_FAKE_TITLE_PATTERNS: RegExp[] = [
-  /\b(suno\s*ai|udio\s*ai|made\s+with\s+ai|generated\s+by\s+ai|ai\s+generated\s+song|ai\s+parody)\b/i,
-  /\(\s*(ai\s+cover|ai\s+version|ai\s+voice|suno|udio)\s*\)/i,
-  /\[\s*(ai\s+cover|ai\s+version|ai\s+voice|suno|udio)\s*\]/i,
-];
-
 const EXPLICIT_AI_FAKE_ARTIST_PATTERNS: RegExp[] = [
   /^(ai\s+music|ai\s+covers?|ai\s+songs?|ai\s+generated|suno\s*ai|udio\s*ai|virtual\s+ai|ai\s+artist|ai\s+band)$/i,
 ];
@@ -84,19 +79,8 @@ function normalizeText(value: string): string {
     .trim();
 }
 
-function isAiOrJunkTrack(track: Track): boolean {
-  const title = (track.title || '').trim();
-  const artist = (track.artist || '').trim();
-  if (!title) return true;
-
-  // Duration ya normal words ke basis par original artist ke songs ko block nahi karna hai
-  if (EXPLICIT_AI_FAKE_TITLE_PATTERNS.some((pattern) => pattern.test(title))) {
-    return true;
-  }
-  if (EXPLICIT_AI_FAKE_ARTIST_PATTERNS.some((pattern) => pattern.test(artist))) {
-    return true;
-  }
-  return false;
+function isBlockedSearchTrack(track: Track): boolean {
+  return isAiOrJunkTrack(track);
 }
 
 function matchesArtistStrictly(track: Track, targetArtistName: string): boolean {
@@ -123,7 +107,7 @@ function filterAndRankTracks(
 
   for (const track of rawTracks) {
     if (!track || !track.id || seen.has(track.id)) continue;
-    if (isAiOrJunkTrack(track)) continue;
+    if (isBlockedSearchTrack(track)) continue;
     if (options.selectedArtistName && !matchesArtistStrictly(track, options.selectedArtistName)) {
       continue;
     }
@@ -158,6 +142,7 @@ function filterAndRankTracks(
 export const SearchView: React.FC<SearchViewProps> = React.memo(({
   tracks,
   tracksById = {},
+  currentTrackId = null,
   flowStats = {},
   playlists = [],
   followedArtists = [],
@@ -321,7 +306,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
     try {
       const rawAlbumTracks = await fetchOfficialAlbumTracks(album, controller.signal);
       if (controller.signal.aborted) return;
-      const cleanAlbumTracks = rawAlbumTracks.filter((t) => !isAiOrJunkTrack(t));
+      const cleanAlbumTracks = rawAlbumTracks.filter((t) => !isBlockedSearchTrack(t));
       setSelectedAlbumView({
         id: album.id,
         title: album.title,
@@ -532,7 +517,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
     return (
       <PlaylistDetailView
         data={selectedAlbumView}
-        currentTrackId={null}
+        currentTrackId={currentTrackId}
         isLight={isLight}
         onPlayTrack={(track, albumTracks) => onPlayOnlineTrack(track, albumTracks, 'collection')}
         onShuffle={(albumTracks) => {
@@ -556,7 +541,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
     return (
       <PlaylistDetailView
         data={selectedPlaylistView}
-        currentTrackId={null}
+        currentTrackId={currentTrackId}
         isLight={isLight}
         onPlayTrack={(track, playlistTracks) => onPlayOnlineTrack(track, playlistTracks, 'collection')}
         onShuffle={(playlistTracks) => {
@@ -635,7 +620,6 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         ))}
       </div>
 
-      {/* Empty Search / Recent Searches */}
       {!trimmed && !selectedArtist && (
         <section className="space-y-3">
           <div className="flex items-center justify-between">
@@ -688,7 +672,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                 >
                   <button
                     onClick={() => {
-                      if (item.track && !isAiOrJunkTrack(item.track)) {
+                      if (item.track && !isBlockedSearchTrack(item.track)) {
                         onPlayOnlineTrack(item.track, undefined, 'search');
                       } else {
                         onPlayTrack(item.id);
@@ -722,7 +706,6 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         </section>
       )}
 
-      {/* Selected Artist Header */}
       {selectedArtist && (
         <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-white/[0.06] border border-white/10">
           <div className="flex items-center gap-3 min-w-0">
@@ -740,7 +723,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
           <div className="flex items-center gap-2 shrink-0">
             {filteredOnlineResults.length > 0 && onShuffleOnlineTracks && (
               <button
-                onClick={() => onShuffleOnlineTracks(filteredOnlineResults)}
+                onClick={() => onShuffleOnlineTracks(filteredOnlineResults, filteredOnlineResults[0] ?? null)}
                 className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-extrabold transition active:scale-95 shadow"
                 style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
                 title={`Shuffle ${selectedArtist.name}`}
@@ -786,7 +769,6 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         />
       )}
 
-      {/* Online Search Results */}
       {scope !== 'library' && (trimmed || selectedArtist) && (
         <section className="space-y-4">
           {isSearchingOnline ? (
@@ -1154,7 +1136,6 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         </div>
       )}
 
-      {/* Local Library Search Results */}
       {showCategory('tracks') && (scope === 'library' || trimmed) && localResults.tracks.length > 0 && (
         <section className="space-y-2.5">
           {scope === 'library' && (
@@ -1227,7 +1208,6 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         </div>
       )}
 
-      {/* Playlist Picker Modal for any Searched Song */}
       {playlistTargetTrack && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
