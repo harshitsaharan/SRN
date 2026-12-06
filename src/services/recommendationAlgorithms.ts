@@ -2,6 +2,18 @@ import type { PlaybackEvent, Track } from '../types/music';
 
 type RandomSource = () => number;
 
+export interface BuildSpotifyShuffleQueueOptions {
+  currentTrack?: Track;
+  tracks: Track[];
+  recentHistory?: string[];
+  events?: PlaybackEvent[];
+  onlineRecommendations?: Track[];
+  limit?: number;
+  random?: RandomSource;
+  now?: number;
+  historyTracks?: Track[];
+}
+
 const normalize = (value?: string) => (value ?? '').trim().toLocaleLowerCase();
 
 const primaryArtistName = (artist?: string) =>
@@ -35,6 +47,10 @@ const albumKey = (track: Track) => {
 const trackContentFingerprint = (track: Track): string => {
   const cleanTitle = normalize(track.title)
     .replace(/\(.*?\)|\[.*?\]/g, '')
+    .replace(
+      /\b(slowed|reverb|lofi|lo fi|remix|unplugged|acoustic|karaoke|instrumental|live|sped up|nightcore|8d|audio|video|official|version|edit)\b/g,
+      ''
+    )
     .replace(/[^\p{L}\p{N}\s]/gu, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -570,4 +586,119 @@ export function recommendCandidates(
     );
   }
   return selected;
+}
+
+export function buildSpotifyShuffleQueue(
+  options: BuildSpotifyShuffleQueueOptions
+): Track[] {
+  const {
+    currentTrack,
+    tracks,
+    recentHistory = [],
+    events = [],
+    onlineRecommendations = [],
+    limit = 60,
+    random = Math.random,
+    now = Date.now(),
+    historyTracks,
+  } = options;
+
+  const combinedHistoryCatalog = historyTracks ?? [...tracks, ...onlineRecommendations];
+  const seed =
+    currentTrack ??
+    tracks.find((t) => recentHistory.includes(t.id)) ??
+    tracks[0] ??
+    onlineRecommendations[0];
+
+  const baseShuffled = smartShuffle(
+    tracks.filter((t) => !currentTrack || t.id !== currentTrack.id),
+    recentHistory,
+    random,
+    currentTrack
+  );
+
+  const recs = seed
+    ? recommendCandidates(
+        seed,
+        [...onlineRecommendations, ...baseShuffled],
+        events,
+        [
+          ...(currentTrack ? [currentTrack.id] : []),
+          ...recentHistory,
+        ],
+        Math.max(12, Math.ceil(limit * 0.45)),
+        now,
+        combinedHistoryCatalog
+      )
+    : [];
+
+  const merged: Track[] = [];
+  const seenIds = new Set<string>(currentTrack ? [currentTrack.id] : []);
+  const seenFingerprints = new Set<string>(
+    currentTrack ? [trackContentFingerprint(currentTrack)] : []
+  );
+
+  const pushUnique = (track: Track | undefined) => {
+    if (!track || merged.length >= limit) return;
+    if (seenIds.has(track.id)) return;
+    const fp = trackContentFingerprint(track);
+    if (seenFingerprints.has(fp)) return;
+
+    const prev = merged[merged.length - 1] ?? currentTrack;
+    if (prev && artistKey(prev) === artistKey(track) && merged.length < limit - 1) {
+      // Allow same artist only if no other unique candidate remains
+    }
+
+    seenIds.add(track.id);
+    seenFingerprints.add(fp);
+    merged.push(track);
+  };
+
+  let recCursor = 0;
+  let baseCursor = 0;
+  while (
+    merged.length < limit &&
+    (recCursor < recs.length || baseCursor < baseShuffled.length)
+  ) {
+    // Every 3rd slot introduces a smart/online recommendation so the queue feels fresh
+    if (recCursor < recs.length && (merged.length + 1) % 3 === 0) {
+      const candidate = recs[recCursor++];
+      const prev = merged[merged.length - 1] ?? currentTrack;
+      if (prev && artistKey(prev) === artistKey(candidate)) {
+        const altIdx = recs.slice(recCursor).findIndex(
+          (r) => artistKey(r) !== artistKey(prev)
+        );
+        if (altIdx !== -1) {
+          const [alt] = recs.splice(recCursor + altIdx, 1);
+          pushUnique(alt);
+          continue;
+        }
+      }
+      pushUnique(candidate);
+      continue;
+    }
+
+    if (baseCursor < baseShuffled.length) {
+      const candidate = baseShuffled[baseCursor++];
+      const prev = merged[merged.length - 1] ?? currentTrack;
+      if (prev && artistKey(prev) === artistKey(candidate) && baseCursor < baseShuffled.length) {
+        const swapIdx = baseShuffled.slice(baseCursor).findIndex(
+          (c) => artistKey(c) !== artistKey(prev)
+        );
+        if (swapIdx !== -1) {
+          const nextNonSame = baseShuffled.splice(baseCursor + swapIdx, 1)[0];
+          baseShuffled.splice(baseCursor - 1, 0, nextNonSame);
+          pushUnique(baseShuffled[baseCursor - 1]);
+          continue;
+        }
+      }
+      pushUnique(candidate);
+    } else if (recCursor < recs.length) {
+      pushUnique(recs[recCursor++]);
+    } else {
+      break;
+    }
+  }
+
+  return merged;
 }
