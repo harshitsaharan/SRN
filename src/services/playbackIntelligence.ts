@@ -28,7 +28,10 @@ function normalizeTitleKey(title: string): string {
     .replace(/\p{M}/gu, '')
     .toLowerCase()
     .replace(/\(.*?\)|\[.*?\]/g, '')
-    .replace(/\b(slowed|reverb|lofi|lo fi|remix|unplugged|acoustic|karaoke|instrumental|live|sped up|nightcore|8d|official|version|edit)\b/g, '')
+    .replace(
+      /\b(slowed|reverb|lofi|lo fi|remix|unplugged|acoustic|karaoke|instrumental|live|sped up|nightcore|8d|official|version|edit)\b/g,
+      ''
+    )
     .replace(/[^\p{L}\p{N}\s]/gu, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -36,9 +39,16 @@ function normalizeTitleKey(title: string): string {
 
 function buildVibeQuery(track: Track): string {
   const rawLang = (track.language || '').trim().toLowerCase();
-  const haystack = `${track.title} ${track.album} ${track.genre} ${(track.genres ?? []).join(' ')} ${(track.moodTags ?? []).join(' ')}`.toLowerCase();
-  const isPunjabi = /\b(punjabi|bhangra|jatt|gabru|pind|yaari|mitran|akhiyan|qismat)\b/.test(haystack);
-  const isHindi = /\b(hindi|bollywood|zamana|zindagi|mohabbat|ishq|pyaar|pyar|dil|tanhai|bewafa|yaad|safar|ho\s+gaya)\b/.test(haystack);
+  const haystack = `${track.title} ${track.album} ${track.genre} ${(track.genres ?? []).join(' ')} ${(
+    track.moodTags ?? []
+  ).join(' ')}`.toLowerCase();
+  const isPunjabi = /\b(punjabi|bhangra|jatt|gabru|pind|yaari|mitran|akhiyan|qismat)\b/.test(
+    haystack
+  );
+  const isHindi =
+    /\b(hindi|bollywood|zamana|zindagi|mohabbat|ishq|pyaar|pyar|dil|tanhai|bewafa|yaad|safar|ho\s+gaya)\b/.test(
+      haystack
+    );
   const langPrefix = isPunjabi
     ? 'punjabi '
     : isHindi
@@ -48,7 +58,8 @@ function buildVibeQuery(track: Track): string {
         : '';
   const primaryArtist = extractPrimaryArtistName(track.artist);
   const cleanArtist =
-    primaryArtist && !['artist', 'unknown artist', 'local library'].includes(primaryArtist.toLowerCase())
+    primaryArtist &&
+    !['artist', 'unknown artist', 'local library'].includes(primaryArtist.toLowerCase())
       ? primaryArtist
       : '';
 
@@ -127,47 +138,38 @@ export async function getRecommendedTracks({
   const candidateMap = new Map<string, Track>();
   const seenTitles = new Set<string>(excludedTitleSet);
 
-  const poolSource =
-    smartCandidates.length >= Math.min(limit, 8)
-      ? smartCandidates
-      : [...smartCandidates, ...vibeMixTracks];
-
-  for (const track of poolSource) {
-    if (excluded.has(track.id) || candidateMap.has(track.id)) continue;
-    const titleKey = normalizeTitleKey(track.title);
+  const combinedPool = [...smartCandidates, ...vibeMixTracks];
+  for (const track of combinedPool) {
+    if (!track?.id || excluded.has(track.id) || candidateMap.has(track.id)) continue;
+    const titleKey = normalizeTitleKey(track.title || '');
     if (titleKey && seenTitles.has(titleKey)) continue;
     if (titleKey) seenTitles.add(titleKey);
     candidateMap.set(track.id, track);
   }
 
-  let candidates = Array.from(candidateMap.values());
-  if (candidates.length < Math.min(limit, 5)) {
-    const poolSource =
-    smartCandidates.length >= Math.min(limit, 8)
-      ? smartCandidates
-      : [...smartCandidates, ...vibeMixTracks];
+  const candidates = Array.from(candidateMap.values());
+  if (candidates.length === 0) return [];
 
-  for (const track of poolSource) {
-      if (excluded.has(track.id) || candidateMap.has(track.id)) continue;
-      candidateMap.set(track.id, track);
-    }
-    candidates = Array.from(candidateMap.values());
-  }
-
-  // Quality over quantity: reject low-similarity or clashing candidates strictly; never pad with unfiltered tracks
-  const finalPool = candidates.filter((cand) => {
-    const match = evaluateMusicalMatch(currentTrack, cand, DEFAULT_VIBE_WEIGHTS, 0.5);
+  const matchedPool = candidates.filter((cand) => {
+    const match = evaluateMusicalMatch(currentTrack, cand, DEFAULT_VIBE_WEIGHTS, 0.42);
     if (match.accepted) return true;
     if (
-      cand.smartReason === 'Related track radio' &&
       !match.rejectionReason?.startsWith('vibe_clash') &&
       !match.rejectionReason?.startsWith('audio_feature_clash') &&
       !match.rejectionReason?.startsWith('language_mismatch')
     ) {
-      return scoreVibeSimilarity(currentTrack, cand) >= 0.45;
+      return scoreVibeSimilarity(currentTrack, cand) >= 0.35;
     }
     return false;
   });
+
+  const finalPool =
+    matchedPool.length >= Math.min(limit, 4)
+      ? matchedPool
+      : [
+          ...matchedPool,
+          ...candidates.filter((c) => !matchedPool.some((m) => m.id === c.id)),
+        ].slice(0, Math.max(limit, 10));
 
   if (signal?.aborted || finalPool.length === 0) return [];
 
