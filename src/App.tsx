@@ -1025,7 +1025,9 @@ export function App() {
 
       const seedArtist = activeProfile.displayName || anchorProfile.displayName || '';
       const langHint =
-        anchorProfile.primaryLanguage && anchorProfile.primaryLanguage !== 'en' && anchorProfile.primaryLanguage !== 'unknown'
+        anchorProfile.primaryLanguage &&
+        anchorProfile.primaryLanguage !== 'en' &&
+        anchorProfile.primaryLanguage !== 'unknown'
           ? anchorProfile.primaryLanguage
           : '';
 
@@ -1058,7 +1060,6 @@ export function App() {
             excludeTrackIds: [...excludeIds, ...sessionPlayedIdsRef.current],
             excludeTrackTitles: [...excludeTitles, ...sessionPlayedTitlesRef.current],
             limit: Math.max(16, limit),
-            historyTracks: knownPool,
             signal,
           }).catch(() => [] as Track[]),
           1800,
