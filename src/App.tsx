@@ -5229,3 +5229,803 @@ export function App() {
                             <span className="block truncate text-xs font-extrabold">{profile.name}</span>
                             <span className="block truncate text-[9px] text-white/50">
                               {active ? 'Active profile' : profile.handle || 'Local profile'}
+                            </span>
+                          </span>
+                          {active && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-300" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditLocalProfile(profile)}
+                          className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-white/60 transition hover:bg-white/10 hover:text-white"
+                          aria-label={`Edit ${profile.name}`}
+                          title="Edit profile"
+                        >
+                          <Settings className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteLocalProfile(profile)}
+                          className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-white/50 transition hover:bg-rose-400/15 hover:text-rose-200"
+                          aria-label={`Delete ${profile.name}`}
+                          title="Delete local profile"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                  {savedProfiles.length === 0 && (
+                    <p className="rounded-2xl border border-dashed border-white/15 px-3 py-4 text-center text-[11px] text-white/55">
+                      Create a local profile to personalize SRN on this device.
+                    </p>
+                  )}
+                  {profileActionError && (
+                    <p role="alert" className="px-2 text-[10px] font-semibold text-rose-200">
+                      {profileActionError}
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-0.5 border-t border-white/10 pt-1 text-xs font-semibold">
+                  <button
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      setProfileDashboardOpen(true);
+                    }}
+                    className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
+                  >
+                    <User className="w-4 h-4 opacity-85" />
+                    <span>My Profile</span>
+                  </button>
+                  <button
+                    onClick={() => openEditLocalProfile(userProfile)}
+                    className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
+                  >
+                    <UserCheck className="w-4 h-4 opacity-85" />
+                    <span>Manage Pass &amp; Studio</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      setSettingsOpen(true);
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
+                  >
+                    <span className="flex items-center gap-3">
+                      <Disc3 className="w-4 h-4 opacity-85" />
+                      <span>Music catalogue</span>
+                    </span>
+                    <span className="text-[11px] text-white/65 font-semibold">
+                      {catalogueMode === 'hires' ? 'Hi-Res' : 'Worldwide'}
+                    </span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      setDspDrawerOpen(true);
+                    }}
+                    className="w-full flex items-center justify-between gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
+                  >
+                    <span className="flex items-center gap-3">
+                      <Sliders className="w-4 h-4 opacity-85" />
+                      <span>Audio DSP &amp; 10-Band EQ</span>
+                    </span>
+                    {settings.singMode !== 'off' && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--ink-primary)]">
+                        SING
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      setSleepModalOpen(true);
+                    }}
+                    className="w-full flex items-center justify-between gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
+                  >
+                    <span className="flex items-center gap-3">
+                      <Moon className="w-4 h-4 opacity-85" />
+                      <span>Sleep Timer</span>
+                    </span>
+                    {(sleepRemainingSec !== null || sleepAfterTrack) && (
+                      <span className="text-[10px] font-mono text-[var(--ink-primary)]">
+                        {sleepAfterTrack
+                          ? '1 Track'
+                          : `${Math.floor((sleepRemainingSec ?? 0) / 60)}m`}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      setSettingsOpen(true);
+                    }}
+                    className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
+                  >
+                    <Settings className="w-4 h-4 opacity-85" />
+                    <span>Settings</span>
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="space-y-3 srn-fade-in">
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setAccountMenuView('main')}
+                    className="p-1.5 rounded-full hover:bg-white/10 transition"
+                    aria-label="Back to account menu"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
+                  <div className="text-[15px] font-extrabold">Catalogue</div>
+                </div>
+                <p className="text-[11px] text-white/60 leading-relaxed px-1">
+                  SRN applies your active music catalog routing live across Search &amp; Home.
+                </p>
+
+                <div className="space-y-2 pt-1">
+                  <button
+                    onClick={() => {
+                      setCatalogueMode('worldwide');
+                      try {
+                        localStorage.setItem('srn_catalogue_mode', 'worldwide');
+                      } catch {}
+                      updateSettings({ audioQuality: 'studio' });
+                      setAccountMenuView('main');
+                      showToast('Switched to Worldwide Music Catalogue');
+                    }}
+                    className={`w-full p-3 rounded-2xl text-left transition flex items-start justify-between gap-3 ${
+                      catalogueMode === 'worldwide'
+                        ? 'bg-white/[0.11] border border-white/25'
+                        : 'bg-white/[0.04] hover:bg-white/[0.08] border border-transparent'
+                    }`}
+                  >
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-extrabold">Worldwide All Music</div>
+                      <div className="text-[11px] text-white/55 leading-snug">
+                        Full-length songs across worldwide music catalogs in every language.
+                      </div>
+                    </div>
+                    {catalogueMode === 'worldwide' && (
+                      <Check className="w-4 h-4 text-white shrink-0 mt-0.5" />
+                    )}
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      setCatalogueMode('hires');
+                      try {
+                        localStorage.setItem('srn_catalogue_mode', 'hires');
+                      } catch {}
+                      updateSettings({ audioQuality: 'high' });
+                      setAccountMenuView('main');
+                      showToast('Prioritizing 320K Hi-Res Studio streams');
+                    }}
+                    className={`w-full p-3 rounded-2xl text-left transition flex items-start justify-between gap-3 ${
+                      catalogueMode === 'hires'
+                        ? 'bg-white/[0.11] border border-white/25'
+                        : 'bg-white/[0.04] hover:bg-white/[0.08] border border-transparent'
+                    }`}
+                  >
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-extrabold">320K Hi-Res Direct</div>
+                      <div className="text-[11px] text-white/55 leading-snug">
+                        Uncolored 320kbps AAC direct CDN streams with Replay/Flow telemetry priority.
+                      </div>
+                    </div>
+                    {catalogueMode === 'hires' && (
+                      <Check className="w-4 h-4 text-white shrink-0 mt-0.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      <main className="relative z-10 flex-1 min-w-0 px-3.5 sm:px-8 pt-4 lg:pt-6 pb-40 lg:pb-28">
+        <div key={activeTab} className="max-w-6xl mx-auto space-y-6 srn-tab-enter">
+          {activeTab === 'home' && (
+            <HomeView
+              tracks={tracks}
+              tracksById={tracksById}
+              recentIds={recentIds}
+              favoriteIds={favoriteIds}
+              bannedIds={bannedIds}
+              flowStats={flowStats}
+              flowActive={flowActive}
+              currentTrackId={currentTrack?.id ?? null}
+              isPlaying={isPlaying}
+              settings={settings}
+              onStartFlow={handleStartFlow}
+              onPlayTrack={handlePlayTrack}
+              onAddToQueue={handleAddToQueue}
+              onPlayOnlineTrack={handlePlayOnlineTrack}
+              onShuffleOnlineTracks={handleShuffleOnlineTracks}
+              onAddOnlineTrackToQueue={handleAddOnlineTrackToQueue}
+              onToggleLike={handleToggleLike}
+              onUnbanAll={handleUnbanAll}
+              onOpenCustomisation={handleOpenCustomisation}
+              onUpdateFlowTuner={handleUpdateFlowTuner}
+              onOpenSearch={handleOpenSearchTab}
+              registerBackHandler={registerSubViewBack}
+              onNotify={showToast}
+              onDownloadTrack={handleDownloadSong}
+              onOpenTrackMenu={setActionModalTrack}
+              userName={userProfile?.name}
+              favoriteArtists={settings.favoriteArtists}
+              followedArtists={followedArtists}
+              onToggleFollowArtist={handleToggleFollowArtist}
+            />
+          )}
+
+          {activeTab === 'ytmusic' && (
+            <Suspense
+              fallback={
+                <div className="py-16 text-center text-xs text-white/50">Loading Explore...</div>
+              }
+            >
+              <YtMusicView
+                currentTrackId={currentTrack?.id ?? null}
+                favoriteIds={favoriteIds}
+                followedArtists={followedArtists}
+                settings={settings}
+                onPlayOnlineTrack={handlePlayOnlineTrack}
+                onShuffleOnlineTracks={handleShuffleOnlineTracks}
+                onAddOnlineTrackToQueue={handleAddOnlineTrackToQueue}
+                onToggleLike={handleToggleLike}
+                onToggleFollowArtist={handleToggleFollowArtist}
+                onOpenTrackMenu={setActionModalTrack}
+                registerBackHandler={registerSubViewBack}
+              />
+            </Suspense>
+          )}
+
+          {activeTab === 'search' && (
+            <Suspense
+              fallback={
+                <div className="py-16 text-center text-xs text-white/50">Loading Search...</div>
+              }
+            >
+              <SearchView
+                tracks={tracks}
+                tracksById={tracksById}
+                flowStats={flowStats}
+                playlists={playlists}
+                followedArtists={followedArtists}
+                settings={settings}
+                searchHistory={searchHistory}
+                onPlayTrack={(id, seekTo) => {
+                  const t = tracksById[id];
+                  if (t) recordSearchHistory(t);
+                  handlePlayTrack(id, seekTo);
+                }}
+                onAddToQueue={handleAddToQueue}
+                onPlayOnlineTrack={(track, ctx, mode) => {
+                  recordSearchHistory(track);
+                  handlePlayOnlineTrack(track, ctx, mode);
+                }}
+                onShuffleOnlineTracks={handleShuffleOnlineTracks}
+                onAddOnlineTrackToQueue={handleAddOnlineTrackToQueue}
+                onAddTrackToPlaylist={handleAddTrackToPlaylist}
+                onAddOnlineTrackToPlaylist={handleAddOnlineTrackToPlaylist}
+                onCreatePlaylist={handleCreatePlaylist}
+                onToggleFollowArtist={handleToggleFollowArtist}
+                onOpenTrackMenu={setActionModalTrack}
+                onDownloadTrack={handleDownloadSong}
+                onRemoveSearchHistory={handleRemoveSearchHistory}
+                onClearSearchHistory={handleClearSearchHistory}
+                registerBackHandler={registerSubViewBack}
+                onBackToHome={() => navigateTab('home')}
+              />
+            </Suspense>
+          )}
+
+          {activeTab === 'library' && (
+            <Suspense
+              fallback={
+                <div className="py-16 text-center text-xs text-white/50">Loading Library...</div>
+              }
+            >
+              <LibraryView
+                tracks={tracks}
+                tracksById={tracksById}
+                playlists={playlists}
+                folders={folders}
+                favoriteIds={favoriteIds}
+                followedArtists={followedArtists}
+                currentTrackId={currentTrack?.id ?? null}
+                settings={settings}
+                isImporting={isImporting}
+                onImportFiles={handleImportFiles}
+                onPlayTrackList={handlePlayTrackList}
+                onAddToQueue={handleAddToQueue}
+                onToggleLike={handleToggleLike}
+                onToggleFollowArtist={handleToggleFollowArtist}
+                onPlayFollowedArtist={handlePlayFollowedArtist}
+                onDeleteImportedTrack={handleDeleteImportedTrack}
+                onCreatePlaylist={handleCreatePlaylist}
+                onRenamePlaylist={handleRenamePlaylist}
+                onDeletePlaylist={handleDeletePlaylist}
+                onAddTrackToPlaylist={handleAddTrackToPlaylist}
+                onRemoveTrackFromPlaylist={handleRemoveTrackFromPlaylist}
+                onCreateFolder={handleCreateFolder}
+                onDeleteFolder={handleDeleteFolder}
+                onAddTrackToFolder={handleAddTrackToFolder}
+                onSaveListOffline={handleSaveListOffline}
+                batchOfflineBusy={batchOfflineBusy}
+                registerBackHandler={registerSubViewBack}
+              />
+            </Suspense>
+          )}
+
+          {activeTab === 'classipod' && (
+            <Suspense
+              fallback={
+                <div className="py-16 text-center text-xs text-white/50">Loading ClassiPod...</div>
+              }
+            >
+              <ClassipodView
+                tracks={tracks}
+                playlists={playlists}
+                favoriteIds={favoriteIds}
+                currentTrack={currentTrack}
+                isPlaying={isPlaying}
+                currentTime={currentTime}
+                duration={duration}
+                settings={settings}
+                onPlayTrackList={handlePlayTrackList}
+                onStartFlow={handleStartFlow}
+                onTogglePlay={handleTogglePlay}
+                onPrev={handlePrev}
+                onNext={() => advanceNext(settings.automixEnabled, true)}
+                onSeek={handleSeekTrack}
+                onUpdateSettings={updateSettings}
+              />
+            </Suspense>
+          )}
+        </div>
+      </main>
+
+      <MiniPlayer
+        track={currentTrack}
+        isPlaying={isPlaying}
+        isBuffering={isBuffering}
+        currentTime={currentTime}
+        duration={duration}
+        isLiked={currentTrack ? favoriteIds.includes(currentTrack.id) : false}
+        settings={settings}
+        onTogglePlay={handleTogglePlay}
+        onPrev={handlePrev}
+        onNext={handleNextTrack}
+        onToggleLike={handleToggleLike}
+        onExpand={handleExpandNowPlaying}
+        onToggleQueue={handleToggleQueueDrawer}
+        onCycleSing={handleCycleSing}
+        onToggleShuffle={handleToggleShuffle}
+      />
+
+      <div className="lg:hidden fixed bottom-0 left-3 right-3 z-30 pb-[max(0.6rem,env(safe-area-inset-bottom))] srn-gpu">
+        <nav
+          className="grid h-[52px] w-full grid-cols-4 items-center gap-0.5 rounded-full border border-white/10 bg-gradient-to-b from-zinc-800/95 to-zinc-950/95 px-1.5 shadow-2xl backdrop-blur-xl"
+          aria-label="Mobile Navigation"
+        >
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => navigateTab(item.id)}
+                aria-current={active ? 'page' : undefined}
+                className={`h-[44px] min-w-0 rounded-full flex flex-col items-center justify-center gap-0.5 text-[9px] font-semibold transition active:scale-95 ${
+                  active ? 'text-white' : 'text-white/55 hover:text-white/90'
+                }`}
+              >
+                <Icon className={`h-[15px] w-[15px] ${active ? 'stroke-[2.2]' : 'stroke-[1.7]'}`} />
+                <span className="max-w-full truncate">{item.shortLabel}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      <Suspense fallback={null}>
+        <NowPlayingOverlay
+          isOpen={nowPlayingOpen}
+          onClose={handleCloseNowPlaying}
+          track={currentTrack}
+          tracksById={tracksById}
+          queueIds={queueIds}
+          currentIndex={currentIndex}
+          flowActive={flowActive}
+          isPlaying={isPlaying}
+          isBuffering={isBuffering}
+          currentTime={currentTime}
+          duration={duration}
+          isLiked={currentTrack ? favoriteIds.includes(currentTrack.id) : false}
+          settings={settings}
+          onTogglePlay={handleTogglePlay}
+          onPrev={handlePrev}
+          onNext={handleNextTrack}
+          onSeek={handleSeekTrack}
+          onToggleLike={handleToggleLike}
+          onBanTrack={handleBanTrack}
+          onUpdateSettings={updateSettings}
+          onCycleSing={handleCycleSing}
+          onOpenDsp={handleOpenDspDrawer}
+          onOpenTelemetry={handleOpenTelemetryModal}
+          onAttachLrcFile={handleAttachLrcFile}
+          onPlayAtIndex={handlePlayAtIndex}
+          onReorderQueue={handleReorderQueue}
+          onRemoveAtIndex={handleRemoveQueueIndex}
+          onClearUpcoming={handleClearUpcoming}
+          onShuffleUpcoming={handleShuffleUpcoming}
+          onSaveQueue={handleSaveQueueAsPlaylist}
+          onDownloadUpcoming={handleDownloadUpcoming}
+          onToggleShuffle={handleToggleShuffle}
+          smartShuffleLoading={smartShuffleLoading}
+          onRefreshSmartShuffle={handleRefreshSmartShuffle}
+          onOpenSleepTimer={handleOpenSleepModal}
+          sleepTimerActive={sleepDeadlineMs !== null || sleepAfterTrack}
+          onShareTrack={handleShareTrack}
+          onStartRadio={handleStartSongRadio}
+          onDownloadTrack={handleDownloadSong}
+          onSaveOffline={handleSaveTrackOffline}
+          onRemoveOffline={handleRemoveOfflineTrack}
+          isSavingOffline={currentTrack ? Boolean(savingOfflineIds[currentTrack.id]) : false}
+          autoplaySimilar={settings.autoplaySimilar}
+          onToggleAutoplaySimilar={() =>
+            updateSettings({ autoplaySimilar: !settings.autoplaySimilar })
+          }
+          onNotify={showToast}
+          lyricsLoading={lyricsLoading}
+          onRetryFetchLyrics={handleRetryFetchLyrics}
+        />
+      </Suspense>
+
+      {profileModalOpen && (
+        <Suspense fallback={null}>
+          <WelcomeLoginPage
+            key={`${profileEditorMode}:${
+              profileEditingProfile?.id ?? profileEditingProfile?.name ?? 'new'
+            }`}
+            initialProfile={profileEditingProfile}
+            initialName={profileEditingProfile?.name ?? ''}
+            initialAccent={profileEditingProfile?.accentColor ?? settings.manualInk.accent}
+            initialGlassStyle={profileEditingProfile?.glassStyle ?? settings.glassStyle}
+            initialAudioQuality={profileEditingProfile?.audioQuality ?? settings.audioQuality}
+            initialDataMode={profileEditingProfile?.dataNetworkMode ?? settings.dataNetworkMode}
+            initialInkMode={profileEditingProfile?.inkMode ?? settings.inkMode}
+            initialFavoriteArtists={
+              profileEditingProfile?.favoriteArtists ?? settings.favoriteArtists
+            }
+            previewTrack={currentTrack}
+            profileMode={profileEditorMode}
+            required={profileSetupRequired}
+            onComplete={handleSaveUserProfile}
+            onCancel={
+              profileSetupRequired
+                ? undefined
+                : () => {
+                    setProfileModalOpen(false);
+                    setProfileEditingProfile(null);
+                  }
+            }
+          />
+        </Suspense>
+      )}
+
+      {queueDrawerOpen && (
+        <div
+          className="fixed inset-0 z-40 flex justify-end bg-black/50 backdrop-blur-sm"
+          onClick={() => setQueueDrawerOpen(false)}
+        >
+          <div
+            className={`w-full max-w-md h-full border-l p-5 backdrop-blur-2xl shadow-2xl srn-drawer-right ${
+              isLight
+                ? 'bg-white/95 text-zinc-900 border-zinc-200'
+                : 'bg-zinc-950/95 text-white border-white/15'
+            }`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <Suspense fallback={null}>
+              <QueuePanel
+                tracksById={tracksById}
+                queueIds={queueIds}
+                currentIndex={currentIndex}
+                flowActive={flowActive}
+                smartShuffleEnabled={settings.shuffleEnabled && settings.smartShuffleEnabled}
+                smartShuffleLoading={smartShuffleLoading}
+                autoplaySimilar={settings.autoplaySimilar}
+                onToggleAutoplaySimilar={() =>
+                  updateSettings({ autoplaySimilar: !settings.autoplaySimilar })
+                }
+                onRefreshSmartShuffle={() => {
+                  if (currentTrack) void weaveSmartShuffleForTrack(currentTrack, true);
+                }}
+                onPlayAtIndex={(idx) => void playAtQueueIndex(idx, false)}
+                onReorderQueue={handleReorderQueue}
+                onRemoveAtIndex={handleRemoveQueueIndex}
+                onClearUpcoming={handleClearUpcoming}
+                onShuffleUpcoming={handleShuffleUpcoming}
+                onSaveQueue={handleSaveQueueAsPlaylist}
+                onDownloadUpcoming={handleDownloadUpcoming}
+                onClose={() => setQueueDrawerOpen(false)}
+                isLight={isLight}
+              />
+            </Suspense>
+          </div>
+        </div>
+      )}
+
+      <Suspense fallback={null}>
+        <AudioPipelineDrawer
+          isOpen={dspDrawerOpen}
+          onClose={() => setDspDrawerOpen(false)}
+          settings={settings}
+          isPlaying={isPlaying}
+          onUpdateSettings={updateSettings}
+          onOpenTelemetry={() => setTelemetryOpen(true)}
+          onTestCrossfadeNow={() => advanceNext(true, true)}
+          hasNextTrack={hasNextTrack}
+        />
+      </Suspense>
+
+      <Suspense fallback={null}>
+        <CustomisationDrawer
+          isOpen={customDrawerOpen}
+          onClose={() => setCustomDrawerOpen(false)}
+          settings={settings}
+          autoInkPalette={autoInkPalette}
+          onUpdateSettings={updateSettings}
+          onExportBackup={handleExportBackup}
+          onImportBackup={handleImportBackup}
+        />
+      </Suspense>
+
+      <Suspense fallback={null}>
+        <SettingsPage
+          isOpen={settingsOpen}
+          settings={settings}
+          userName={userProfile?.name}
+          offlineCount={offlineCachedTracks.length}
+          offlineBytes={offlineStorageBytes}
+          onClose={() => setSettingsOpen(false)}
+          onOpenProfile={() => {
+            setSettingsOpen(false);
+            setProfileDashboardOpen(true);
+          }}
+          onOpenPassStudio={() => {
+            setSettingsOpen(false);
+            openEditLocalProfile(userProfile);
+          }}
+          onOpenPlaybackDsp={() => {
+            setSettingsOpen(false);
+            setDspDrawerOpen(true);
+          }}
+          onOpenAppearance={() => {
+            setSettingsOpen(false);
+            setCustomDrawerOpen(true);
+          }}
+          onOpenSleepTimer={() => {
+            setSettingsOpen(false);
+            setSleepModalOpen(true);
+          }}
+          onOpenTelemetry={() => {
+            setSettingsOpen(false);
+            setTelemetryOpen(true);
+          }}
+          onClearOfflineCache={handleClearOfflineCache}
+          onUpdateSettings={updateSettings}
+        />
+      </Suspense>
+
+      <Suspense fallback={null}>
+        <SleepTimerModal
+          isOpen={sleepModalOpen}
+          onClose={() => setSleepModalOpen(false)}
+          deadlineMs={sleepDeadlineMs}
+          remainingSeconds={sleepRemainingSec}
+          afterCurrentTrack={sleepAfterTrack}
+          onStartMinutes={(mins) => {
+            setSleepAfterTrack(false);
+            setSleepDeadlineMs(Date.now() + mins * 60_000);
+            showToast(`Sleep timer set for ${mins} minutes`);
+          }}
+          onStartAfterTrack={() => {
+            setSleepDeadlineMs(null);
+            setSleepAfterTrack(true);
+            showToast('Playback will pause after the current track ends');
+          }}
+          onCancel={() => {
+            setSleepDeadlineMs(null);
+            setSleepAfterTrack(false);
+            showToast('Sleep timer cancelled');
+          }}
+        />
+      </Suspense>
+
+      <Suspense fallback={null}>
+        <SignalTelemetryModal
+          isOpen={telemetryOpen}
+          onClose={() => setTelemetryOpen(false)}
+          currentTrack={currentTrack}
+          automixEnabled={settings.automixEnabled}
+          automixDuration={settings.automixDuration}
+        />
+      </Suspense>
+
+      <HiddenYtAudioEngine
+        ref={hiddenYtRef}
+        onTimeUpdate={(t, d) => {
+          if (!usingHiddenYtRef.current) return;
+          stateRef.current.currentTime = t;
+          setCurrentTime(t);
+          if (d > 0 && Number.isFinite(d)) setDuration(d);
+          const nowMsTick = Date.now();
+          if (nowMsTick - lastPlaybackSaveRef.current >= 3000) {
+            lastPlaybackSaveRef.current = nowMsTick;
+            persistCurrentPlaybackState(t);
+          }
+          if (nowMsTick - lastMediaPosSyncRef.current >= 5000 && d > 0 && Number.isFinite(d)) {
+            lastMediaPosSyncRef.current = nowMsTick;
+            const nativeBridge = (
+              window as unknown as {
+                SrnNative?: {
+                  updateMediaSession?: (
+                    title: string,
+                    artist: string,
+                    album: string,
+                    coverUrl: string,
+                    isPlaying: boolean,
+                    positionMs: number,
+                    durationMs: number,
+                    playbackRate: number
+                  ) => void;
+                };
+              }
+            ).SrnNative;
+            const activeTrack =
+              stateRef.current.currentIndex >= 0
+                ? stateRef.current.tracksById[stateRef.current.queueIds[stateRef.current.currentIndex]]
+                : undefined;
+            if (nativeBridge?.updateMediaSession && activeTrack) {
+              nativeBridge.updateMediaSession(
+                activeTrack.title,
+                activeTrack.artist,
+                activeTrack.album || 'SRN',
+                resolvedMediaArtworkRef.current || activeTrack.coverUrl || '',
+                stateRef.current.isPlaying,
+                Math.round(Math.max(0, t) * 1000),
+                Math.round(d * 1000),
+                stateRef.current.settings.playbackRate || 1
+              );
+            } else if (
+              'mediaSession' in navigator &&
+              typeof navigator.mediaSession.setPositionState === 'function'
+            ) {
+              try {
+                navigator.mediaSession.setPositionState({
+                  duration: d,
+                  playbackRate: stateRef.current.settings.playbackRate || 1,
+                  position: Math.max(0, Math.min(d, t)),
+                });
+              } catch {}
+            }
+          }
+        }}
+        onStateChange={(st) => {
+          if (!usingHiddenYtRef.current) return;
+          if (st === 'playing') {
+            setIsBuffering(false);
+            setIsPlaying(true);
+          } else if (st === 'paused') {
+            setIsBuffering(false);
+            setIsPlaying(false);
+          } else if (st === 'buffering') {
+            setIsBuffering(true);
+          }
+        }}
+        onEnded={() => {
+          if (!usingHiddenYtRef.current) return;
+          setIsBuffering(false);
+          advanceNext(false, false);
+        }}
+        onError={() => {
+          if (!usingHiddenYtRef.current) return;
+          setIsBuffering(false);
+          const { queueIds: q, currentIndex: idx } = stateRef.current;
+          const failedId = idx >= 0 ? q[idx] : undefined;
+          if (failedId) {
+            failedStreamTrackIdsRef.current.add(failedId);
+          }
+          if (idx >= 0 && idx + 1 < q.length) {
+            void playAtQueueIndex(idx + 1, false, undefined, 1);
+          } else {
+            setIsPlaying(false);
+          }
+        }}
+      />
+
+      <TrackActionModal
+        track={actionModalTrack}
+        playlists={playlists}
+        isLiked={actionModalTrack ? favoriteIds.includes(actionModalTrack.id) : false}
+        isArtistFollowed={
+          actionModalTrack
+            ? isArtistFollowed(
+                followedArtists,
+                extractPrimaryArtistName(actionModalTrack.artist)
+              )
+            : false
+        }
+        onClose={() => setActionModalTrack(null)}
+        onPlayNow={(t) => {
+          if (t.audioUrl.startsWith('http') || t.ytVideoId) {
+            handlePlayOnlineTrack(t);
+          } else {
+            handlePlayTrack(t.id);
+          }
+        }}
+        onPlayNext={handlePlayNextTrack}
+        onAddToQueue={(t) => {
+          if (t.audioUrl.startsWith('http') || t.ytVideoId) {
+            handleAddOnlineTrackToQueue(t);
+          } else {
+            handleAddToQueue(t.id);
+          }
+        }}
+        onToggleLike={handleToggleLike}
+        onToggleFollowArtist={handleToggleFollowArtist}
+        onStartRadio={handleStartSongRadio}
+        onAddToPlaylist={handleAddOnlineTrackToPlaylist}
+        onCreatePlaylistAndAdd={handleCreatePlaylistAndAddTrack}
+        onDownloadTrack={handleDownloadSong}
+        onSaveOffline={handleSaveTrackOffline}
+        onRemoveOffline={handleRemoveOfflineTrack}
+        isSavedOffline={
+          actionModalTrack
+            ? Boolean((tracksById[actionModalTrack.id] ?? actionModalTrack).cachedOffline)
+            : false
+        }
+        isSavingOffline={
+          actionModalTrack ? Boolean(savingOfflineIds[actionModalTrack.id]) : false
+        }
+      />
+
+      <Suspense fallback={null}>
+        <DownloadManagerModal
+          isOpen={downloadManagerOpen}
+          jobs={downloadJobs}
+          onClose={() => setDownloadManagerOpen(false)}
+          onClear={() => setDownloadJobs([])}
+          onCancel={handleCancelDownloadBatch}
+        />
+      </Suspense>
+
+      {(toastMessage || !isOnline) && (
+        <div className="fixed left-1/2 -translate-x-1/2 bottom-[calc(134px+env(safe-area-inset-bottom))] lg:bottom-[84px] z-50 pointer-events-none flex flex-col items-center gap-1.5 w-[min(92vw,380px)]">
+          {!isOnline && (
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/35 bg-zinc-950/90 px-3 py-1 text-[11px] font-semibold text-amber-200 shadow-lg backdrop-blur-xl">
+              <WifiOff className="w-3.5 h-3.5 shrink-0" />
+              <span>Offline mode · Cached &amp; local songs ready</span>
+            </div>
+          )}
+          {toastMessage && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-full border border-white/15 bg-zinc-950/92 px-4 py-2 text-center text-xs font-semibold text-white shadow-2xl backdrop-blur-xl srn-fade-in"
+            >
+              {toastMessage}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;
