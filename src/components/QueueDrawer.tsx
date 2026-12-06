@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -65,6 +65,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
   const [saveFormOpen, setSaveFormOpen] = useState(false);
   const [playlistName, setPlaylistName] = useState('My Queue');
+  const autoTriggeredTrackRef = useRef<string | null>(null);
 
   const currentTrack = currentIndex >= 0 ? tracksById[queueIds[currentIndex]] : undefined;
   const upcomingItems = useMemo(() => {
@@ -81,6 +82,32 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
   }, [queueIds, currentIndex, tracksById]);
 
   const upcomingCount = upcomingItems.length;
+
+  useEffect(() => {
+    if (upcomingCount > 0) {
+      autoTriggeredTrackRef.current = null;
+      return;
+    }
+    if (
+      currentTrack &&
+      !currentTrack.isBuiltIn &&
+      (flowActive || smartShuffleEnabled || autoplaySimilar) &&
+      !smartShuffleLoading &&
+      onRefreshSmartShuffle &&
+      autoTriggeredTrackRef.current !== currentTrack.id
+    ) {
+      autoTriggeredTrackRef.current = currentTrack.id;
+      onRefreshSmartShuffle();
+    }
+  }, [
+    autoplaySimilar,
+    currentTrack,
+    flowActive,
+    onRefreshSmartShuffle,
+    smartShuffleEnabled,
+    smartShuffleLoading,
+    upcomingCount,
+  ]);
 
   return (
     <div className="flex flex-col h-full">
@@ -266,7 +293,10 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
                 className="w-11 h-11 rounded-xl object-cover shrink-0"
               />
               <div className="min-w-0 flex-1">
-                <div className="text-sm font-semibold truncate" style={{ color: 'var(--ink-primary)' }}>
+                <div
+                  className="text-sm font-semibold truncate"
+                  style={{ color: 'var(--ink-primary)' }}
+                >
                   {currentTrack.title}
                 </div>
                 <div className="text-xs opacity-70 truncate">{currentTrack.artist}</div>
@@ -292,17 +322,19 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
                     : `Similar tracks will auto-queue based on “${currentTrack.title}”.`}
                 </div>
               )}
-              {currentTrack && onRefreshSmartShuffle && (autoplaySimilar || smartShuffleEnabled || flowActive) && (
-                <button
-                  type="button"
-                  onClick={onRefreshSmartShuffle}
-                  disabled={smartShuffleLoading}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] transition disabled:opacity-40"
-                >
-                  <RefreshCw className={`w-3 h-3 ${smartShuffleLoading ? 'animate-spin' : ''}`} />
-                  <span>{smartShuffleLoading ? 'Finding similar...' : 'Queue similar tracks'}</span>
-                </button>
-              )}
+              {currentTrack &&
+                onRefreshSmartShuffle &&
+                (autoplaySimilar || smartShuffleEnabled || flowActive) && (
+                  <button
+                    type="button"
+                    onClick={onRefreshSmartShuffle}
+                    disabled={smartShuffleLoading}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] transition disabled:opacity-40"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${smartShuffleLoading ? 'animate-spin' : ''}`} />
+                    <span>{smartShuffleLoading ? 'Finding similar...' : 'Queue similar tracks'}</span>
+                  </button>
+                )}
             </div>
           ) : (
             <div className="space-y-1.5">
@@ -343,7 +375,11 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
                       onClick={() => onPlayAtIndex(absIdx)}
                       className="relative w-10 h-10 rounded-lg overflow-hidden shrink-0 group/cover"
                     >
-                      <img src={track.coverUrl} alt={track.title} className="w-full h-full object-cover" />
+                      <img
+                        src={track.coverUrl}
+                        alt={track.title}
+                        className="w-full h-full object-cover"
+                      />
                       <div className="absolute inset-0 bg-black/50 opacity-0 group-hover/cover:opacity-100 flex items-center justify-center transition">
                         <Play className="w-4 h-4 text-white fill-white" />
                       </div>
