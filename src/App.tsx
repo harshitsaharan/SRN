@@ -32,7 +32,6 @@ import { submitListenBrainz } from './services/listenBrainz';
 import { getRecommendedTracks, recordPlaybackEvent } from './services/playbackIntelligence';
 import { smartShuffle } from './services/recommendationAlgorithms';
 import {
-  isMusicallyCoherent,
   normalizeArtistKey,
   normalizeSongTitleKey,
   rankUniversalRecommendations,
@@ -319,19 +318,8 @@ function spotifyStyleShuffleIds(
   const healthyKnownIds = knownIds.filter((id) => !failedStreamIds?.has(id));
   const poolIds = healthyKnownIds.length > 0 ? healthyKnownIds : knownIds;
 
-  const coherentKnownIds = anchorTrack
-    ? poolIds.filter((id) => isMusicallyCoherent(anchorTrack, tracksById[id]))
-    : poolIds;
-
-  const effectiveIds = anchorTrack && coherentKnownIds.length === 0 ? [] : coherentKnownIds;
-
-  const unplayedInSession = effectiveIds.filter((id) => {
-    if (sessionPlayedIds?.has(id)) return false;
-    const tKey = normalizeSongTitleKey(tracksById[id]?.title || '');
-    if (tKey && sessionPlayedTitles?.has(tKey)) return false;
-    return true;
-  });
-  const alreadyPlayedInSession = effectiveIds.filter((id) => !unplayedInSession.includes(id));
+  const unplayedInSession = poolIds.filter((id) => !sessionPlayedIds?.has(id));
+  const alreadyPlayedInSession = poolIds.filter((id) => !unplayedInSession.includes(id));
 
   const allCorpus = Object.values(tracksById);
 
@@ -355,7 +343,7 @@ function spotifyStyleShuffleIds(
           sessionPlayedTitles,
           sessionPlayedArtists,
           failedStreamIds,
-          strictRelevance: true,
+          strictRelevance: false,
         }) -
         scoreUniversalCandidate(a, {
           anchorTrack: anchorTrack ?? null,
@@ -367,7 +355,7 @@ function spotifyStyleShuffleIds(
           sessionPlayedTitles,
           sessionPlayedArtists,
           failedStreamIds,
-          strictRelevance: true,
+          strictRelevance: false,
         })
     );
 
@@ -997,9 +985,7 @@ export function App() {
         !banned.includes(t.id) &&
         !excludeIds.includes(t.id) &&
         !failedStreamTrackIdsRef.current.has(t.id) &&
-        !sessionPlayedIdsRef.current.has(t.id) &&
-        !excludedGenres.has(t.genre.toLowerCase()) &&
-        (!anchor || isMusicallyCoherent(anchor, t))
+        !excludedGenres.has(t.genre.toLowerCase())
     );
 
     return rankUniversalRecommendations({
@@ -1015,9 +1001,9 @@ export function App() {
       sessionPlayedTitles: sessionPlayedTitlesRef.current,
       sessionPlayedArtists: sessionPlayedArtistsRef.current,
       failedStreamIds: failedStreamTrackIdsRef.current,
-      preferDiscovery: false,
-      strictRelevance: Boolean(anchor),
-      limit: Math.max(12, candidates.length),
+      preferDiscovery: true,
+      strictRelevance: false,
+      limit: Math.max(20, candidates.length),
     }).map((t) => t.id);
   }, []);
 
@@ -1026,7 +1012,7 @@ export function App() {
       activeTrack: Track,
       excludeIds: Set<string>,
       excludeTitles: Set<string>,
-      limit = 12,
+      limit = 16,
       signal?: AbortSignal
     ): Promise<Track[]> => {
       const anchor = sessionAnchorTrackRef.current ?? activeTrack;
@@ -1046,30 +1032,26 @@ export function App() {
       } = stateRef.current;
 
       const knownPool = [...Object.values(map), ...localTracks].filter(
-        (t) => !isAiOrJunkTrack(t) && isMusicallyCoherent(anchor, t)
+        (t) => !isAiOrJunkTrack(t)
       );
 
-      const q1 = seedArtistName ? `${seedArtistName} official audio` : '';
-      const q2 = seedArtistName ? `${seedArtistName} songs` : '';
+      const q1 = seedArtistName ? `${seedArtistName} songs` : 'top hits mix';
+      const q2 = anchor.title ? `${anchor.title} ${seedArtistName}`.trim() : 'trending songs';
 
       const [resArtist, resArtistBroad, resRecs] = await Promise.allSettled([
-        q1
-          ? withTimeout(fetchStationMixFast(q1).catch(() => [] as Track[]), 2000, [] as Track[])
-          : Promise.resolve([] as Track[]),
-        q2
-          ? withTimeout(fetchStationMixFast(q2).catch(() => [] as Track[]), 2000, [] as Track[])
-          : Promise.resolve([] as Track[]),
+        withTimeout(fetchStationMixFast(q1).catch(() => [] as Track[]), 2200, [] as Track[]),
+        withTimeout(fetchStationMixFast(q2).catch(() => [] as Track[]), 2200, [] as Track[]),
         withTimeout(
           getRecommendedTracks({
             userId: stateRef.current.telemetryUserId,
             currentTrackId: anchor.id,
             currentTrack: anchor,
-            excludeTrackIds: [...excludeIds, ...sessionPlayedIdsRef.current],
-            excludeTrackTitles: [...excludeTitles, ...sessionPlayedTitlesRef.current],
-            limit: Math.max(14, limit),
+            excludeTrackIds: [...excludeIds],
+            excludeTrackTitles: [...excludeTitles],
+            limit: Math.max(16, limit),
             signal,
           }).catch(() => [] as Track[]),
-          1600,
+          1800,
           [] as Track[]
         ),
       ]);
@@ -1089,12 +1071,7 @@ export function App() {
           if (isAiOrJunkTrack(tr)) return false;
           if (failedStreamTrackIdsRef.current.has(tr.id)) return false;
           if (excludeIds.has(tr.id) || banned.includes(tr.id)) return false;
-          if (sessionPlayedIdsRef.current.has(tr.id)) return false;
-          const tKey = normalizeSongTitleKey(tr.title);
-          if (tKey && (excludeTitles.has(tKey) || sessionPlayedTitlesRef.current.has(tKey))) {
-            return false;
-          }
-          return isMusicallyCoherent(anchor, tr);
+          return true;
         })
         .map(sanitizeTrack);
 
@@ -1111,8 +1088,8 @@ export function App() {
         sessionPlayedTitles: sessionPlayedTitlesRef.current,
         sessionPlayedArtists: sessionPlayedArtistsRef.current,
         failedStreamIds: failedStreamTrackIdsRef.current,
-        preferDiscovery: false,
-        strictRelevance: true,
+        preferDiscovery: true,
+        strictRelevance: false,
         limit,
       });
     },
@@ -1414,10 +1391,7 @@ export function App() {
       while (
         nextIdx < workingQueue.length &&
         (failedStreamTrackIdsRef.current.has(workingQueue[nextIdx]) ||
-          (map[workingQueue[nextIdx]] && isAiOrJunkTrack(map[workingQueue[nextIdx]])) ||
-          (anchor &&
-            map[workingQueue[nextIdx]] &&
-            !isMusicallyCoherent(anchor, map[workingQueue[nextIdx]]))) &&
+          (map[workingQueue[nextIdx]] && isAiOrJunkTrack(map[workingQueue[nextIdx]]))) &&
         nextIdx !== idx
       ) {
         nextIdx += 1;
@@ -1438,11 +1412,9 @@ export function App() {
         } else if (cfg.shuffleEnabled && workingQueue.length > 1) {
           const unplayed = workingQueue.filter(
             (id) =>
-              !sessionPlayedIdsRef.current.has(id) &&
               !playedInCycleRef.current.has(id) &&
               !failedStreamTrackIdsRef.current.has(id) &&
-              id !== activeTrack?.id &&
-              (!anchor || isMusicallyCoherent(anchor, map[id]))
+              id !== activeTrack?.id
           );
           if (unplayed.length > 0) {
             const playedSoFar = workingQueue.filter((id) => !unplayed.includes(id));
@@ -1464,11 +1436,8 @@ export function App() {
             nextIdx = playedSoFar.length;
           } else {
             playedInCycleRef.current.clear();
-            const coherentPool = anchor
-              ? workingQueue.filter((id) => isMusicallyCoherent(anchor, map[id]))
-              : workingQueue;
             const reshuffled = spotifyStyleShuffleIds(
-              coherentPool.length > 0 ? coherentPool : workingQueue,
+              workingQueue,
               map,
               stateRef.current.recentIds,
               anchor,
@@ -1763,36 +1732,21 @@ export function App() {
             .map((id) => (map[id]?.title ? normalizeSongTitleKey(map[id].title) : ''))
             .filter(Boolean)
         );
-        const recs = await fetchArtistAndRelatedMix(anchor, excludeIds, excludeTitles, 12);
-        const strictSeedRecs = recs.filter((r) => isMusicallyCoherent(anchor, r));
-        if (strictSeedRecs.length === 0) return;
+        const recs = await fetchArtistAndRelatedMix(anchor, excludeIds, excludeTitles, 16);
+        if (recs.length === 0) return;
 
         const latest = stateRef.current;
-        const cleanRecs = strictSeedRecs.map((r) => sanitizeTrack({ ...r, isSmartPick: false }));
+        const cleanRecs = recs.map((r) => sanitizeTrack({ ...r, isSmartPick: false }));
         const newMap: Record<string, Track> = {};
         for (const r of cleanRecs) newMap[r.id] = r;
         setOnlineTracksMap((prev) => ({ ...prev, ...newMap }));
         mergeOnlineIntoStateRef(newMap);
 
         const existingSet = new Set(latest.queueIds);
-        const existingTitles = new Set(
-          latest.queueIds
-            .map((id) =>
-              stateRef.current.tracksById[id]?.title
-                ? normalizeSongTitleKey(stateRef.current.tracksById[id].title)
-                : ''
-            )
-            .filter(Boolean)
-        );
         const newIds = cleanRecs
           .filter((r) => {
-            if (!isMusicallyCoherent(anchor, r)) return false;
             if (failedStreamTrackIdsRef.current.has(r.id)) return false;
-            if (existingSet.has(r.id) || sessionPlayedIdsRef.current.has(r.id)) return false;
-            const key = normalizeSongTitleKey(r.title);
-            if (key && (existingTitles.has(key) || sessionPlayedTitlesRef.current.has(key))) {
-              return false;
-            }
+            if (existingSet.has(r.id)) return false;
             return true;
           })
           .map((r) => r.id);
@@ -1827,9 +1781,7 @@ export function App() {
 
       const batch =
         contextTracks && contextTracks.length > 0
-          ? contextTracks
-              .filter((t) => !isAiOrJunkTrack(t) && isMusicallyCoherent(track, t))
-              .map(sanitizeTrack)
+          ? contextTracks.filter((t) => !isAiOrJunkTrack(t)).map(sanitizeTrack)
           : [track];
 
       const newMapEntries: Record<string, Track> = { [track.id]: track };
@@ -1845,17 +1797,15 @@ export function App() {
         stateRef.current.queueIds = nextQ;
         setQueueIds(nextQ);
         void playAtQueueIndex(0, false);
-        window.setTimeout(() => void extendSmartQueueForTrack(track), 250);
+        window.setTimeout(() => void extendSmartQueueForTrack(track), 200);
         return;
       }
 
-      const compatibleBatchIds = batch
-        .filter((t) => t.id !== track.id && isMusicallyCoherent(track, t))
-        .map((t) => t.id);
+      const batchIds = batch.filter((t) => t.id !== track.id).map((t) => t.id);
 
       const orderedRest = shuffleEnabled
         ? spotifyStyleShuffleIds(
-            compatibleBatchIds,
+            batchIds,
             stateRef.current.tracksById,
             stateRef.current.recentIds,
             track,
@@ -1865,15 +1815,15 @@ export function App() {
             sessionPlayedArtistsRef.current,
             failedStreamTrackIdsRef.current
           )
-        : compatibleBatchIds;
+        : batchIds;
 
       const nextQ = [track.id, ...orderedRest];
       stateRef.current.queueIds = nextQ;
       setQueueIds(nextQ);
       void playAtQueueIndex(0, false);
 
-      if (nextQ.length < 6) {
-        window.setTimeout(() => void extendSmartQueueForTrack(track), 250);
+      if (nextQ.length < 8) {
+        window.setTimeout(() => void extendSmartQueueForTrack(track), 200);
       }
     },
     [
@@ -1902,7 +1852,7 @@ export function App() {
         repeatMode: nextRepeat,
       });
       handlePlayOnlineTrack(track, undefined, 'radio');
-      showToast(`Playing "${track.artist}" original catalog`);
+      showToast(`Playing radio mix from "${track.title}"`);
     },
     [handlePlayOnlineTrack, resetCurrentSessionMemory, settings.repeatMode, showToast, updateSettings]
   );
@@ -1922,16 +1872,13 @@ export function App() {
           : null;
       const resolvedAnchor = safePreferred ?? cleanList[0];
 
-      const compatibleList = cleanList.filter((t) => isMusicallyCoherent(resolvedAnchor, t));
-      const poolToShuffle = compatibleList.length > 0 ? compatibleList : [resolvedAnchor];
-
       const newMapEntries: Record<string, Track> = {};
-      for (const t of poolToShuffle) newMapEntries[t.id] = t;
+      for (const t of cleanList) newMapEntries[t.id] = t;
       setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
       mergeOnlineIntoStateRef(newMapEntries);
 
       const shuffledIds = spotifyStyleShuffleIds(
-        poolToShuffle.map((t) => t.id),
+        cleanList.map((t) => t.id),
         newMapEntries,
         stateRef.current.recentIds,
         resolvedAnchor,
@@ -1955,7 +1902,7 @@ export function App() {
       stateRef.current.queueIds = shuffledIds;
       setQueueIds(shuffledIds);
       void playAtQueueIndex(0, false);
-      showToast(`Shuffling ${shuffledIds.length} songs by ${seedTrack.artist}`);
+      showToast(`Shuffling ${shuffledIds.length} songs`);
     },
     [
       mergeOnlineIntoStateRef,
@@ -1972,10 +1919,10 @@ export function App() {
       sessionAnchorTrackRef.current = currentTrack;
     }
     const remainingUpcoming = Math.max(0, queueIds.length - 1 - currentIndex);
-    if (remainingUpcoming <= 2) {
+    if (remainingUpcoming <= 3) {
       const timer = window.setTimeout(() => {
         void extendSmartQueueForTrack(currentTrack);
-      }, 650);
+      }, 450);
       return () => window.clearTimeout(timer);
     }
   }, [currentIndex, currentTrack, extendSmartQueueForTrack, queueIds.length]);
