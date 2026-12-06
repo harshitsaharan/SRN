@@ -3582,7 +3582,9 @@ export async function fetchArtistShowcase(
     expiresAt: Date.now() + ARTIST_PROFILE_CACHE_TTL_MS,
   });
   return result;
-  export async function fetchOnlineRecommendationsForShuffle(
+}
+
+export async function fetchOnlineRecommendationsForShuffle(
   seedTracks: readonly Track[],
   excludeIds: ReadonlySet<string> = new Set<string>(),
   limit = 16,
@@ -3649,5 +3651,3 @@ export async function fetchArtistShowcase(
 
   return merged;
 }
-}
-
