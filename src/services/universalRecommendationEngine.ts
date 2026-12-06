@@ -27,11 +27,19 @@ export interface UniversalRankingContext {
   limit?: number;
 }
 
-const AI_OR_JUNK_PATTERNS: RegExp[] = [
-  /\b(ai\s*(cover|song|music|version|remix|generated|voice|track)|sunov?a|udio\.com|suno)\b/i,
-  /\b(compilation|megamix|dj\s*mix|nonstop|non-stop|best\s*of|top\s*100|top\s*50|jukebox|full\s*album)\b/i,
-  /\b(1\s*hour|2\s*hour|3\s*hour|hour\s*loop|slowed\s*\+\s*reverb|sped\s*up|8d\s*audio|nightcore)\b/i,
+const AI_AND_FAKE_PATTERNS: RegExp[] = [
+  /\b(ai\s*(song|songs|music|cover|covers|version|remix|generated|voice|clone|cloning|track|tracks|vocal|vocals|rap|beat|beats)|made\s*with\s*ai|by\s*ai|using\s*ai)\b/i,
+  /\b(suno(\s*ai)?|udio(\s*ai)?|elevenlabs|rvc|jukebox\s*ai|mubert|soundraw|boomy)\b/i,
+  /\b(type\s*beat|free\s*beat|free\s*for\s*profit|karaoke|instrumental\s*cover|tribute\s*to)\b/i,
+  /\b(compilation|megamix|nonstop|non-stop|best\s*of|top\s*100|top\s*50|1\s*hour|2\s*hour|3\s*hour|hour\s*loop)\b/i,
+  /\b(slowed\s*\+\s*reverb|sped\s*up|8d\s*audio|nightcore)\b/i,
   /\b(sonubanga|your\s*fake\s*friends|global\s*music\s*catalog)\b/i,
+];
+
+const AI_ARTIST_NAME_PATTERNS: RegExp[] = [
+  /\b(ai\s+music|ai\s+songs|ai\s+covers|ai\s+artist|ai\s+singer|ai\s+records|ai\s+lab|suno\s+ai)\b/i,
+  /^ai\s+[-–—:|]/i,
+  /[-–—:|]\s*ai$/i,
 ];
 
 const STYLE_KEYWORDS = [
@@ -64,6 +72,8 @@ const STYLE_KEYWORDS = [
   'jazz',
   'ghazal',
   'sufi',
+  'emo rap',
+  'cloud rap',
 ];
 
 export function normalizeArtistKey(artist?: string): string {
@@ -116,31 +126,39 @@ export function inferLanguageCode(text?: string): string {
   return 'en';
 }
 
-export function isGenericJunkTrack(track?: Track | null): boolean {
+export function isAiOrJunkTrack(track?: Track | null): boolean {
   if (!track) return true;
   const title = typeof track.title === 'string' ? track.title.trim() : '';
   const artist = typeof track.artist === 'string' ? track.artist.trim() : '';
   const album = typeof track.album === 'string' ? track.album.trim() : '';
+  const genre = typeof track.genre === 'string' ? track.genre.trim() : '';
 
   if (!title || !artist) return true;
-  if (/^(unknown\s*artist|untitled\s*track|various\s*artists|ai\s*artist)$/i.test(artist)) {
+  if (/^(unknown\s*artist|untitled\s*track|various\s*artists)$/i.test(artist)) {
+    return true;
+  }
+  if (AI_ARTIST_NAME_PATTERNS.some((rx) => rx.test(artist))) {
     return true;
   }
 
-  const combined = `${title} ${artist} ${album}`;
-  if (AI_OR_JUNK_PATTERNS.some((rx) => rx.test(combined))) {
+  const combined = `${title} ${artist} ${album} ${genre}`;
+  if (AI_AND_FAKE_PATTERNS.some((rx) => rx.test(combined))) {
     return true;
   }
 
   return false;
 }
 
+export function isGenericJunkTrack(track?: Track | null): boolean {
+  return isAiOrJunkTrack(track);
+}
+
 export function isOriginalSeedArtistTrack(
   anchorTrack: Track | null | undefined,
   candidateTrack: Track | null | undefined
 ): boolean {
-  if (!candidateTrack || isGenericJunkTrack(candidateTrack)) return false;
-  if (!anchorTrack || isGenericJunkTrack(anchorTrack)) return true;
+  if (!candidateTrack || isAiOrJunkTrack(candidateTrack)) return false;
+  if (!anchorTrack || isAiOrJunkTrack(anchorTrack)) return true;
 
   const anchorKey = normalizeArtistKey(anchorTrack.artist ?? '');
   const candKey = normalizeArtistKey(candidateTrack.artist ?? '');
@@ -178,7 +196,6 @@ function extractFeaturedCollaborators(rawArtist: string, primaryKey: string): st
   return collabKeys;
 }
 
-// Tuple [ArtistIdentityProfile, [string, number][]] return karta hai taaki tuple indexing/sorting kabhi unknown na ho
 export function buildArtistIdentityProfile(
   seedTrack: Track | null | undefined,
   historyTracks: readonly Track[] = []
@@ -194,13 +211,13 @@ export function buildArtistIdentityProfile(
   const primaryKey = normalizeArtistKey(displayName);
 
   const matchingTracks = historyTracks.filter((item) => {
-    if (!item || isGenericJunkTrack(item)) return false;
+    if (!item || isAiOrJunkTrack(item)) return false;
     const itemKey = normalizeArtistKey(item.artist ?? '');
     return Boolean(primaryKey && itemKey && itemKey === primaryKey);
   });
 
   const sampleTracks: Track[] = [];
-  if (safeSeed && !isGenericJunkTrack(safeSeed)) {
+  if (safeSeed && !isAiOrJunkTrack(safeSeed)) {
     sampleTracks.push(safeSeed);
   }
   for (const item of matchingTracks) {
@@ -253,8 +270,8 @@ export function isMusicallyCoherent(
   anchorTrack: Track | null | undefined,
   candidateTrack: Track | null | undefined
 ): boolean {
-  if (!candidateTrack || isGenericJunkTrack(candidateTrack)) return false;
-  if (!anchorTrack || isGenericJunkTrack(anchorTrack)) return true;
+  if (!candidateTrack || isAiOrJunkTrack(candidateTrack)) return false;
+  if (!anchorTrack || isAiOrJunkTrack(anchorTrack)) return true;
 
   if (!isOriginalSeedArtistTrack(anchorTrack, candidateTrack)) {
     return false;
@@ -278,7 +295,7 @@ export function scoreUniversalCandidate(
   candidate: Track,
   ctx: UniversalRankingContext
 ): number {
-  if (!candidate || isGenericJunkTrack(candidate)) return -9999;
+  if (!candidate || isAiOrJunkTrack(candidate)) return -9999;
   if (ctx.failedStreamIds?.has(candidate.id)) return -9999;
   if (ctx.bannedIds?.includes(candidate.id)) return -9999;
 
@@ -326,7 +343,7 @@ export function rankUniversalRecommendations(ctx: UniversalRankingContext): Trac
   const filtered: Track[] = [];
 
   for (const item of ctx.candidatePool) {
-    if (!item || !item.id || isGenericJunkTrack(item)) continue;
+    if (!item || !item.id || isAiOrJunkTrack(item)) continue;
     if (seenIds.has(item.id)) continue;
 
     if (ctx.anchorTrack && !isMusicallyCoherent(ctx.anchorTrack, item)) {
