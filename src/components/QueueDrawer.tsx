@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -65,7 +65,20 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
   const [playlistName, setPlaylistName] = useState('My Queue');
 
   const currentTrack = currentIndex >= 0 ? tracksById[queueIds[currentIndex]] : undefined;
-  const upcomingCount = Math.max(0, queueIds.length - currentIndex - 1);
+  const upcomingItems = useMemo(() => {
+    const startIdx = Math.max(0, currentIndex + 1);
+    const items: { absIdx: number; id: string; track: Track }[] = [];
+    for (let idx = startIdx; idx < queueIds.length; idx++) {
+      const id = queueIds[idx];
+      const track = tracksById[id];
+      if (track) {
+        items.push({ absIdx: idx, id, track });
+      }
+    }
+    return items;
+  }, [queueIds, currentIndex, tracksById]);
+
+  const upcomingCount = upcomingItems.length;
 
   return (
     <div className="flex flex-col h-full">
@@ -147,14 +160,14 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
               <Save className="w-3.5 h-3.5" />
             </button>
           )}
-          {smartShuffleEnabled && onRefreshSmartShuffle && (
+          {(smartShuffleEnabled || autoplaySimilar) && onRefreshSmartShuffle && (
             <button
               type="button"
               onClick={onRefreshSmartShuffle}
               disabled={smartShuffleLoading}
               className="p-1.5 rounded-lg hover:bg-zinc-500/15 disabled:opacity-30 transition"
-              title="Refresh Smart Shuffle picks for current song"
-              aria-label="Refresh Smart Shuffle picks"
+              title="Refill or refresh similar tracks for current song"
+              aria-label="Refill similar tracks"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${smartShuffleLoading ? 'animate-spin' : ''}`} />
             </button>
@@ -268,20 +281,28 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
           </div>
 
           {upcomingCount === 0 ? (
-            <div className="text-xs opacity-60 py-8 px-3 text-center space-y-1">
+            <div className="text-xs opacity-60 py-8 px-3 text-center space-y-2">
               <div>Queue is empty. Add tracks from Library or start Flow.</div>
               {(flowActive || smartShuffleEnabled || autoplaySimilar) && currentTrack && (
                 <div className="text-[11px] opacity-75">
                   Similar tracks will auto-queue based on &ldquo;{currentTrack.title}&rdquo;.
                 </div>
               )}
+              {currentTrack && onRefreshSmartShuffle && (autoplaySimilar || smartShuffleEnabled || flowActive) && (
+                <button
+                  type="button"
+                  onClick={onRefreshSmartShuffle}
+                  disabled={smartShuffleLoading}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] transition disabled:opacity-40"
+                >
+                  <RefreshCw className={`w-3 h-3 ${smartShuffleLoading ? 'animate-spin' : ''}`} />
+                  <span>{smartShuffleLoading ? 'Finding similar...' : 'Queue similar tracks'}</span>
+                </button>
+              )}
             </div>
           ) : (
             <div className="space-y-1.5">
-              {queueIds.slice(currentIndex + 1).map((id, relIdx) => {
-                const absIdx = currentIndex + 1 + relIdx;
-                const track = tracksById[id];
-                if (!track) return null;
+              {upcomingItems.map(({ absIdx, id, track }, listIdx) => {
                 const isDragOver = dragOverIdx === absIdx && dragIdx !== absIdx;
 
                 return (
@@ -351,7 +372,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
                       <button
                         type="button"
                         onClick={() => onReorderQueue(absIdx, absIdx - 1)}
-                        disabled={absIdx <= currentIndex + 1}
+                        disabled={listIdx === 0}
                         className="p-1 rounded-md hover:bg-zinc-500/15 disabled:opacity-20"
                         title="Move up"
                         aria-label="Move track up in queue"
@@ -361,7 +382,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
                       <button
                         type="button"
                         onClick={() => onReorderQueue(absIdx, absIdx + 1)}
-                        disabled={absIdx >= queueIds.length - 1}
+                        disabled={listIdx === upcomingItems.length - 1}
                         className="p-1 rounded-md hover:bg-zinc-500/15 disabled:opacity-20"
                         title="Move down"
                         aria-label="Move track down in queue"
