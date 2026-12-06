@@ -32,9 +32,7 @@ import { submitListenBrainz } from './services/listenBrainz';
 import { getRecommendedTracks, recordPlaybackEvent } from './services/playbackIntelligence';
 import { smartShuffle } from './services/recommendationAlgorithms';
 import {
-  isAiOrJunkTrack,
   isMusicallyCoherent,
-  isOriginalSeedArtistTrack,
   normalizeArtistKey,
   normalizeSongTitleKey,
   rankUniversalRecommendations,
@@ -160,6 +158,19 @@ const DEFAULT_INK: InkPalette = {
   glow: 'rgba(255, 55, 95, 0.35)',
   onPrimary: '#ffffff',
 };
+
+const STRICT_AI_TITLE_REGEX =
+  /\b(suno\s*ai|udio\s*ai|made\s+with\s+ai|generated\s+by\s+ai|ai\s+generated\s+song|ai\s+parody)\b|\(\s*(ai\s+cover|ai\s+version|ai\s+voice|suno|udio)\s*\)|\[\s*(ai\s+cover|ai\s+version|ai\s+voice|suno|udio)\s*\]/i;
+
+const STRICT_AI_ARTIST_REGEX =
+  /^(ai\s+music|ai\s+covers?|ai\s+songs?|ai\s+generated|suno\s*ai|udio\s*ai|virtual\s+ai|ai\s+artist|ai\s+band)$/i;
+
+function isAiOrJunkTrack(track?: Track | null): boolean {
+  if (!track || !track.title?.trim()) return true;
+  if (STRICT_AI_TITLE_REGEX.test(track.title)) return true;
+  if (STRICT_AI_ARTIST_REGEX.test((track.artist || '').trim())) return true;
+  return false;
+}
 
 function safeUuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -1035,7 +1046,7 @@ export function App() {
       } = stateRef.current;
 
       const knownPool = [...Object.values(map), ...localTracks].filter(
-        (t) => !isAiOrJunkTrack(t) && isOriginalSeedArtistTrack(anchor, t)
+        (t) => !isAiOrJunkTrack(t) && isMusicallyCoherent(anchor, t)
       );
 
       const q1 = seedArtistName ? `${seedArtistName} official audio` : '';
@@ -1076,7 +1087,6 @@ export function App() {
         .filter((tr) => {
           if (!tr || !tr.id || !tr.title) return false;
           if (isAiOrJunkTrack(tr)) return false;
-          if (!isOriginalSeedArtistTrack(anchor, tr)) return false;
           if (failedStreamTrackIdsRef.current.has(tr.id)) return false;
           if (excludeIds.has(tr.id) || banned.includes(tr.id)) return false;
           if (sessionPlayedIdsRef.current.has(tr.id)) return false;
