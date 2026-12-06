@@ -2269,7 +2269,7 @@ function detectRadioMoods(track: Track): string[] {
     ' '
   )} ${(track.moodTags ?? []).join(' ')}`.toLowerCase();
   const moods: string[] = [];
-  if (/\b(sad|heartbreak|bewafa|dard|broken|cry|pain|tanhai|judai|alone)\b/.test(haystack))
+  if (/\b(sad|heartbreak|bewafa|dard|broken|cry|pain|tanhai|judai|alone|emotional)\b/.test(haystack))
     moods.push('sad');
   if (/\b(love|romantic|ishq|pyaar|pyar|dil|mohabbat|romance)\b/.test(haystack))
     moods.push('romantic');
@@ -2281,7 +2281,7 @@ function detectRadioMoods(track: Track): string[] {
     moods.push('hip hop');
   if (/\b(party|dance|club|dj|bhangra|nach|disco|groove|banger)\b/.test(haystack))
     moods.push('party');
-  if (/\b(lo-?fi|lofi|chill|acoustic|unplugged|slowed|reverb|ambient)\b/.test(haystack))
+  if (/\b(lo-?fi|lofi|chill|acoustic|unplugged|slowed|reverb|ambient|mellow)\b/.test(haystack))
     moods.push('chill');
   if (/\b(workout|gym|pump|beast|power|cardio)\b/.test(haystack)) moods.push('workout');
   if (/\b(bhajan|aarti|chalisa|kirtan|sufi|gurbani|shabad|devotional|bhakti)\b/.test(haystack))
@@ -2477,6 +2477,14 @@ function isCredibleSeedMatch(cand: Track, seedTitleKey: string, seedArtistKey: s
   return candArtist.includes(seedArtistKey) || seedArtistKey.includes(candArtist);
 }
 
+function isHighEnergyMood(moods: string[]): boolean {
+  return moods.some((m) => ['hip hop', 'party', 'workout'].includes(m));
+}
+
+function isLowEnergyOrEmotionalMood(moods: string[]): boolean {
+  return moods.some((m) => ['sad', 'chill', 'romantic'].includes(m));
+}
+
 function scoreShuffleVibeMatch(params: {
   candidate: Track;
   seedTrack: Track;
@@ -2504,53 +2512,60 @@ function scoreShuffleVibeMatch(params: {
     inferTrackLanguageHint(candidate) ||
     inferLanguageFromText(`${candidate.title} ${candidate.album} ${candidate.artist}`);
 
+  // Mood compatibility is prioritized above artist and language identity
+  if (effectiveMoods.length > 0) {
+    const moodOverlap = effectiveMoods.filter((m) => candMoods.includes(m)).length;
+    if (moodOverlap > 0) {
+      score += moodOverlap * 34;
+    } else if (candMoods.length > 0) {
+      score -= 10;
+    }
+
+    const seedCalm = isLowEnergyOrEmotionalMood(effectiveMoods);
+    const seedHype = isHighEnergyMood(effectiveMoods);
+    const candCalm = isLowEnergyOrEmotionalMood(candMoods);
+    const candHype = isHighEnergyMood(candMoods);
+
+    if ((seedCalm && candHype) || (seedHype && candCalm)) {
+      score -= 42;
+    }
+
+    if (
+      effectiveMoods.includes('devotional') &&
+      !candMoods.includes('devotional') &&
+      !/\b(bhajan|aarti|shabad|gurbani|sufi|kirtan)\b/i.test(candTitleLower)
+    ) {
+      score -= 24;
+    }
+  }
+
+  // Secondary artist affinity so cross-artist vibe matches can compete
   if (seedArtistNorm && candArtistNorm.includes(seedArtistNorm)) {
-    score += 26;
+    score += 14;
   } else if (
     coArtists.some((peer) => {
       const pNorm = normalizeTitleKey(peer);
       return pNorm && candArtistNorm.includes(pNorm);
     })
   ) {
-    score += 24;
+    score += 16;
   } else {
-    score += 8;
+    score += 10;
   }
 
+  // Soft language preference; cross-language songs with matching mood/vibe are welcome
   if (effectiveLanguage) {
     if (candLang === effectiveLanguage) {
-      score += 30;
+      score += 12;
     } else if (!candLang) {
-      score += 4;
+      score += 5;
     } else {
-      score -= 18;
-    }
-  }
-
-  if (effectiveMoods.length > 0) {
-    const moodOverlap = effectiveMoods.filter((m) => candMoods.includes(m)).length;
-    if (moodOverlap > 0) {
-      score += moodOverlap * 22;
-    }
-    if (
-      (effectiveMoods.includes('romantic') && candMoods.includes('sad')) ||
-      (effectiveMoods.includes('sad') && candMoods.includes('romantic')) ||
-      (effectiveMoods.includes('romantic') && candMoods.includes('chill')) ||
-      (effectiveMoods.includes('chill') && candMoods.includes('romantic'))
-    ) {
-      score += 8;
-    }
-    if (
-      effectiveMoods.includes('devotional') &&
-      !candMoods.includes('devotional') &&
-      !/\b(bhajan|aarti|shabad|gurbani|sufi|kirtan)\b/i.test(candTitleLower)
-    ) {
-      score -= 22;
+      score -= 3;
     }
   }
 
   if ((candidate.playCount ?? 0) > 0) {
-    score += Math.min(15, Math.log10(Math.max(1, candidate.playCount ?? 1)) * 2);
+    score += Math.min(12, Math.log10(Math.max(1, candidate.playCount ?? 1)) * 2);
   }
   if (candidate.audioUrl && candidate.bitrateKbps >= 160) {
     score += 8;
@@ -2567,7 +2582,7 @@ function scoreShuffleVibeMatch(params: {
     !['online stream', 'worldwide', 'album', 'unknown'].includes(seedGenreNorm) &&
     (candGenreNorm.includes(seedGenreNorm) || seedGenreNorm.includes(candGenreNorm))
   ) {
-    score += 15;
+    score += 16;
   }
 
   return score;
@@ -2591,10 +2606,9 @@ export async function fetchSmartShuffleRecommendations(
   const cleanTitleQuery = stripTrackVariantKey(seedTrack.title);
   const seedArtistKey = normalizeTitleKey(primaryArtist);
 
-  const smartCacheKey = `${seedTrack.id}::${cleanTitleQuery}::${seedArtistKey}::${Math.max(
-    limit * 2,
-    24
-  )}`;
+  const smartCacheKey = `${seedTrack.id}::${cleanTitleQuery}::${seedArtistKey}::${moodHints.join(
+    ','
+  )}::${Math.max(limit * 2, 24)}`;
   const cachedSmart = smartShuffleCache.get(smartCacheKey);
 
   const buildFilteredFromPool = (rawPool: Track[], targetLimit: number): Track[] => {
@@ -2613,9 +2627,12 @@ export async function fetchSmartShuffleRecommendations(
       inferLanguageFromText(
         `${seedTrack.title} ${seedTrack.album} ${seedTrack.genre} ${primaryArtist}`
       );
-    const langLabel = effectiveLanguage
-      ? `${effectiveLanguage.charAt(0).toUpperCase()}${effectiveLanguage.slice(1)} Vibe`
-      : 'Smart Vibe';
+    const vibeLabel =
+      moodHints[0]
+        ? `${moodHints[0].charAt(0).toUpperCase()}${moodHints[0].slice(1)} Vibe`
+        : effectiveLanguage
+          ? `${effectiveLanguage.charAt(0).toUpperCase()}${effectiveLanguage.slice(1)} Vibe`
+          : 'Smart Vibe';
 
     const unique: Track[] = [];
     for (const candidate of rawPool) {
@@ -2664,7 +2681,7 @@ export async function fetchSmartShuffleRecommendations(
         moodTags: candMoods,
         isSmartPick: true,
         smartSeedTitle: seedTrack.title,
-        sourceLabel: `${langLabel} • ${primaryArtist || seedTrack.genre || 'For You'}`,
+        sourceLabel: `${vibeLabel} • ${primaryArtist || seedTrack.genre || 'For You'}`,
       });
     }
 
@@ -2763,8 +2780,7 @@ export async function fetchSmartShuffleRecommendations(
     .map((pl) => {
       const lowerTitle = pl.title.toLowerCase();
       let score = 0;
-      if (effectiveLanguage && pl.language === effectiveLanguage) score += 40;
-      else if (effectiveLanguage && pl.language && pl.language !== effectiveLanguage) score -= 20;
+      if (effectiveLanguage && pl.language === effectiveLanguage) score += 20;
       if (!pl.isDedicated) score += 16;
       if (
         lowerTitle.includes('mix') ||
@@ -2777,7 +2793,7 @@ export async function fetchSmartShuffleRecommendations(
         score -= 40;
       }
       for (const mood of effectiveMoods) {
-        if (lowerTitle.includes(mood)) score += 18;
+        if (lowerTitle.includes(mood)) score += 28;
       }
       if (lowerTitle.includes('k-pop') && effectiveMoods.includes('k-pop')) score += 25;
       return { pl, score };
@@ -2804,20 +2820,20 @@ export async function fetchSmartShuffleRecommendations(
   }
   const coArtists = [...relatedArtistsSet].slice(0, 2);
 
+  // Build vibe-specific queries (same language + cross-language mood/vibe peers)
   const sceneQueries: string[] = [];
-  if (effectiveLanguage) {
-    const moodPart = effectiveMoods[0] || 'top hits';
-    sceneQueries.push(`${effectiveLanguage} ${moodPart}`);
-  } else if (effectiveMoods[0]) {
-    sceneQueries.push(`${effectiveMoods[0]} songs mix`);
-  }
-  if (hasValidArtist && pickedPlaylists.length === 0) {
-    sceneQueries.push(`${primaryArtist} ${effectiveLanguage || 'hits'}`.trim());
-  } else if (hasValidArtist && (artistCtx?.topSongs.length ?? 0) < 6) {
-    sceneQueries.push(`${primaryArtist} hits`);
+  if (effectiveMoods[0]) {
+    sceneQueries.push(
+      effectiveLanguage ? `${effectiveLanguage} ${effectiveMoods[0]} songs` : `${effectiveMoods[0]} songs mix`
+    );
+    if (effectiveLanguage) {
+      sceneQueries.push(`${effectiveMoods[0]} vibe songs`);
+    }
+  } else if (effectiveLanguage) {
+    sceneQueries.push(`${effectiveLanguage} top hits`);
   }
   for (const coArtist of coArtists) {
-    sceneQueries.push(`${coArtist} ${effectiveLanguage}`.trim());
+    sceneQueries.push(`${coArtist} ${effectiveMoods[0] || effectiveLanguage || ''}`.trim());
   }
 
   const [playlistBatches, queryBatches] = await Promise.all([
@@ -2837,8 +2853,8 @@ export async function fetchSmartShuffleRecommendations(
   let pool: Track[] = [
     ...(playlistBatches[0] ?? []),
     ...(queryBatches[0] ?? []),
-    ...(playlistBatches[1] ?? []),
     ...(queryBatches[1] ?? []),
+    ...(playlistBatches[1] ?? []),
     ...(artistCtx?.topSongs.slice(0, 10) ?? []),
     ...(queryBatches[2] ?? []),
   ].filter(
@@ -2854,26 +2870,27 @@ export async function fetchSmartShuffleRecommendations(
       !['Online Stream', 'Worldwide', 'Unknown', 'Album'].includes(seedTrack.genre)
         ? seedTrack.genre
         : '';
+    const vibeQuery = effectiveMoods[0]
+      ? `${effectiveMoods[0]} ${seedGenreHint || ''} songs`.replace(/\s+/g, ' ').trim()
+      : seedGenreHint
+        ? `${seedGenreHint} similar songs`.trim()
+        : `${resolvedArtist || cleanTitleQuery || seedTrack.title} similar vibe`.trim();
     const artistRadioQuery = effectiveMoods.includes('k-pop')
       ? `${resolvedArtist} k-pop hits`
       : `${resolvedArtist || cleanTitleQuery || seedTrack.title} ${
-          effectiveLanguage || effectiveMoods[0] || ''
+          effectiveMoods[0] || effectiveLanguage || ''
         }`.trim();
-    const genreRadioQuery = seedGenreHint
-      ? `${seedGenreHint} ${effectiveLanguage || ''} popular songs`.replace(/\s+/g, ' ').trim()
-      : effectiveLanguage
-        ? `${effectiveLanguage} ${effectiveMoods[0] || 'top hits'}`
-        : `${resolvedArtist} similar artists songs`.trim();
-    const [globalArtistRes, globalGenreRes] = await Promise.all([
-      searchGlobalMusicProviders(artistRadioQuery, Math.max(14, limit), signal),
-      genreRadioQuery && genreRadioQuery !== artistRadioQuery
-        ? searchGlobalMusicProviders(genreRadioQuery, 12, signal)
+
+    const [globalVibeRes, globalArtistRes] = await Promise.all([
+      searchGlobalMusicProviders(vibeQuery, Math.max(14, limit), signal),
+      artistRadioQuery && artistRadioQuery !== vibeQuery
+        ? searchGlobalMusicProviders(artistRadioQuery, 12, signal)
         : Promise.resolve([] as Track[]),
     ]);
-    pool = [...pool, ...globalGenreRes, ...globalArtistRes];
+    pool = [...pool, ...globalVibeRes, ...globalArtistRes];
 
     if (pool.length < 10 && !signal?.aborted) {
-      const audius = await searchAudiusCatalog(artistRadioQuery, 12, signal);
+      const audius = await searchAudiusCatalog(vibeQuery, 12, signal);
       pool = [...pool, ...audius];
     }
   }
@@ -3050,9 +3067,7 @@ export async function fetchArtistStationMix(
       artistCtx?.inferredLanguage || exact.find((t) => Boolean(t.language))?.language || '';
 
     const pickedPlaylists = (artistCtx?.playlists ?? [])
-      .filter(
-        (pl) => !pl.isDedicated && (!targetLang || !pl.language || pl.language === targetLang)
-      )
+      .filter((pl) => !pl.isDedicated)
       .slice(0, 2);
     if (pickedPlaylists.length === 0 && artistCtx?.playlists.length) {
       pickedPlaylists.push(artistCtx.playlists[0]);
@@ -3106,8 +3121,6 @@ export async function fetchArtistStationMix(
     const peerCounts = new Map<string, number>();
     const related = dedupeArtistMixPool(rawScenePool, seenTitles, (track) => {
       if (trackMatchesArtist(track, artist) || isOfficialArtistTrack(track, artist)) return false;
-      const candLang = track.language || inferTrackLanguageHint(track);
-      if (targetLang && candLang && candLang !== targetLang) return false;
       const pArtist = (splitArtistCredits(track.artist)[0] || track.artist).toLowerCase();
       const cnt = peerCounts.get(pArtist) ?? 0;
       if (cnt >= 2) return false;
