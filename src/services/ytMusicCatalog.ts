@@ -59,6 +59,7 @@ const inFlightStreamResolutions = new Map<string, Promise<string | null>>();
 
 const STATION_CACHE_TTL_MS = 20 * 60 * 1000;
 const stationMixCache = new Map<string, { tracks: Track[]; expiresAt: number }>();
+const smartShuffleCache = new Map<string, { tracks: Track[]; expiresAt: number }>();
 
 let preferredAudioQuality: AudioQualityTier = 'studio';
 let preferredNetworkMode: DataNetworkMode = 'wifi';
@@ -72,6 +73,7 @@ export function setPreferredAudioQuality(
     preferredNetworkMode = networkMode;
     resolvedStreamCache.clear();
     stationMixCache.clear();
+    smartShuffleCache.clear();
   }
 }
 
@@ -1654,10 +1656,10 @@ function scoreTrackRelevance(track: Track, queryLower: string): number {
     /\b(remix|lofi|lo-fi|slowed|reverb|mashup|dj )\b/i.test(rawMeta) &&
     !/\b(remix|lofi|lo-fi|slowed|reverb|mashup|dj)\b/i.test(queryLower)
   ) {
-    score -= 45;
+    score -= 35;
   }
   if (/(?:\|\s*lyrics\b|\(lyrics\)|\[lyrics\])/i.test(t) && !/\blyric/i.test(queryLower)) {
-    score -= 40;
+    score -= 35;
   }
   if (isCompilationOrJunkVideo(track.title, track.duration, track.artist, queryLower)) {
     score -= 200;
@@ -2315,9 +2317,7 @@ function isLowQualityVariant(candidate: Track, seedTitleLower: string): boolean 
     );
   if (
     !seedIsEditOrRemix &&
-    /\b(slowed|reverb|sped up|8d|nightcore|mash[\s-]?up|techno remix|dj remix)\b/i.test(
-      metaLower
-    )
+    /\b(slowed\s*\+\s*reverb|sped\s*up|8d|nightcore|mash[\s-]?up)\b/i.test(metaLower)
   ) {
     return true;
   }
@@ -2505,43 +2505,47 @@ function scoreShuffleVibeMatch(params: {
     inferLanguageFromText(`${candidate.title} ${candidate.album} ${candidate.artist}`);
 
   if (seedArtistNorm && candArtistNorm.includes(seedArtistNorm)) {
-    score += 36;
+    score += 26;
   } else if (
     coArtists.some((peer) => {
       const pNorm = normalizeTitleKey(peer);
       return pNorm && candArtistNorm.includes(pNorm);
     })
   ) {
-    score += 28;
+    score += 24;
+  } else {
+    score += 8;
   }
 
   if (effectiveLanguage) {
     if (candLang === effectiveLanguage) {
-      score += 42;
-    } else if (candLang && candLang !== effectiveLanguage) {
-      score -= 85;
+      score += 30;
+    } else if (!candLang) {
+      score += 4;
     } else {
-      score -= 10;
+      score -= 18;
     }
   }
 
   if (effectiveMoods.length > 0) {
     const moodOverlap = effectiveMoods.filter((m) => candMoods.includes(m)).length;
     if (moodOverlap > 0) {
-      score += moodOverlap * 24;
+      score += moodOverlap * 22;
     }
     if (
-      effectiveMoods.includes('romantic') &&
-      (candMoods.includes('devotional') || candMoods.includes('sad'))
+      (effectiveMoods.includes('romantic') && candMoods.includes('sad')) ||
+      (effectiveMoods.includes('sad') && candMoods.includes('romantic')) ||
+      (effectiveMoods.includes('romantic') && candMoods.includes('chill')) ||
+      (effectiveMoods.includes('chill') && candMoods.includes('romantic'))
     ) {
-      score -= 30;
+      score += 8;
     }
     if (
       effectiveMoods.includes('devotional') &&
       !candMoods.includes('devotional') &&
       !/\b(bhajan|aarti|shabad|gurbani|sufi|kirtan)\b/i.test(candTitleLower)
     ) {
-      score -= 40;
+      score -= 22;
     }
   }
 
@@ -2586,6 +2590,123 @@ export async function fetchSmartShuffleRecommendations(
   const hasValidArtist = Boolean(primaryArtist && primaryArtist.toLowerCase() !== 'local library');
   const cleanTitleQuery = stripTrackVariantKey(seedTrack.title);
   const seedArtistKey = normalizeTitleKey(primaryArtist);
+
+  const smartCacheKey = `${seedTrack.id}::${cleanTitleQuery}::${seedArtistKey}::${Math.max(
+    limit * 2,
+    24
+  )}`;
+  const cachedSmart = smartShuffleCache.get(smartCacheKey);
+
+  const buildFilteredFromPool = (rawPool: Track[], targetLimit: number): Track[] => {
+    const seenIds = new Set<string>(excludeIds);
+    const seenVariantTitles = new Set<string>();
+    for (const rawTitle of excludeTitles) {
+      const variant = stripTrackVariantKey(rawTitle);
+      if (variant) seenVariantTitles.add(variant);
+      seenVariantTitles.add(rawTitle.toLowerCase().trim());
+    }
+    const seedVariant = stripTrackVariantKey(seedTrack.title);
+    if (seedVariant) seenVariantTitles.add(seedVariant);
+
+    const effectiveLanguage =
+      initialLanguage ||
+      inferLanguageFromText(
+        `${seedTrack.title} ${seedTrack.album} ${seedTrack.genre} ${primaryArtist}`
+      );
+    const langLabel = effectiveLanguage
+      ? `${effectiveLanguage.charAt(0).toUpperCase()}${effectiveLanguage.slice(1)} Vibe`
+      : 'Smart Vibe';
+
+    const unique: Track[] = [];
+    for (const candidate of rawPool) {
+      if (seenIds.has(candidate.id)) continue;
+      if (isLowQualityVariant(candidate, seedTitleLower)) continue;
+      if (
+        isCompilationOrJunkVideo(
+          candidate.title,
+          candidate.duration,
+          candidate.artist,
+          seedTrack.title
+        )
+      ) {
+        continue;
+      }
+
+      const rawKey = normalizeTitleKey(candidate.title);
+      const variantKey = stripTrackVariantKey(candidate.title);
+      if ((rawKey && seenVariantTitles.has(rawKey)) || (variantKey && seenVariantTitles.has(variantKey))) {
+        continue;
+      }
+      seenIds.add(candidate.id);
+      if (rawKey) seenVariantTitles.add(rawKey);
+      if (variantKey) seenVariantTitles.add(variantKey);
+
+      const candLang =
+        candidate.language ||
+        inferTrackLanguageHint(candidate) ||
+        inferLanguageFromText(`${candidate.title} ${candidate.album} ${candidate.artist}`) ||
+        undefined;
+      const candGenres =
+        candidate.genres && candidate.genres.length > 0
+          ? candidate.genres
+          : candLang
+            ? [candLang.charAt(0).toUpperCase() + candLang.slice(1)]
+            : undefined;
+      const candMoods =
+        candidate.moodTags && candidate.moodTags.length > 0
+          ? candidate.moodTags
+          : undefined;
+
+      unique.push({
+        ...candidate,
+        language: candLang,
+        genres: candGenres,
+        moodTags: candMoods,
+        isSmartPick: true,
+        smartSeedTitle: seedTrack.title,
+        sourceLabel: `${langLabel} • ${primaryArtist || seedTrack.genre || 'For You'}`,
+      });
+    }
+
+    const scoredUnique = unique
+      .map((candidate) => ({
+        track: candidate,
+        vibeScore: scoreShuffleVibeMatch({
+          candidate,
+          seedTrack,
+          resolvedArtist: primaryArtist,
+          coArtists: featuredArtists,
+          effectiveLanguage,
+          effectiveMoods: moodHints,
+        }),
+      }))
+      .sort((a, b) => b.vibeScore - a.vibeScore)
+      .map((entry) => entry.track);
+
+    const diversified: Track[] = [];
+    const overflow: Track[] = [];
+    const artistCounts = new Map<string, number>();
+    for (const t of scoredUnique) {
+      const pArtist = (splitArtistCredits(t.artist)[0] || t.artist).toLowerCase();
+      const count = artistCounts.get(pArtist) ?? 0;
+      if (count < 2) {
+        artistCounts.set(pArtist, count + 1);
+        diversified.push(t);
+      } else if (overflow.length < 10) {
+        artistCounts.set(pArtist, count + 1);
+        overflow.push(t);
+      }
+    }
+
+    return [...diversified, ...overflow].slice(0, targetLimit);
+  };
+
+  if (cachedSmart && cachedSmart.expiresAt > Date.now() && cachedSmart.tracks.length > 0) {
+    const fromCache = buildFilteredFromPool(cachedSmart.tracks, Math.max(limit * 2, 24));
+    if (fromCache.length >= Math.min(8, limit)) {
+      return fromCache;
+    }
+  }
 
   const [artistCtxInitial, exactSeedSearch] = await Promise.all([
     hasValidArtist ? fetchArtistRadioContext(primaryArtist, signal) : Promise.resolve(null),
@@ -2643,7 +2764,7 @@ export async function fetchSmartShuffleRecommendations(
       const lowerTitle = pl.title.toLowerCase();
       let score = 0;
       if (effectiveLanguage && pl.language === effectiveLanguage) score += 40;
-      else if (effectiveLanguage && pl.language && pl.language !== effectiveLanguage) score -= 25;
+      else if (effectiveLanguage && pl.language && pl.language !== effectiveLanguage) score -= 20;
       if (!pl.isDedicated) score += 16;
       if (
         lowerTitle.includes('mix') ||
@@ -2653,7 +2774,7 @@ export async function fetchSmartShuffleRecommendations(
         score += 10;
       if (lowerTitle.startsWith("let's play")) score -= 6;
       if (offThemePlaylist.test(lowerTitle) && !effectiveMoods.some((m) => lowerTitle.includes(m))) {
-        score -= 50;
+        score -= 40;
       }
       for (const mood of effectiveMoods) {
         if (lowerTitle.includes(mood)) score += 18;
@@ -2661,7 +2782,7 @@ export async function fetchSmartShuffleRecommendations(
       if (lowerTitle.includes('k-pop') && effectiveMoods.includes('k-pop')) score += 25;
       return { pl, score };
     })
-    .filter((entry) => entry.score > -20)
+    .filter((entry) => entry.score > -25)
     .sort((a, b) => b.score - a.score);
 
   const pickedPlaylists: RadioPlaylistRef[] = [];
@@ -2687,6 +2808,8 @@ export async function fetchSmartShuffleRecommendations(
   if (effectiveLanguage) {
     const moodPart = effectiveMoods[0] || 'top hits';
     sceneQueries.push(`${effectiveLanguage} ${moodPart}`);
+  } else if (effectiveMoods[0]) {
+    sceneQueries.push(`${effectiveMoods[0]} songs mix`);
   }
   if (hasValidArtist && pickedPlaylists.length === 0) {
     sceneQueries.push(`${primaryArtist} ${effectiveLanguage || 'hits'}`.trim());
@@ -2700,13 +2823,13 @@ export async function fetchSmartShuffleRecommendations(
   const [playlistBatches, queryBatches] = await Promise.all([
     Promise.all(
       pickedPlaylists.map((pl) =>
-       fetchSaavnPlaylistTracks(pl.id, pl.language, signal)
+        fetchSaavnPlaylistTracks(pl.id, pl.language, signal)
       )
     ),
     Promise.all(
       sceneQueries
         .slice(0, 3)
-        .map((q) => fetchSaavnSongsPage(q, 1, 14, signal).then((r) => r.tracks))
+        .map((q) => fetchSaavnSongsPage(q, 1, 16, signal).then((r) => r.tracks))
     ),
   ]);
   if (signal?.aborted) return [];
@@ -2716,7 +2839,7 @@ export async function fetchSmartShuffleRecommendations(
     ...(queryBatches[0] ?? []),
     ...(playlistBatches[1] ?? []),
     ...(queryBatches[1] ?? []),
-    ...(artistCtx?.topSongs.slice(0, 8) ?? []),
+    ...(artistCtx?.topSongs.slice(0, 10) ?? []),
     ...(queryBatches[2] ?? []),
   ].filter(
     (t) =>
@@ -2724,7 +2847,7 @@ export async function fetchSmartShuffleRecommendations(
       !isCompilationOrJunkVideo(t.title, t.duration, t.artist, seedTrack.title)
   );
 
-  const needsGlobalPool = pool.length < 12 || (artistCtx?.topSongs.length ?? 0) === 0;
+  const needsGlobalPool = pool.length < 16 || (artistCtx?.topSongs.length ?? 0) === 0;
   if (needsGlobalPool && !signal?.aborted) {
     const seedGenreHint =
       seedTrack.genre &&
@@ -2742,139 +2865,27 @@ export async function fetchSmartShuffleRecommendations(
         ? `${effectiveLanguage} ${effectiveMoods[0] || 'top hits'}`
         : `${resolvedArtist} similar artists songs`.trim();
     const [globalArtistRes, globalGenreRes] = await Promise.all([
-      searchGlobalMusicProviders(artistRadioQuery, Math.max(12, limit), signal),
+      searchGlobalMusicProviders(artistRadioQuery, Math.max(14, limit), signal),
       genreRadioQuery && genreRadioQuery !== artistRadioQuery
-        ? searchGlobalMusicProviders(genreRadioQuery, 10, signal)
+        ? searchGlobalMusicProviders(genreRadioQuery, 12, signal)
         : Promise.resolve([] as Track[]),
     ]);
     pool = [...pool, ...globalGenreRes, ...globalArtistRes];
 
-    if (pool.length < 8 && !signal?.aborted) {
-      const audius = await searchAudiusCatalog(artistRadioQuery, 10, signal);
+    if (pool.length < 10 && !signal?.aborted) {
+      const audius = await searchAudiusCatalog(artistRadioQuery, 12, signal);
       pool = [...pool, ...audius];
     }
   }
 
-  const seenIds = new Set<string>(excludeIds);
-  const seenVariantTitles = new Set<string>();
-  for (const rawTitle of excludeTitles) {
-    const variant = stripTrackVariantKey(rawTitle);
-    if (variant) seenVariantTitles.add(variant);
-    seenVariantTitles.add(rawTitle.toLowerCase().trim());
-  }
-  const seedVariant = stripTrackVariantKey(seedTrack.title);
-  if (seedVariant) seenVariantTitles.add(seedVariant);
-
-  const langLabel = effectiveLanguage
-    ? `${effectiveLanguage.charAt(0).toUpperCase()}${effectiveLanguage.slice(1)} Radio`
-    : 'Smart Radio';
-
-  const unique: Track[] = [];
-  for (const candidate of pool) {
-    if (seenIds.has(candidate.id)) continue;
-    if (isLowQualityVariant(candidate, seedTitleLower)) continue;
-    if (
-      isCompilationOrJunkVideo(
-        candidate.title,
-        candidate.duration,
-        candidate.artist,
-        seedTrack.title
-      )
-    ) {
-      continue;
-    }
-
-    const candLang =
-      candidate.language ||
-      inferTrackLanguageHint(candidate) ||
-      inferLanguageFromText(`${candidate.title} ${candidate.album} ${candidate.artist}`);
-    const isSeedOrCoArtist =
-      normalizeTitleKey(candidate.artist) === normalizeTitleKey(resolvedArtist) ||
-      coArtists.some((ca) => normalizeTitleKey(candidate.artist).includes(normalizeTitleKey(ca)));
-    if (effectiveLanguage && !isSeedOrCoArtist) {
-      if ((candLang && candLang !== effectiveLanguage) || !candLang) {
-        continue;
-      }
-    }
-
-    const rawKey = normalizeTitleKey(candidate.title);
-    const variantKey = stripTrackVariantKey(candidate.title);
-    if ((rawKey && seenVariantTitles.has(rawKey)) || (variantKey && seenVariantTitles.has(variantKey))) {
-      continue;
-    }
-    seenIds.add(candidate.id);
-    if (rawKey) seenVariantTitles.add(rawKey);
-    if (variantKey) seenVariantTitles.add(variantKey);
-
-    const finalLang = candLang || undefined;
-    const candGenres =
-      candidate.genres && candidate.genres.length > 0
-        ? candidate.genres
-        : finalLang
-          ? [finalLang.charAt(0).toUpperCase() + finalLang.slice(1)]
-          : undefined;
-    const candMoods =
-      candidate.moodTags && candidate.moodTags.length > 0
-        ? candidate.moodTags
-        : undefined;
-
-    unique.push({
-      ...candidate,
-      language: finalLang,
-      genres: candGenres,
-      moodTags: candMoods,
-      isSmartPick: true,
-      smartSeedTitle: seedTrack.title,
-      sourceLabel: `${langLabel} • ${primaryArtist || seedTrack.genre}`,
+  if (pool.length > 0) {
+    smartShuffleCache.set(smartCacheKey, {
+      tracks: pool,
+      expiresAt: Date.now() + STATION_CACHE_TTL_MS,
     });
   }
 
-  const scoredUnique = unique
-    .map((candidate) => ({
-      track: candidate,
-      vibeScore: scoreShuffleVibeMatch({
-        candidate,
-        seedTrack,
-        resolvedArtist,
-        coArtists,
-        effectiveLanguage,
-        effectiveMoods,
-      }),
-    }))
-    .filter((entry) => {
-      const candLang =
-        entry.track.language ||
-        inferTrackLanguageHint(entry.track) ||
-        inferLanguageFromText(`${entry.track.title} ${entry.track.album}`);
-      if (
-        effectiveLanguage &&
-        candLang &&
-        candLang !== effectiveLanguage &&
-        normalizeTitleKey(entry.track.artist) !== normalizeTitleKey(resolvedArtist)
-      ) {
-        return false;
-      }
-      return entry.vibeScore > -45;
-    })
-    .sort((a, b) => b.vibeScore - a.vibeScore)
-    .map((entry) => entry.track);
-
-  const diversified: Track[] = [];
-  const overflow: Track[] = [];
-  const artistCounts = new Map<string, number>();
-  for (const t of scoredUnique) {
-    const pArtist = (splitArtistCredits(t.artist)[0] || t.artist).toLowerCase();
-    const count = artistCounts.get(pArtist) ?? 0;
-    if (count < 2) {
-      artistCounts.set(pArtist, count + 1);
-      diversified.push(t);
-    } else if (overflow.length < 6) {
-      artistCounts.set(pArtist, count + 1);
-      overflow.push(t);
-    }
-  }
-
-  return [...diversified, ...overflow].slice(0, Math.max(limit * 2, 24));
+  return buildFilteredFromPool(pool, Math.max(limit * 2, 24));
 }
 
 export async function fetchStationMixFast(
