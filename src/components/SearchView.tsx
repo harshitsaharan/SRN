@@ -63,18 +63,15 @@ interface SearchViewProps {
 type SearchScope = 'online' | 'library';
 type SearchCategory = 'all' | 'tracks' | 'profiles' | 'playlists' | 'albums';
 
-const AI_OR_JUNK_TITLE_PATTERNS: RegExp[] = [
-  /\bai\s+(cover|version|remix|generated|music|song|voice|vocals|feat|ft)\b/i,
-  /\((ai|ai\s+cover|ai\s+version|ai\s+remix|suno|udio)\)/i,
-  /\[(ai|ai\s+cover|ai\s+version|ai\s+remix|suno|udio)\]/i,
-  /\b(suno\s*ai|udio\s*ai|made\s+with\s+ai|generated\s+by\s+ai|ai\s+parody)\b/i,
-  /\b(1\s*hour|2\s*hours|3\s*hours|10\s*hours|full\s+album\s+mix|nonstop\s+jukebox|mashup\s+jukebox)\b/i,
-  /\b(8d\s+audio|16d\s+audio|bass\s+boosted\s+extreme|tiktok\s+version\s+loop)\b/i,
+// Sirf explicitly AI-generated / fake bot markers ko target karega, real songs ko nahi
+const EXPLICIT_AI_FAKE_TITLE_PATTERNS: RegExp[] = [
+  /\b(suno\s*ai|udio\s*ai|made\s+with\s+ai|generated\s+by\s+ai|ai\s+generated\s+song|ai\s+parody)\b/i,
+  /\(\s*(ai\s+cover|ai\s+version|ai\s+voice|suno|udio)\s*\)/i,
+  /\[\s*(ai\s+cover|ai\s+version|ai\s+voice|suno|udio)\s*\]/i,
 ];
 
-const AI_OR_JUNK_ARTIST_PATTERNS: RegExp[] = [
-  /\b(ai\s+music|ai\s+covers?|ai\s+songs?|ai\s+generated|suno\s*ai|udio\s*ai|ai\s+singer|virtual\s+ai)\b/i,
-  /^(ai|ai\s+artist|ai\s+band|ai\s+studio)$/i,
+const EXPLICIT_AI_FAKE_ARTIST_PATTERNS: RegExp[] = [
+  /^(ai\s+music|ai\s+covers?|ai\s+songs?|ai\s+generated|suno\s*ai|udio\s*ai|virtual\s+ai|ai\s+artist|ai\s+band)$/i,
 ];
 
 function normalizeText(value: string): string {
@@ -91,13 +88,12 @@ function isAiOrJunkTrack(track: Track): boolean {
   const title = (track.title || '').trim();
   const artist = (track.artist || '').trim();
   if (!title) return true;
-  if (track.duration > 0 && (track.duration < 35 || track.duration > 900)) {
+
+  // Duration ya normal words ke basis par original artist ke songs ko block nahi karna hai
+  if (EXPLICIT_AI_FAKE_TITLE_PATTERNS.some((pattern) => pattern.test(title))) {
     return true;
   }
-  if (AI_OR_JUNK_TITLE_PATTERNS.some((pattern) => pattern.test(title))) {
-    return true;
-  }
-  if (AI_OR_JUNK_ARTIST_PATTERNS.some((pattern) => pattern.test(artist))) {
+  if (EXPLICIT_AI_FAKE_ARTIST_PATTERNS.some((pattern) => pattern.test(artist))) {
     return true;
   }
   return false;
@@ -275,7 +271,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         const res = tracksResult.value;
         setOnlineResults(res.tracks);
         setOnlineArtists(
-          res.artists.filter((ar) => !AI_OR_JUNK_ARTIST_PATTERNS.some((p) => p.test(ar.name)))
+          res.artists.filter((ar) => !EXPLICIT_AI_FAKE_ARTIST_PATTERNS.some((p) => p.test(ar.name)))
         );
         setOnlineTotal(res.totalAvailable);
         setOnlineNextPage(res.nextPage);
