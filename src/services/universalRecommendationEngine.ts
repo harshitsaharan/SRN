@@ -109,27 +109,34 @@ const HIPHOP_URBAN_RX =
 const DEVOTIONAL_SUFI_RX =
   /\b(sufi|qawwali|bhajan|aarti|shabad|kirtan|waheguru|mahadev|shiv|krishna|ram|allah|dargah|ghazal|devotional)\b/i;
 
-function readOptionalTrackMeta(track: Track): {
+interface TrackAudioSignalMeta {
   moodText: string;
   energyValue: number | null;
   bpmValue: number | null;
+  danceabilityValue: number | null;
+  acousticnessValue: number | null;
   languageHint: string;
-} {
+}
+
+function clampUnit(val: unknown): number | null {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return null;
+  if (val > 1) return Math.max(0, Math.min(1, val / 100));
+  return Math.max(0, Math.min(1, val));
+}
+
+function readOptionalTrackMeta(track: Track): TrackAudioSignalMeta {
   const rec = track as unknown as Record<string, unknown>;
   const moodParts: string[] = [];
-  for (const key of ['mood', 'vibe', 'emotion', 'tone', 'style', 'subgenre']) {
+  for (const key of ['mood', 'vibe', 'emotion', 'tone', 'style', 'subgenre', 'instrumentation']) {
     const val = rec[key];
     if (typeof val === 'string' && val.trim()) {
       moodParts.push(val.trim());
     }
   }
-  const energyRaw = rec.energy ?? rec.energyLevel;
-  const energyValue =
-    typeof energyRaw === 'number' && Number.isFinite(energyRaw)
-      ? energyRaw > 1
-        ? Math.min(1, energyRaw / 100)
-        : Math.max(0, Math.min(1, energyRaw))
-      : null;
+
+  const energyValue = clampUnit(rec.energy ?? rec.energyLevel);
+  const danceabilityValue = clampUnit(rec.danceability);
+  const acousticnessValue = clampUnit(rec.acousticness ?? rec.acoustic);
 
   const bpmRaw = rec.bpm ?? rec.tempo;
   const bpmValue =
@@ -144,6 +151,8 @@ function readOptionalTrackMeta(track: Track): {
     moodText: moodParts.join(' '),
     energyValue,
     bpmValue,
+    danceabilityValue,
+    acousticnessValue,
     languageHint,
   };
 }
@@ -175,7 +184,7 @@ export function inferTrackVibe(track?: Track | null): VibeBucket {
 }
 
 function getVibeCompatibilityScore(sourceVibe: VibeBucket, candidateVibe: VibeBucket): number {
-  if (sourceVibe === candidateVibe) return 22;
+  if (sourceVibe === candidateVibe) return 24;
 
   const compatiblePairs: Record<VibeBucket, readonly VibeBucket[]> = {
     romantic: ['melodic_general', 'sad', 'chill_lofi'],
@@ -192,7 +201,7 @@ function getVibeCompatibilityScore(sourceVibe: VibeBucket, candidateVibe: VibeBu
   if (idx === 0) return 11;
   if (idx === 1) return 7;
   if (idx === 2) return 4;
-  return -6;
+  return -10;
 }
 
 export function normalizeArtistKey(artist?: string): string {
@@ -232,14 +241,10 @@ export function inferLanguageCode(text?: string): string {
   if (/[\uAC00-\uD7AF]/.test(safe)) return 'ko';
 
   const lower = safe.toLowerCase();
-  if (
-    /\b(sidhu moose wala|karan aujla|diljit|ap dhillon|shubh|cheema y|premi|bhangra|punjabi)\b/.test(
-      lower
-    )
-  ) {
+  if (/\b(bhangra|punjabi|waheguru|shabad|jatt|gabru)\b/.test(lower)) {
     return 'pa';
   }
-  if (/\b(arijit|ar rahman|pritam|shreya|neha kakkar|bollywood|hindi)\b/.test(lower)) {
+  if (/\b(bollywood|hindi|bhajan|aarti)\b/.test(lower)) {
     return 'hi';
   }
   return 'en';
@@ -399,7 +404,8 @@ export function buildArtistIdentityProfile(
 
 export function isMusicallyCoherent(
   anchorTrack: Track | null | undefined,
-  candidateTrack: Track | null | undefined
+  candidateTrack: Track | null | undefined,
+  strictRelevance = false
 ): boolean {
   if (!candidateTrack || isAiOrJunkTrack(candidateTrack)) return false;
   if (!anchorTrack || isAiOrJunkTrack(anchorTrack)) return true;
@@ -410,13 +416,8 @@ export function isMusicallyCoherent(
 
   const anchorVibe = inferTrackVibe(anchorTrack);
   const candVibe = inferTrackVibe(candidateTrack);
-  if (getVibeCompatibilityScore(anchorVibe, candVibe) >= 4) {
-    return true;
-  }
-
-  const anchorLang = getTrackLanguage(anchorTrack);
-  const candLang = getTrackLanguage(candidateTrack);
-  if (anchorLang !== 'unknown' && candLang !== 'unknown' && anchorLang === candLang) {
+  const vibeScore = getVibeCompatibilityScore(anchorVibe, candVibe);
+  if (vibeScore >= 4) {
     return true;
   }
 
@@ -426,7 +427,13 @@ export function isMusicallyCoherent(
     return true;
   }
 
-  return true;
+  const anchorLang = getTrackLanguage(anchorTrack);
+  const candLang = getTrackLanguage(candidateTrack);
+  if (anchorLang !== 'unknown' && candLang !== 'unknown' && anchorLang === candLang) {
+    return !strictRelevance || vibeScore > -10;
+  }
+
+  return !strictRelevance;
 }
 
 export function scoreUniversalCandidate(
@@ -446,21 +453,22 @@ export function scoreUniversalCandidate(
   if (seed) {
     const seedVibe = inferTrackVibe(seed);
     const candVibe = inferTrackVibe(candidate);
-    score += getVibeCompatibilityScore(seedVibe, candVibe);
+    const vibeDelta = getVibeCompatibilityScore(seedVibe, candVibe);
+    score += ctx.strictRelevance ? vibeDelta * 1.4 : vibeDelta;
 
     const seedLang = getTrackLanguage(seed);
     const candLang = getTrackLanguage(candidate);
     if (seedLang !== 'unknown' && candLang !== 'unknown') {
-      score += seedLang === candLang ? 14 : -5;
+      score += seedLang === candLang ? 14 : ctx.strictRelevance ? -14 : -5;
     }
 
     const seedArtistKey = normalizeArtistKey(seed.artist ?? '');
     if (seedArtistKey && candArtistKey === seedArtistKey) {
-      score += 18;
+      score += ctx.preferDiscovery ? 11 : 18;
     } else if (anchor) {
       const anchorArtistKey = normalizeArtistKey(anchor.artist ?? '');
       if (anchorArtistKey && candArtistKey === anchorArtistKey) {
-        score += 12;
+        score += ctx.preferDiscovery ? 7 : 12;
       }
     }
 
@@ -483,9 +491,21 @@ export function scoreUniversalCandidate(
       const diff = Math.abs(seedMeta.energyValue - candMeta.energyValue);
       score += Math.round((1 - diff) * 10);
     }
+    if (seedMeta.danceabilityValue !== null && candMeta.danceabilityValue !== null) {
+      const diff = Math.abs(seedMeta.danceabilityValue - candMeta.danceabilityValue);
+      score += Math.round((1 - diff) * 8);
+    }
+    if (seedMeta.acousticnessValue !== null && candMeta.acousticnessValue !== null) {
+      const diff = Math.abs(seedMeta.acousticnessValue - candMeta.acousticnessValue);
+      score += Math.round((1 - diff) * 8);
+    }
     if (seedMeta.bpmValue !== null && candMeta.bpmValue !== null) {
       const diff = Math.abs(seedMeta.bpmValue - candMeta.bpmValue);
       score += diff <= 18 ? 10 : diff <= 35 ? 4 : -4;
+    }
+
+    if (ctx.strictRelevance && !isMusicallyCoherent(seed, candidate, true)) {
+      score -= 25;
     }
   }
 
@@ -523,6 +543,7 @@ export function scoreUniversalCandidate(
 
 export function rankUniversalRecommendations(ctx: UniversalRankingContext): Track[] {
   const limit = ctx.limit ?? 12;
+  const seed = ctx.currentTrack ?? ctx.anchorTrack ?? null;
   const seenIds = new Set<string>();
   const seenTitles = new Set<string>();
   const primaryPool: Track[] = [];
@@ -530,6 +551,7 @@ export function rankUniversalRecommendations(ctx: UniversalRankingContext): Trac
 
   for (const item of ctx.candidatePool) {
     if (!item || !item.id || isAiOrJunkTrack(item)) continue;
+    if (ctx.failedStreamIds?.has(item.id) || ctx.bannedIds?.includes(item.id)) continue;
     if (seenIds.has(item.id)) continue;
 
     const titleKey = normalizeSongTitleKey(item.title ?? '');
@@ -544,9 +566,15 @@ export function rankUniversalRecommendations(ctx: UniversalRankingContext): Trac
 
     if (alreadyPlayed) {
       fallbackPool.push(item);
-    } else {
-      primaryPool.push(item);
+      continue;
     }
+
+    if (ctx.strictRelevance && seed && !isMusicallyCoherent(seed, item, true)) {
+      fallbackPool.push(item);
+      continue;
+    }
+
+    primaryPool.push(item);
   }
 
   primaryPool.sort((a, b) => scoreUniversalCandidate(b, ctx) - scoreUniversalCandidate(a, ctx));
