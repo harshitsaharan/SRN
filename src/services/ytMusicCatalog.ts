@@ -2700,7 +2700,7 @@ export async function fetchSmartShuffleRecommendations(
   const [playlistBatches, queryBatches] = await Promise.all([
     Promise.all(
       pickedPlaylists.map((pl) =>
-        fetchSaavnPlaylistTracks(pl.id, pl.language || effectiveLanguage, signal)
+       fetchSaavnPlaylistTracks(pl.id, pl.language, signal)
       )
     ),
     Promise.all(
@@ -2737,11 +2737,10 @@ export async function fetchSmartShuffleRecommendations(
           effectiveLanguage || effectiveMoods[0] || ''
         }`.trim();
     const genreRadioQuery = seedGenreHint
-      ? `${seedGenreHint} popular songs`
+      ? `${seedGenreHint} ${effectiveLanguage || ''} popular songs`.replace(/\s+/g, ' ').trim()
       : effectiveLanguage
         ? `${effectiveLanguage} ${effectiveMoods[0] || 'top hits'}`
         : `${resolvedArtist} similar artists songs`.trim();
-
     const [globalArtistRes, globalGenreRes] = await Promise.all([
       searchGlobalMusicProviders(artistRadioQuery, Math.max(12, limit), signal),
       genreRadioQuery && genreRadioQuery !== artistRadioQuery
@@ -2788,15 +2787,14 @@ export async function fetchSmartShuffleRecommendations(
     const candLang =
       candidate.language ||
       inferTrackLanguageHint(candidate) ||
-      inferLanguageFromText(`${candidate.title} ${candidate.album} ${candidate.artist}`) ||
-      effectiveLanguage;
-    if (
-      effectiveLanguage &&
-      candLang &&
-      candLang !== effectiveLanguage &&
-      normalizeTitleKey(candidate.artist) !== normalizeTitleKey(resolvedArtist)
-    ) {
-      continue;
+      inferLanguageFromText(`${candidate.title} ${candidate.album} ${candidate.artist}`);
+    const isSeedOrCoArtist =
+      normalizeTitleKey(candidate.artist) === normalizeTitleKey(resolvedArtist) ||
+      coArtists.some((ca) => normalizeTitleKey(candidate.artist).includes(normalizeTitleKey(ca)));
+    if (effectiveLanguage && !isSeedOrCoArtist) {
+      if ((candLang && candLang !== effectiveLanguage) || !candLang) {
+        continue;
+      }
     }
 
     const rawKey = normalizeTitleKey(candidate.title);
@@ -2814,11 +2812,11 @@ export async function fetchSmartShuffleRecommendations(
         ? candidate.genres
         : finalLang
           ? [finalLang.charAt(0).toUpperCase() + finalLang.slice(1)]
-          : seedTrack.genres;
+          : undefined;
     const candMoods =
       candidate.moodTags && candidate.moodTags.length > 0
         ? candidate.moodTags
-        : effectiveMoods;
+        : undefined;
 
     unique.push({
       ...candidate,
