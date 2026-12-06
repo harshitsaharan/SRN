@@ -11,8 +11,6 @@ export interface AudioFeatureProfile {
   tempo?: number;
 }
 
-type TrackWithAudioFeatures = Track & Partial<AudioFeatureProfile>;
-
 function clamp01(val: unknown, fallback: number): number {
   if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
   if (val < 0) return 0;
@@ -120,16 +118,15 @@ function buildFeaturePatch(
 function applyFeaturesToTrack(
   track: Track,
   rawFeatures?: Partial<AudioFeatureProfile> | null
-): TrackWithAudioFeatures {
-  const existing = track as TrackWithAudioFeatures;
+): Track {
   const mergedIncoming: Partial<AudioFeatureProfile> = {
-    valence: rawFeatures?.valence ?? existing.valence,
-    acousticness: rawFeatures?.acousticness ?? existing.acousticness,
-    danceability: rawFeatures?.danceability ?? existing.danceability,
-    instrumentalness: rawFeatures?.instrumentalness ?? existing.instrumentalness,
-    speechiness: rawFeatures?.speechiness ?? existing.speechiness,
-    energy: rawFeatures?.energy ?? existing.energy,
-    tempo: rawFeatures?.tempo ?? existing.tempo,
+    valence: rawFeatures?.valence ?? track.valence,
+    acousticness: rawFeatures?.acousticness ?? track.acousticness,
+    danceability: rawFeatures?.danceability ?? track.danceability,
+    instrumentalness: rawFeatures?.instrumentalness ?? track.instrumentalness,
+    speechiness: rawFeatures?.speechiness ?? track.speechiness,
+    energy: rawFeatures?.energy ?? track.energy,
+    tempo: rawFeatures?.tempo ?? track.tempo,
   };
 
   const patch = buildFeaturePatch(track, mergedIncoming);
