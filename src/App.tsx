@@ -30,7 +30,7 @@ import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { fetchRealLyricsForTrack } from './services/lyricsService';
 import { submitListenBrainz } from './services/listenBrainz';
 import { getRecommendedTracks, recordPlaybackEvent } from './services/playbackIntelligence';
-import { buildSpotifyShuffleQueue, smartShuffle } from './services/recommendationAlgorithms';
+import { smartShuffle } from './services/recommendationAlgorithms';
 import {
   buildArtistIdentityProfile,
   isGenericJunkTrack,
@@ -1049,6 +1049,8 @@ export function App() {
         anchorProfile.primaryLanguage !== 'unknown'
           ? (langLabelMap[anchorProfile.primaryLanguage] ?? anchorProfile.primaryLanguage)
           : '';
+      const genreLangHint =
+        langHint || (anchorProfile.primaryLanguage === 'en' ? 'english' : '');
 
       const rawGenre = (activeTrack.genre || anchor.genre || '').trim();
       const validGenre =
@@ -1064,13 +1066,13 @@ export function App() {
           : '';
       const q2 =
         !anchor.isBuiltIn && topCollaborator
-          ? `${topCollaborator} ${validGenre || langHint} songs`.trim()
+          ? `${topCollaborator} ${validGenre || genreLangHint} songs`.trim()
           : !anchor.isBuiltIn && seedArtist
-          ? `${seedArtist} ${validGenre || topStyleTerms} ${langHint} songs`.trim()
+          ? `${seedArtist} ${validGenre || topStyleTerms} ${genreLangHint} songs`.trim()
           : '';
       const q3 =
         !anchor.isBuiltIn && validGenre
-          ? `${validGenre} ${langHint} hit songs`.trim()
+          ? `${validGenre} ${genreLangHint} hit songs`.trim()
           : !activeTrack.isBuiltIn &&
             activeProfile.displayName &&
             activeProfile.displayName.toLowerCase() !== seedArtist.toLowerCase()
@@ -1112,12 +1114,13 @@ export function App() {
           fetchedOnline.push(...res.value);
         }
       }
-      const compatibleLocal = localTracks.filter(
-        (t) => !isGenericJunkTrack(t) && (!t.isBuiltIn || anchor.isBuiltIn)
-      );
-      const rawCandidates: Track[] = anchor.isBuiltIn
+     const rawCandidates: Track[] = anchor.isBuiltIn
         ? [...knownPool]
         : fetchedOnline.length > 0
+          ? fetchedOnline
+          : compatibleLocal.length > 0
+            ? compatibleLocal
+            : [...knownPool];
           ? [...fetchedOnline, ...compatibleLocal]
           : [...knownPool];
 
@@ -1442,57 +1445,21 @@ export function App() {
 
       if (!isManualSkip && sleepAfterTrack) {
         dspPipeline.pause();
-        setIsPlaying(false);
-        setSleepAfterTrack(false);
-        showToast('Paused after track as scheduled by Sleep Timer');
-        return;
-      }
-
-      const activeTrack = idx >= 0 ? map[q[idx]] : undefined;
-      const anchor = sessionAnchorTrackRef.current ?? activeTrack;
-
-      if (cfg.repeatMode === 'one' && !isManualSkip) {
-        void playAtQueueIndex(idx, false, 0);
-        return;
-      }
-
-      let workingQueue = q;
-      let nextIdx = idx + 1;
-
-      while (
-        nextIdx < workingQueue.length &&
-        (failedStreamTrackIdsRef.current.has(workingQueue[nextIdx]) ||
-          (map[workingQueue[nextIdx]] && isGenericJunkTrack(map[workingQueue[nextIdx]]))) &&
-        nextIdx !== idx
-      ) {
-        nextIdx += 1;
-      }
-
-      if (nextIdx >= workingQueue.length) {
-        if (isFlow) {
-          const fresh = buildFlowRanking(activeTrack ? [activeTrack.id] : []);
-          if (fresh.length > 0) {
-            const expanded = [...workingQueue, ...fresh];
-            workingQueue = expanded;
-            stateRef.current.queueIds = expanded;
-            setQueueIds(expanded);
-            nextIdx = q.length;
-          } else {
-            nextIdx = 0;
-          }
-        } else if (
-          activeTrack &&
-          cfg.autoplaySimilar &&
-          !(playlistModeRef.current && workingQueue.length > 2 && cfg.repeatMode === 'all')
-        ) {
+        const recentDiscoveryBlock = stateRef.current.recentIds
+            .slice(0, 15)
+            .filter((id) => id !== activeTrack.id && id !== anchor?.id);
           const excludeIds = new Set<string>([
             ...workingQueue,
+            ...recentDiscoveryBlock,
             ...sessionPlayedIdsRef.current,
             ...failedStreamTrackIdsRef.current,
           ]);
           const excludeTitles = new Set<string>([
-            ...workingQueue
+            ...[...workingQueue, ...recentDiscoveryBlock]
               .map((id) => (map[id]?.title ? normalizeSongTitleKey(map[id].title) : ''))
+              .filter(Boolean),
+            ...sessionPlayedTitlesRef.current,
+          ]);
               .filter(Boolean),
             ...sessionPlayedTitlesRef.current,
           ]);
@@ -1916,25 +1883,41 @@ export function App() {
         const latest = stateRef.current;
         if (!latest.settings.shuffleEnabled || !latest.settings.smartShuffleEnabled) return;
 
-        const filteredRecs = recs.filter((r) => isMusicallyCoherent(anchor, r));
-        const smartRecs = filteredRecs.map((r) => sanitizeTrack({ ...r, isSmartPick: true }));
+        const {
+          queueIds: curQ,
+          currentIndex: curIdx,
+          tracksById: map,
+          bannedIds: banned,
+          recentIds: recent,
+        } = stateRef.current;
 
-        const newMapEntries: Record<string, Track> = {};
-        for (const r of smartRecs) newMapEntries[r.id] = r;
-        if (Object.keys(newMapEntries).length > 0) {
-          setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
-          mergeOnlineIntoStateRef(newMapEntries);
-        }
+        const safeIdx = curIdx >= 0 && curIdx < curQ.length ? curIdx : 0;
+        const head = curQ.slice(0, safeIdx + 1);
+        const upcomingUserIds = curQ
+          .slice(safeIdx + 1)
+          .filter(
+            (id) =>
+              !map[id]?.isSmartPick &&
+              !isGenericJunkTrack(map[id]) &&
+              !banned.includes(id) &&
+              !failedStreamTrackIdsRef.current.has(id)
+          );
 
-        const latestIdx =
-          latest.currentIndex >= 0 && latest.currentIndex < latest.queueIds.length
-            ? latest.currentIndex
-            : 0;
-        const latestHead = latest.queueIds.slice(0, latestIdx + 1);
-        const latestHeadSet = new Set(latestHead);
-
-        const userTailTracks = latest.queueIds
-          .slice(latestIdx + 1)
+        const recentBlockIds = recent
+          .slice(0, 15)
+          .filter((id) => id !== activeTrack.id && id !== anchor.id);
+        const excludeIds = new Set<string>([
+          ...head,
+          ...upcomingUserIds,
+          ...recentBlockIds,
+          ...banned,
+          ...failedStreamTrackIdsRef.current,
+        ]);
+        const excludeTitles = new Set<string>(
+          [...head, ...upcomingUserIds, ...recentBlockIds]
+            .map((id) => (map[id]?.title ? normalizeSongTitleKey(map[id].title) : ''))
+            .filter(Boolean)
+        );
           .filter(
             (id) =>
               !stateRef.current.tracksById[id]?.isSmartPick &&
@@ -1962,27 +1945,80 @@ export function App() {
           .filter(
             (id) =>
               !latestHeadSet.has(id) &&
+              const recentSet = new Set(latest.recentIds.slice(0, 20));
+        const recentTitleSet = new Set(
+          latest.recentIds
+            .slice(0, 20)
+            .map((id) =>
+              stateRef.current.tracksById[id]?.title
+                ? normalizeSongTitleKey(stateRef.current.tracksById[id].title)
+                : ''
+            )
+            .filter(Boolean)
+        );
+        const smartIdSet = new Set(smartRecs.map((r) => r.id));
+        const smartTitleSet = new Set(
+          smartRecs.map((r) => normalizeSongTitleKey(r.title)).filter(Boolean)
+        );
+
+        const compatibleTail = userTailTracks.filter((t) => {
+          if (!isMusicallyCoherent(anchor, t)) return false;
+          if (smartIdSet.has(t.id) || sessionPlayedIdsRef.current.has(t.id)) return false;
+          const tk = normalizeSongTitleKey(t.title);
+          if (tk && (smartTitleSet.has(tk) || sessionPlayedTitlesRef.current.has(tk))) {
+            return false;
+          }
+          return true;
+        });
+
+        const isRecentlyLooping = (t: Track) => {
+          if (recentSet.has(t.id)) return true;
+          const tk = normalizeSongTitleKey(t.title);
+          return Boolean(tk && recentTitleSet.has(tk));
+        };
+
+        const freshTail = smartShuffle(
+          compatibleTail.filter((t) => !isRecentlyLooping(t)),
+          latest.recentIds,
+          Math.random,
+          activeTrack
+        );
+        const staleTail = smartShuffle(
+          compatibleTail.filter(isRecentlyLooping),
+          latest.recentIds,
+          Math.random,
+          activeTrack
+        );
+
+        const builtQueue: Track[] = [];
+        if (!playlistModeRef.current && smartRecs.length > 0) {
+          builtQueue.push(...smartRecs, ...freshTail);
+          if (builtQueue.length < 4) builtQueue.push(...staleTail);
+        } else {
+          const tailOrdered = [...freshTail, ...staleTail];
+          let tIdx = 0;
+const { queueIds: curQ, tracksById: map, bannedIds: banned, recentIds: recent } =
+          stateRef.current;
+        const recentExtendBlock = recent
+          .slice(0, 15)
+          .filter((id) => id !== activeTrack.id && id !== anchor.id);
+        const excludeIds = new Set<string>([
+          ...curQ,
+          ...recentExtendBlock,
+          ...banned,
+          ...failedStreamTrackIdsRef.current,
+        ]);
+        const excludeTitles = new Set<string>(
+          [...curQ, ...recentExtendBlock]
+            .map((id) => (map[id]?.title ? normalizeSongTitleKey(map[id].title) : ''))
+            .filter(Boolean)
+        );
+            (id) =>
+              !latestHeadSet.has(id) &&
               !failedStreamTrackIdsRef.current.has(id) &&
               stateRef.current.tracksById[id] &&
               isMusicallyCoherent(anchor, stateRef.current.tracksById[id])
           );
-
-        const nextQ =
-          latestHead.length + wovenTail.length > 0
-            ? [...latestHead, ...wovenTail]
-            : latest.queueIds.length > 0
-            ? latest.queueIds
-            : [activeTrack.id];
-        stateRef.current.queueIds = nextQ;
-        stateRef.current.currentIndex = Math.max(0, Math.min(nextQ.length - 1, latestIdx));
-        setQueueIds(nextQ);
-        setCurrentIndex(stateRef.current.currentIndex);
-      } catch (error) {
-        if (!controller.signal.aborted) {
-          console.warn('Could not load Smart Shuffle recommendations', error);
-        }
-      } finally {
-        extendingQueueRef.current = false;
         if (!controller.signal.aborted) {
           setSmartShuffleLoading(false);
         }
