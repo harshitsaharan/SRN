@@ -3,9 +3,18 @@ import { generateProceduralCover } from '../utils/artworkEngine';
 import { parseLrc } from '../utils/lrcParser';
 
 const SAMPLE_RATE = 24000;
+const BASE_DEMO_ADDED_AT = 1767225600000; // Fixed baseline timestamp for consistent sorting
 
 function midiToFreq(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
+}
+
+function hashNoise(seed: number): number {
+  let x = Math.imul(seed ^ 0x9e3779b9, 0x85ebca6b);
+  x ^= x >>> 13;
+  x = Math.imul(x, 0xc2b2ae35);
+  x ^= x >>> 16;
+  return (x >>> 0) / 0xffffffff;
 }
 
 function encodeStereoWavBlob(left: Float32Array, right: Float32Array, sampleRate = SAMPLE_RATE): Blob {
@@ -58,14 +67,20 @@ function applyStereoDelay(
   feedback: number,
   mix: number
 ) {
-  const dL = Math.floor(delaySecondsL * SAMPLE_RATE);
-  const dR = Math.floor(delaySecondsR * SAMPLE_RATE);
+  const dL = Math.max(1, Math.floor(delaySecondsL * SAMPLE_RATE));
+  const dR = Math.max(1, Math.floor(delaySecondsR * SAMPLE_RATE));
   const len = left.length;
+  const safeFeedback = Math.max(0, Math.min(0.85, feedback));
+  const safeMix = Math.max(0, Math.min(1, mix));
+
+  const srcL = new Float32Array(left);
+  const srcR = new Float32Array(right);
+
   for (let i = 0; i < len; i++) {
-    const tapL = i >= dR ? right[i - dR] * feedback : 0;
-    const tapR = i >= dL ? left[i - dL] * feedback : 0;
-    left[i] = left[i] + tapL * mix;
-    right[i] = right[i] + tapR * mix;
+    const tapL = i >= dR ? srcR[i - dR] * safeFeedback : 0;
+    const tapR = i >= dL ? srcL[i - dL] * safeFeedback : 0;
+    left[i] = srcL[i] + tapL * safeMix;
+    right[i] = srcR[i] + tapR * safeMix;
   }
 }
 
@@ -98,7 +113,6 @@ function synthesizeTrack(cfg: SynthTrackConfig): { blob: Blob; duration: number 
   const totalSamples = Math.floor(cfg.durationSec * SAMPLE_RATE);
   const stereoL = new Float32Array(totalSamples);
   const stereoR = new Float32Array(totalSamples);
-  // Dedicated center-panned vocal/lead bus (L === R) so Sing Mode (L - R) cancels it cleanly
   const centerLead = new Float32Array(totalSamples);
 
   const beatSec = 60 / cfg.bpm;
@@ -106,7 +120,7 @@ function synthesizeTrack(cfg: SynthTrackConfig): { blob: Blob; duration: number 
   const stepSec = beatSec / 4;
   const numBars = Math.ceil(cfg.durationSec / barSec);
 
-  // 1. Wide Stereo Lush Pad + Bass using phase accumulators (fast & artifact-free)
+  // 1. Wide Stereo Lush Pad + Bass using phase accumulators
   for (let bar = 0; bar < numBars; bar++) {
     const chord = cfg.chords[bar % cfg.chords.length];
     const bassMidi = cfg.bassNotes[bar % cfg.bassNotes.length];
@@ -134,7 +148,7 @@ function synthesizeTrack(cfg: SynthTrackConfig): { blob: Blob; duration: number 
 
     let bassPhase = 0;
     const invBarLen = 1 / Math.max(1, barLen);
-    const invFreqCount = 1 / freqs.length;
+    const invFreqCount = 1 / Math.max(1, freqs.length);
 
     for (let s = 0; s < barLen; s++) {
       const idx = barStartSample + s;
@@ -172,7 +186,8 @@ function synthesizeTrack(cfg: SynthTrackConfig): { blob: Blob; duration: number 
 
     const arpInterval = cfg.style === 'neoclassical' ? 4 : 2;
     if (step % arpInterval === 0) {
-      const noteIdx = cfg.arpPattern[(step / arpInterval) % cfg.arpPattern.length] % chord.length;
+      const patternIdx = Math.floor(step / arpInterval) % cfg.arpPattern.length;
+      const noteIdx = cfg.arpPattern[patternIdx] % chord.length;
       const freq = midiToFreq(chord[noteIdx] + 12);
       const arpDur = Math.floor(Math.min(stepSec * 2.5, 0.38) * SAMPLE_RATE);
       const pan = Math.sin(step * 0.45) * 0.72;
@@ -215,10 +230,8 @@ function synthesizeTrack(cfg: SynthTrackConfig): { blob: Blob; duration: number 
         for (let s = 0; s < snDur && startSample + s < totalSamples; s++) {
           const dt = s / SAMPLE_RATE;
           const env = Math.exp(-dt * 24);
-          const noiseL = Math.sin(s * 12.9898 + step) * 43758.5453;
-          const noiseR = Math.sin(s * 78.233 + step) * 29431.123;
-          const nL = (noiseL - Math.floor(noiseL)) * 2 - 1;
-          const nR = (noiseR - Math.floor(noiseR)) * 2 - 1;
+          const nL = hashNoise(s * 73856093 ^ step * 19349663) * 2 - 1;
+          const nR = hashNoise(s * 83492791 ^ step * 2971215073) * 2 - 1;
           const body = Math.sin(2 * Math.PI * 185 * dt) * Math.exp(-dt * 35);
           stereoL[startSample + s] += (nL * 0.08 + body * 0.09) * env;
           stereoR[startSample + s] += (nR * 0.08 + body * 0.09) * env;
@@ -230,8 +243,7 @@ function synthesizeTrack(cfg: SynthTrackConfig): { blob: Blob; duration: number 
         const hatPan = step % 4 === 1 ? -0.45 : 0.45;
         for (let s = 0; s < hatDur && startSample + s < totalSamples; s++) {
           const dt = s / SAMPLE_RATE;
-          const raw = Math.sin(s * 91.7 + step * 3.1) * 18372.1;
-          const n = ((raw - Math.floor(raw)) * 2 - 1) * 0.045 * Math.exp(-dt * 65);
+          const n = (hashNoise(s * 479001599 ^ step * 319993) * 2 - 1) * 0.045 * Math.exp(-dt * 65);
           stereoL[startSample + s] += n * (1 - hatPan * 0.5);
           stereoR[startSample + s] += n * (1 + hatPan * 0.5);
         }
@@ -524,7 +536,7 @@ export function generateDemoTracks(): Track[] {
       lyrics: parseLrc(cfg.lrc),
       isBuiltIn: true,
       cachedOffline: true,
-      addedAt: Date.now() - (DEMO_CONFIGS.length - idx) * 60000,
+      addedAt: BASE_DEMO_ADDED_AT - (DEMO_CONFIGS.length - idx) * 60000,
     };
   });
 }
