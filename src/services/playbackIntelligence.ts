@@ -33,6 +33,17 @@ function normalizeTitleKey(title: string): string {
     .trim();
 }
 
+function normalizeArtistNameKey(artist: string): string {
+  return artist
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/\(.*?\)|\[.*?\]/g, '')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 const LANGUAGE_PATTERNS: Array<{ lang: string; pattern: RegExp }> = [
   { lang: 'punjabi', pattern: /\bpunjabi\b/i },
   { lang: 'haryanvi', pattern: /\bharyanvi\b/i },
@@ -51,7 +62,7 @@ const LANGUAGE_PATTERNS: Array<{ lang: string; pattern: RegExp }> = [
   { lang: 'spanish', pattern: /\b(spanish|latin|reggaeton)\b/i },
   { lang: 'japanese', pattern: /\b(japanese|anime|j-?pop)\b/i },
   { lang: 'arabic', pattern: /\barabic\b/i },
-{ lang: 'english', pattern: /\benglish\b/i },
+  { lang: 'english', pattern: /\benglish\b/i },
 ];
 
 function inferTrackLanguage(track: Track): string {
@@ -115,7 +126,7 @@ export async function getRecommendedTracks({
   const since = Date.now() - 7 * 86400000;
   const primaryArtist = extractPrimaryArtistName(currentTrack.artist);
   const seedLang = inferTrackLanguage(currentTrack);
-  const seedArtistNorm = normalizeTitleKey(primaryArtist);
+  const seedArtistNorm = normalizeArtistNameKey(primaryArtist);
 
   const [events, smartCandidates, artistRadioTracks] = await Promise.all([
     loadPlaybackEvents(effectiveUserId, since),
@@ -137,7 +148,7 @@ export async function getRecommendedTracks({
 
   const filteredRadioTracks = artistRadioTracks.filter((track) => {
     const candLang = inferTrackLanguage(track);
-    const candArtistNorm = normalizeTitleKey(track.artist);
+    const candArtistNorm = normalizeArtistNameKey(track.artist);
     if (
       seedLang &&
       candLang &&
@@ -160,7 +171,19 @@ export async function getRecommendedTracks({
     candidateMap.set(track.id, track);
   }
 
-  const candidates = Array.from(candidateMap.values());
+  let candidates = Array.from(candidateMap.values());
+
+  // Soft fallback if title deduplication was too strict and left too few candidates
+  if (candidates.length < Math.min(limit, 5)) {
+    for (const track of [...smartCandidates, ...artistRadioTracks]) {
+      if (excluded.has(track.id) || candidateMap.has(track.id)) continue;
+      candidateMap.set(track.id, track);
+    }
+    candidates = Array.from(candidateMap.values());
+  }
+
+  if (signal?.aborted) return [];
+
   const recentEvents = events.filter((event) => event.created_at >= since);
 
   const mergedHistoryMap = new Map<string, Track>();
@@ -177,7 +200,7 @@ export async function getRecommendedTracks({
     }
   }
 
-  return recommendCandidates(
+  const ranked = recommendCandidates(
     currentTrack,
     candidates,
     recentEvents,
@@ -186,6 +209,7 @@ export async function getRecommendedTracks({
     Date.now(),
     Array.from(mergedHistoryMap.values())
   );
+  return signal?.aborted ? [] : ranked;
 }
 
 export function recordPlaybackEvent(
