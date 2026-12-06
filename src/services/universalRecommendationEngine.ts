@@ -97,7 +97,7 @@ export function isGenericJunkTrack(track?: Track | null): boolean {
 
 export function normalizeArtistKey(rawArtist?: string | null): string {
   if (!rawArtist) return '';
-  const primary = extractPrimaryArtistName(rawArtist) || rawArtist;
+  const primary = extractPrimaryArtistName(rawArtist || '') || rawArtist;
   return primary
     .toLowerCase()
     .replace(/\(.*?\)|\[.*?\]/g, ' ')
@@ -324,7 +324,7 @@ export function buildArtistIdentityProfile(
 ): ArtistIdentityProfile {
   const artistKey = normalizeArtistKey(seedTrack?.artist) || 'unknown-artist';
   const displayName =
-    (extractPrimaryArtistName(seedTrack?.artist) || seedTrack?.artist || 'Unknown Artist').trim();
+    (extractPrimaryArtistName(seedTrack?.artist || '') || seedTrack?.artist || 'Unknown Artist').trim();
 
   const matchingTracks: Track[] = [];
   const collaborators = new Map<string, number>();
@@ -379,7 +379,7 @@ export function buildArtistIdentityProfile(
 function buildCandidateProfile(track: Track): ArtistIdentityProfile {
   const artistKey = normalizeArtistKey(track.artist) || 'unknown-artist';
   const displayName =
-    (extractPrimaryArtistName(track.artist) || track.artist || 'Unknown Artist').trim();
+    (extractPrimaryArtistName(track.artist || '') || track.artist || 'Unknown Artist').trim();
   const styleTokens = new Map<string, number>();
   for (const tok of tokenizeTrackStyle(track)) {
     styleTokens.set(tok, (styleTokens.get(tok) ?? 0) + 1);
