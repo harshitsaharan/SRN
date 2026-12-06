@@ -32,8 +32,9 @@ import { submitListenBrainz } from './services/listenBrainz';
 import { getRecommendedTracks, recordPlaybackEvent } from './services/playbackIntelligence';
 import { smartShuffle } from './services/recommendationAlgorithms';
 import {
-  isGenericJunkTrack,
+  isAiOrJunkTrack,
   isMusicallyCoherent,
+  isOriginalSeedArtistTrack,
   normalizeArtistKey,
   normalizeSongTitleKey,
   rankUniversalRecommendations,
@@ -159,13 +160,6 @@ const DEFAULT_INK: InkPalette = {
   glow: 'rgba(255, 55, 95, 0.35)',
   onPrimary: '#ffffff',
 };
-
-function isOriginalSeedArtistTrack(
-  anchorTrack: Track | null | undefined,
-  candidateTrack: Track | null | undefined
-): boolean {
-  return isMusicallyCoherent(anchorTrack, candidateTrack);
-}
 
 function safeUuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -308,7 +302,7 @@ function spotifyStyleShuffleIds(
   sessionPlayedArtists?: ReadonlySet<string>,
   failedStreamIds?: ReadonlySet<string>
 ): string[] {
-  const knownIds = ids.filter((id) => Boolean(tracksById[id]) && !isGenericJunkTrack(tracksById[id]));
+  const knownIds = ids.filter((id) => Boolean(tracksById[id]) && !isAiOrJunkTrack(tracksById[id]));
   const unknownIds = ids.filter((id) => !tracksById[id]);
 
   const healthyKnownIds = knownIds.filter((id) => !failedStreamIds?.has(id));
@@ -469,7 +463,7 @@ export function App() {
     const loaded = loadSavedOnlineTracks();
     const cleaned: Record<string, Track> = {};
     for (const [id, tr] of Object.entries(loaded)) {
-      if (!isGenericJunkTrack(tr)) {
+      if (!isAiOrJunkTrack(tr)) {
         cleaned[id] = sanitizeTrack(tr);
       }
     }
@@ -585,7 +579,7 @@ export function App() {
   const tracksById = useMemo(() => {
     const map: Record<string, Track> = {};
     for (const [id, t] of Object.entries(onlineTracksMap)) {
-      if (!isGenericJunkTrack(t)) {
+      if (!isAiOrJunkTrack(t)) {
         map[id] = sanitizeTrack(t);
       }
     }
@@ -645,7 +639,7 @@ export function App() {
   const mergeOnlineIntoStateRef = useCallback((entries: Record<string, Track>) => {
     const cleanedEntries: Record<string, Track> = {};
     for (const [k, v] of Object.entries(entries)) {
-      if (!isGenericJunkTrack(v)) {
+      if (!isAiOrJunkTrack(v)) {
         cleanedEntries[k] = sanitizeTrack(v);
       }
     }
@@ -686,7 +680,7 @@ export function App() {
     const queueTracks: Record<string, Track> = {};
     for (const id of q.slice(0, 60)) {
       const t = map[id];
-      if (t && !t.isBuiltIn && !isGenericJunkTrack(t)) {
+      if (t && !t.isBuiltIn && !isAiOrJunkTrack(t)) {
         queueTracks[id] = t;
       }
     }
@@ -800,7 +794,7 @@ export function App() {
 
       if (!mounted) return;
       const userImported = imported
-        .filter((t) => !t.isBuiltIn && !isGenericJunkTrack(t))
+        .filter((t) => !t.isBuiltIn && !isAiOrJunkTrack(t))
         .map(sanitizeTrack);
       setTracks(userImported);
       setPlaylists(savedPlaylists);
@@ -813,7 +807,7 @@ export function App() {
       };
       const restoredOnlineTracks: Record<string, Track> = {};
       for (const [k, v] of Object.entries(rawOnline)) {
-        if (!isGenericJunkTrack(v)) {
+        if (!isAiOrJunkTrack(v)) {
           restoredOnlineTracks[k] = sanitizeTrack(v);
         }
       }
@@ -988,7 +982,7 @@ export function App() {
 
     const candidates = allTracks.filter(
       (t) =>
-        !isGenericJunkTrack(t) &&
+        !isAiOrJunkTrack(t) &&
         !banned.includes(t.id) &&
         !excludeIds.includes(t.id) &&
         !failedStreamTrackIdsRef.current.has(t.id) &&
@@ -1041,7 +1035,7 @@ export function App() {
       } = stateRef.current;
 
       const knownPool = [...Object.values(map), ...localTracks].filter(
-        (t) => !isGenericJunkTrack(t) && isOriginalSeedArtistTrack(anchor, t)
+        (t) => !isAiOrJunkTrack(t) && isOriginalSeedArtistTrack(anchor, t)
       );
 
       const q1 = seedArtistName ? `${seedArtistName} official audio` : '';
@@ -1081,7 +1075,7 @@ export function App() {
       const sanitizedPool = rawCandidates
         .filter((tr) => {
           if (!tr || !tr.id || !tr.title) return false;
-          if (isGenericJunkTrack(tr)) return false;
+          if (isAiOrJunkTrack(tr)) return false;
           if (!isOriginalSeedArtistTrack(anchor, tr)) return false;
           if (failedStreamTrackIdsRef.current.has(tr.id)) return false;
           if (excludeIds.has(tr.id) || banned.includes(tr.id)) return false;
@@ -1120,7 +1114,7 @@ export function App() {
       const { queueIds: q, tracksById: map, settings: cfg } = stateRef.current;
       if (idx < 0 || idx >= q.length) return;
       const rawTrack = map[q[idx]];
-      if (!rawTrack || isGenericJunkTrack(rawTrack)) {
+      if (!rawTrack || isAiOrJunkTrack(rawTrack)) {
         if (retryCount < 6 && idx + 1 < q.length) {
           void playAtQueueIndex(idx + 1, false, undefined, retryCount + 1);
         }
@@ -1410,7 +1404,7 @@ export function App() {
       while (
         nextIdx < workingQueue.length &&
         (failedStreamTrackIdsRef.current.has(workingQueue[nextIdx]) ||
-          (map[workingQueue[nextIdx]] && isGenericJunkTrack(map[workingQueue[nextIdx]])) ||
+          (map[workingQueue[nextIdx]] && isAiOrJunkTrack(map[workingQueue[nextIdx]])) ||
           (anchor &&
             map[workingQueue[nextIdx]] &&
             !isMusicallyCoherent(anchor, map[workingQueue[nextIdx]]))) &&
@@ -1742,11 +1736,6 @@ export function App() {
     queueIds.length,
   ]);
 
-  const weaveSmartShuffleForTrack = useCallback(async (_activeTrack: Track, _force = false) => {
-    smartWeaveAbortRef.current?.abort();
-    extendingQueueRef.current = false;
-  }, []);
-
   const extendSmartQueueForTrack = useCallback(
     async (activeTrack: Track) => {
       if (extendingQueueRef.current) return;
@@ -1802,7 +1791,6 @@ export function App() {
         stateRef.current.queueIds = expanded;
         setQueueIds(expanded);
       } catch {
-        // Silent background extend failure
       } finally {
         extendingQueueRef.current = false;
       }
@@ -1812,8 +1800,8 @@ export function App() {
 
   const handlePlayOnlineTrack = useCallback(
     (rawTrack: Track, contextTracks?: Track[], mode?: PlayOnlineMode) => {
-      if (isGenericJunkTrack(rawTrack)) {
-        showToast('Skipped AI / compilation / junk track');
+      if (isAiOrJunkTrack(rawTrack)) {
+        showToast('Skipped AI / fake track');
         return;
       }
       const track = sanitizeTrack(rawTrack);
@@ -1830,7 +1818,7 @@ export function App() {
       const batch =
         contextTracks && contextTracks.length > 0
           ? contextTracks
-              .filter((t) => !isGenericJunkTrack(t) && isMusicallyCoherent(track, t))
+              .filter((t) => !isAiOrJunkTrack(t) && isMusicallyCoherent(track, t))
               .map(sanitizeTrack)
           : [track];
 
@@ -1889,8 +1877,8 @@ export function App() {
 
   const handleStartSongRadio = useCallback(
     (rawTrack: Track) => {
-      if (isGenericJunkTrack(rawTrack)) {
-        showToast('Cannot start radio on AI/junk track');
+      if (isAiOrJunkTrack(rawTrack)) {
+        showToast('Cannot start radio on AI/fake track');
         return;
       }
       const track = sanitizeTrack(rawTrack);
@@ -1911,7 +1899,7 @@ export function App() {
 
   const handleShuffleOnlineTracks = useCallback(
     (rawList: Track[], preferredAnchor?: Track | null) => {
-      const cleanList = rawList.filter((t) => !isGenericJunkTrack(t)).map(sanitizeTrack);
+      const cleanList = rawList.filter((t) => !isAiOrJunkTrack(t)).map(sanitizeTrack);
       if (cleanList.length === 0) return;
       setFlowActive(false);
       playlistModeRef.current = false;
@@ -1919,7 +1907,7 @@ export function App() {
       smartSeedKeyRef.current = null;
 
       const safePreferred =
-        preferredAnchor && !isGenericJunkTrack(preferredAnchor)
+        preferredAnchor && !isAiOrJunkTrack(preferredAnchor)
           ? sanitizeTrack(preferredAnchor)
           : null;
       const resolvedAnchor = safePreferred ?? cleanList[0];
@@ -2055,8 +2043,8 @@ export function App() {
 
   const handleAddOnlineTrackToQueue = useCallback(
     (rawTrack: Track) => {
-      if (isGenericJunkTrack(rawTrack)) {
-        showToast('Skipped AI / junk track');
+      if (isAiOrJunkTrack(rawTrack)) {
+        showToast('Skipped AI / fake track');
         return;
       }
       const track = sanitizeTrack(rawTrack);
@@ -2074,8 +2062,8 @@ export function App() {
 
   const handlePlayNextTrack = useCallback(
     (rawTrack: Track) => {
-      if (isGenericJunkTrack(rawTrack)) {
-        showToast('Skipped AI / junk track');
+      if (isAiOrJunkTrack(rawTrack)) {
+        showToast('Skipped AI / fake track');
         return;
       }
       const track = sanitizeTrack(rawTrack);
@@ -2142,7 +2130,7 @@ export function App() {
       const seen = new Set<string>();
       const validIds: string[] = [];
       for (const id of trackIds) {
-        if (!seen.has(id) && map[id] && !isGenericJunkTrack(map[id])) {
+        if (!seen.has(id) && map[id] && !isAiOrJunkTrack(map[id])) {
           seen.add(id);
           validIds.push(id);
         }
@@ -2630,8 +2618,8 @@ export function App() {
 
   const handleAddOnlineTrackToPlaylist = useCallback(
     (playlistId: string, rawTrack: Track) => {
-      if (isGenericJunkTrack(rawTrack)) {
-        showToast('Skipped AI / junk track');
+      if (isAiOrJunkTrack(rawTrack)) {
+        showToast('Skipped AI / fake track');
         return;
       }
       const track = sanitizeTrack(rawTrack);
@@ -2656,7 +2644,7 @@ export function App() {
 
   const handleCreatePlaylistAndAddTrack = useCallback(
     (name: string, rawTrack: Track) => {
-      if (isGenericJunkTrack(rawTrack)) return;
+      if (isAiOrJunkTrack(rawTrack)) return;
       const track = sanitizeTrack(rawTrack);
       setOnlineTracksMap((prev) => ({ ...prev, [track.id]: track }));
       mergeOnlineIntoStateRef({ [track.id]: track });
@@ -2715,7 +2703,7 @@ export function App() {
     (artistName: string) => {
       void fetchStationMixFast(`${artistName} official audio`)
         .then((tracksList) => {
-          const filtered = tracksList.filter((t) => !isGenericJunkTrack(t));
+          const filtered = tracksList.filter((t) => !isAiOrJunkTrack(t));
           if (filtered.length > 0) {
             const artistLower = artistName.trim().toLowerCase();
             const artistSeed =
@@ -2781,7 +2769,7 @@ export function App() {
   );
 
   const recordSearchHistory = useCallback((rawTrack: Track) => {
-    if (isGenericJunkTrack(rawTrack)) return;
+    if (isAiOrJunkTrack(rawTrack)) return;
     const track = sanitizeTrack(rawTrack);
     setSearchHistory((prev) => {
       const entry: SearchHistoryItem = {
@@ -3151,7 +3139,7 @@ export function App() {
         .map(sanitizeTrack)
         .filter(
           (t) =>
-            !isGenericJunkTrack(t) &&
+            !isAiOrJunkTrack(t) &&
             !t.cachedOffline &&
             !t.id.startsWith('local-') &&
             !t.isBuiltIn
