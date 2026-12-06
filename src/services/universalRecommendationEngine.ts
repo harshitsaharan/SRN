@@ -604,9 +604,8 @@ const genreTrimmed = (track.genre || '').trim();
     /\b(hindi|punjabi|haryanvi|bollywood|tamil|telugu|malayalam|kannada|bengali|bhojpuri|marathi|urdu|regional|indian|desi|k-?pop|j-?pop|latin|korean|japanese)\b/i.test(
       combined
     );
-  if (!hasRegionalTag && genreTrimmed && PURE_WESTERN_GENRE_REGEX.test(genreTrimmed)) {
+ if (!hasRegionalTag && genreTrimmed && PURE_WESTERN_GENRE_REGEX.test(genreTrimmed)) {
     return 'en';
-  }
   }
 
   return 'unknown';
