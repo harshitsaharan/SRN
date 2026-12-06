@@ -997,7 +997,7 @@ export function App() {
     }).map((t) => t.id);
   }, []);
 
-  const fetchArtistAndRelatedMix = useCallback(
+ const fetchArtistAndRelatedMix = useCallback(
     async (
       activeTrack: Track,
       excludeIds: Set<string>,
@@ -1016,7 +1016,9 @@ export function App() {
         flowStats: stats,
       } = stateRef.current;
 
-      const knownPool = [...Object.values(map), ...localTracks].filter((t) => !isGenericJunkTrack(t));
+      const knownPool = [...Object.values(map), ...localTracks].filter(
+        (t) => !isGenericJunkTrack(t) && (!t.isBuiltIn || anchor.isBuiltIn)
+      );
       const anchorProfile = buildArtistIdentityProfile(anchor, knownPool);
       const activeProfile = buildArtistIdentityProfile(activeTrack, knownPool);
 
@@ -1027,39 +1029,65 @@ export function App() {
         .join(' ');
 
       const seedArtist = activeProfile.displayName || anchorProfile.displayName || '';
+      const langLabelMap: Record<string, string> = {
+        hi: 'hindi',
+        pa: 'punjabi',
+        hr: 'haryanvi',
+        ur: 'urdu',
+        ta: 'tamil',
+        te: 'telugu',
+        ml: 'malayalam',
+        kn: 'kannada',
+        bn: 'bengali',
+        ko: 'kpop',
+        ja: 'jpop',
+        es: 'latin',
+      };
       const langHint =
         anchorProfile.primaryLanguage &&
         anchorProfile.primaryLanguage !== 'en' &&
         anchorProfile.primaryLanguage !== 'unknown'
-          ? anchorProfile.primaryLanguage
+          ? (langLabelMap[anchorProfile.primaryLanguage] ?? anchorProfile.primaryLanguage)
           : '';
+
+      const rawGenre = (activeTrack.genre || anchor.genre || '').trim();
+      const validGenre =
+        rawGenre && !/^(unknown|general|music|online|other)$/i.test(rawGenre) ? rawGenre : '';
+
+      const topCollaborator =
+        Array.from(anchorProfile.collaborators.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ||
+        '';
 
       const q1 =
         !anchor.isBuiltIn && seedArtist
-          ? `${seedArtist} ${anchor.title} ${langHint} ${topStyleTerms}`.trim()
+          ? `${seedArtist} ${anchor.title} ${langHint}`.trim()
           : '';
       const q2 =
-        !anchor.isBuiltIn && seedArtist
-          ? `${seedArtist} ${topStyleTerms} ${langHint} song`.trim()
+        !anchor.isBuiltIn && topCollaborator
+          ? `${topCollaborator} ${validGenre || langHint} songs`.trim()
+          : !anchor.isBuiltIn && seedArtist
+          ? `${seedArtist} ${validGenre || topStyleTerms} ${langHint} songs`.trim()
           : '';
       const q3 =
-        !activeTrack.isBuiltIn &&
-        activeProfile.displayName &&
-        activeProfile.displayName.toLowerCase() !== seedArtist.toLowerCase()
+        !anchor.isBuiltIn && validGenre
+          ? `${validGenre} ${langHint} hit songs`.trim()
+          : !activeTrack.isBuiltIn &&
+            activeProfile.displayName &&
+            activeProfile.displayName.toLowerCase() !== seedArtist.toLowerCase()
           ? `${activeProfile.displayName} ${activeTrack.title} ${langHint}`.trim()
           : seedArtist
-          ? `${seedArtist} official audio ${langHint}`.trim()
+          ? `${seedArtist} similar artists ${langHint}`.trim()
           : '';
 
       const [resArtist, resVibe, resArtistBroad, resRecs] = await Promise.allSettled([
         q1
-          ? withTimeout(fetchStationMixFast(q1).catch(() => [] as Track[]), 2200, [] as Track[])
+          ? withTimeout(fetchStationMixFast(q1).catch(() => [] as Track[]), 3200, [] as Track[])
           : Promise.resolve([] as Track[]),
         q2
-          ? withTimeout(fetchStationMixFast(q2).catch(() => [] as Track[]), 2200, [] as Track[])
+          ? withTimeout(fetchStationMixFast(q2).catch(() => [] as Track[]), 3200, [] as Track[])
           : Promise.resolve([] as Track[]),
         q3
-          ? withTimeout(fetchStationMixFast(q3).catch(() => [] as Track[]), 2200, [] as Track[])
+          ? withTimeout(fetchStationMixFast(q3).catch(() => [] as Track[]), 3200, [] as Track[])
           : Promise.resolve([] as Track[]),
         withTimeout(
           getRecommendedTracks({
@@ -1071,7 +1099,7 @@ export function App() {
             limit: Math.max(16, limit),
             signal,
           }).catch(() => [] as Track[]),
-          1800,
+          4500,
           [] as Track[]
         ),
       ]);
@@ -1088,6 +1116,7 @@ export function App() {
       const sanitizedPool = rawCandidates
         .filter((tr) => {
           if (!tr || !tr.id || !tr.title) return false;
+          if (tr.isBuiltIn && !anchor.isBuiltIn) return false;
           if (isGenericJunkTrack(tr)) return false;
           if (failedStreamTrackIdsRef.current.has(tr.id)) return false;
           if (excludeIds.has(tr.id) || banned.includes(tr.id)) return false;
@@ -1121,7 +1150,6 @@ export function App() {
     },
     []
   );
-
   const playAtQueueIndex = useCallback(
     async (idx: number, useCrossfade = false, seekAfterLoad?: number, retryCount = 0) => {
       const { queueIds: q, tracksById: map, settings: cfg } = stateRef.current;
