@@ -53,12 +53,10 @@ const artistTokenById = new Map<string, string>();
 const artistProfileCache = new Map<string, { details: ArtistProfileDetails; expiresAt: number }>();
 const ARTIST_PROFILE_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
-// In-memory resolved direct audio stream cache (with 20 min TTL for signed CDN URLs)
 const STREAM_CACHE_TTL_MS = 20 * 60 * 1000;
 const resolvedStreamCache = new Map<string, { url: string; expiresAt: number }>();
 const inFlightStreamResolutions = new Map<string, Promise<string | null>>();
 
-// Fast Station Mix Cache (avoids slow multi-provider blocking when switching to Vibe Stations mid-playback)
 const STATION_CACHE_TTL_MS = 20 * 60 * 1000;
 const stationMixCache = new Map<string, { tracks: Track[]; expiresAt: number }>();
 
@@ -438,7 +436,7 @@ function mapDirectSaavnSongToTrack(
     cachedOffline: false,
     addedAt: Date.now(),
     sourceTier: 'ytmusic',
-    sourceLabel: decrypted ? `Full-Length ${actualKbps}kbps` : 'Online Stream',
+    sourceLabel: decrypted ? `Full-Length ${actualKbps}kbps` : 'Preview Clip (30s)',
     artistId: normalizeTitleKey(artist),
     albumId: normalizeTitleKey(album),
     genres,
@@ -553,7 +551,10 @@ async function fetchSaavnSongsPage(
   }
 
   if (signal?.aborted) return { tracks: [], total: 0 };
-  const json = await httpGetJson<{ data?: { results?: Record<string, unknown>[]; total?: number }; results?: Record<string, unknown>[] }>(
+  const json = await httpGetJson<{
+    data?: { results?: Record<string, unknown>[]; total?: number };
+    results?: Record<string, unknown>[];
+  }>(
     `https://saavn.sumit.co/api/search/songs?query=${encodeURIComponent(cleanQuery)}&page=${page}&limit=${limit}`,
     4500,
     signal
@@ -1384,6 +1385,65 @@ export async function resolveTrackStreamUrl(
   return awaitWithAbort(task, signal);
 }
 
+export async function resolveTrackPlaybackSource(
+  track: Track,
+  signal?: AbortSignal
+): Promise<{
+  audioUrl: string;
+  isPreview: boolean;
+  streamBadge: 'FULL' | 'PREVIEW';
+  sourceLabel: string;
+  format: string;
+  bitrateKbps: number;
+} | null> {
+  if (signal?.aborted) return null;
+
+  const existingAudio = (track.audioUrl || '').trim();
+  const trackIsPreview =
+    /preview/i.test(track.format || '') ||
+    /preview/i.test(track.sourceLabel || '') ||
+    /\/preview\b|mzstatic\.com.*preview|saavncdn.*_preview/i.test(existingAudio);
+
+  if (existingAudio && !trackIsPreview) {
+    return {
+      audioUrl: existingAudio,
+      isPreview: false,
+      streamBadge: 'FULL',
+      sourceLabel: track.sourceLabel || 'Full-Length Stream',
+      format: track.format || 'Audio Stream',
+      bitrateKbps: track.bitrateKbps || 256,
+    };
+  }
+
+  if (track.ytVideoId) {
+    const resolvedYt = await resolveTrackStreamUrl(track, signal);
+    if (signal?.aborted) return null;
+    if (resolvedYt) {
+      return {
+        audioUrl: resolvedYt,
+        isPreview: false,
+        streamBadge: 'FULL',
+        sourceLabel: 'Matched Full-Length Stream',
+        format: 'Global Stream AAC',
+        bitrateKbps: track.bitrateKbps >= 128 ? track.bitrateKbps : 256,
+      };
+    }
+  }
+
+  if (existingAudio) {
+    return {
+      audioUrl: existingAudio,
+      isPreview: true,
+      streamBadge: 'PREVIEW',
+      sourceLabel: 'Preview Clip (30s)',
+      format: 'AAC Preview',
+      bitrateKbps: track.bitrateKbps || 96,
+    };
+  }
+
+  return null;
+}
+
 export async function prefetchTrackStream(
   track: Track | undefined,
   signal?: AbortSignal
@@ -1894,6 +1954,8 @@ export async function fetchOfficialAlbumTracks(
       const duration =
         (song.trackTimeMillis ?? 0) / 1000 || playable?.duration || ytFallback?.duration || 0;
       const previewUrl = (song.previewUrl ?? '').replace(/^http:\/\//i, 'https://');
+      const hasFullStream = Boolean(playable?.audioUrl || ytResolvedUrl);
+      const isPreviewOnly = !hasFullStream && Boolean(previewUrl);
       const resolvedAudioUrl = playable?.audioUrl || ytResolvedUrl || previewUrl;
       const resolvedYtId = playable?.ytVideoId || ytFallback?.ytVideoId;
 
@@ -1905,13 +1967,15 @@ export async function fetchOfficialAlbumTracks(
         genre: album.genre || playable?.genre || 'Album',
         duration,
         bitrateKbps:
-          playable?.bitrateKbps ?? (playable?.audioUrl || ytResolvedUrl ? 256 : previewUrl ? 96 : 0),
+          playable?.bitrateKbps ?? (hasFullStream ? 256 : isPreviewOnly ? 96 : 0),
         sampleRate: playable?.sampleRate ?? 44100,
         channels: playable?.channels ?? 2,
         fileSizeBytes: playable?.fileSizeBytes ?? 0,
-        format:
-          playable?.format ??
-          (playable?.audioUrl || ytResolvedUrl ? 'Global Stream AAC' : previewUrl ? 'AAC Preview' : 'Unknown'),
+        format: hasFullStream
+          ? playable?.format || 'Global Stream AAC'
+          : isPreviewOnly
+            ? 'AAC Preview'
+            : 'Unknown',
         coverUrl: artwork,
         audioUrl: resolvedAudioUrl,
         rawLrc: playable?.rawLrc,
@@ -1921,12 +1985,11 @@ export async function fetchOfficialAlbumTracks(
         addedAt: Date.now(),
         ytVideoId: resolvedYtId,
         sourceTier: playable?.sourceTier ?? 'ytmusic',
-        sourceLabel:
-          playable?.audioUrl || ytResolvedUrl
-            ? 'Official album · matched full-length stream'
-            : previewUrl
-              ? 'Official album · preview stream'
-              : 'Official album · stream unavailable',
+        sourceLabel: hasFullStream
+          ? 'Official album · matched full-length stream'
+          : isPreviewOnly
+            ? 'Official album · preview stream'
+            : 'Official album · stream unavailable',
         artistId: normalizeTitleKey(song.artistName!),
         albumId: album.id,
         genres: album.genre ? [album.genre] : [],
