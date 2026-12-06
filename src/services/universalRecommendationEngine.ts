@@ -551,6 +551,15 @@ export function evaluateMusicalMatch(
     if (vocalSim >= 0.8) matchedCharacteristics.push('vocal_style');
   }
 
+  // 8. Verified collaborative listener radio graph (e.g. YouTube Music Next Mix RD<videoId>)
+  // Provides signal when tracks lack ReccoBeats audio features, while still rejected on any audio/vibe/language clash
+  if (candidate.recommendationOrigin === 'yt_radio') {
+    const collabWeight = 0.24;
+    weightedScore += 0.72 * collabWeight;
+    weightSum += collabWeight;
+    matchedCharacteristics.push('radio_graph');
+  }
+
   if (weightSum < DEFAULT_MIN_EVIDENCE_WEIGHT) {
     return {
       similarity: 0,

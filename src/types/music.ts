@@ -30,6 +30,7 @@ export interface Track {
   isSmartPick?: boolean;
   smartSeedTitle?: string;
   smartReason?: string;
+  recommendationOrigin?: 'yt_radio' | 'artist_radio' | 'search';
   artistId?: string;
   albumId?: string;
   genres?: string[];

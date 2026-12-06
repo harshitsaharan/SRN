@@ -520,3 +520,47 @@ test('quality over quantity: rejects unrelated/unknown/beat-tape tracks instead 
   const matchBeat = evaluateMusicalMatch(bellaSeed, unrelatedEnglish);
   assert.equal(matchBeat.accepted, false);
 });
+
+test('soundtrack tracks inherit artist genre and verified yt_radio matches pass strict check', () => {
+  const hideSeed = track('seed-hide', 'Juice WRLD', {
+    title: 'Hide',
+    album: 'Spider-Man: Into the Spider-Verse',
+    genre: 'Soundtrack',
+    genres: ['Soundtrack', 'Hip-Hop/Rap'],
+    language: 'english',
+  });
+
+  const righteous = track('rec-righteous', 'Juice WRLD', {
+    title: 'Righteous',
+    language: 'english',
+    genres: ['Hip-Hop/Rap'],
+    recommendationOrigin: 'yt_radio',
+  });
+
+  const sunflower = track('rec-sunflower', 'Post Malone, Swae Lee', {
+    title: 'Sunflower',
+    language: 'english',
+    genres: ['Hip-Hop/Rap'],
+    recommendationOrigin: 'yt_radio',
+  });
+
+  const bhangraClash = track('rec-bhangra', 'Daler Mehndi', {
+    title: 'Tunak Tunak Tun Party Mix',
+    language: 'punjabi',
+    genres: ['Punjabi', 'Dance'],
+    moodTags: ['party', 'energetic'],
+  });
+
+  const ranked = rankUniversalRecommendations({
+    anchorTrack: hideSeed,
+    currentTrack: hideSeed,
+    candidatePool: [bhangraClash, righteous, sunflower],
+    strictRelevance: true,
+    limit: 6,
+  });
+
+  const ids = ranked.map((t) => t.id);
+  assert.ok(ids.includes(righteous.id), 'Righteous should pass');
+  assert.ok(ids.includes(sunflower.id), 'Sunflower should pass');
+  assert.ok(!ids.includes(bhangraClash.id), 'Bhangra clash must be rejected');
+});

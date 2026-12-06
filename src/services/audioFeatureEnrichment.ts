@@ -224,7 +224,7 @@ async function lookupReccoBeatsId(
       trackTitle?: string;
       artists?: { name?: string }[];
     }[];
-  }>(`${searchBase}/v1/track/search?searchText=${encodeURIComponent(cleanTitle)}&size=8`, 4800);
+  }>(`${searchBase}/v1/track/search?searchText=${encodeURIComponent(cleanTitle)}&size=15`, 4800);
 
   const items = Array.isArray(data?.content) ? data.content : [];
   if (items.length === 0) return null;
@@ -248,15 +248,34 @@ async function lookupReccoBeatsId(
   return looserArtistHit?.id ?? null;
 }
 
-async function lookupItunesGenre(cleanTitle: string, primaryArtist: string): Promise<string | undefined> {
-  if (!cleanTitle || !primaryArtist) return undefined;
+async function lookupItunesGenres(cleanTitle: string, primaryArtist: string): Promise<string[]> {
+  if (!cleanTitle || !primaryArtist) return [];
   const term = `${cleanTitle} ${primaryArtist}`.slice(0, 80);
-  const data = await fetchJsonSafe<{ results?: { primaryGenreName?: string }[] }>(
+  const trackData = await fetchJsonSafe<{ results?: { primaryGenreName?: string }[] }>(
     `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&media=music&limit=2`,
     2200
   );
-  const g = String(data?.results?.[0]?.primaryGenreName || '').trim();
-  return g && !GENERIC_GENRES.has(g.toLowerCase()) ? g : undefined;
+  const gTrack = String(trackData?.results?.[0]?.primaryGenreName || '').trim();
+  const genres: string[] = [];
+  if (gTrack && !GENERIC_GENRES.has(gTrack.toLowerCase())) {
+    genres.push(gTrack);
+  }
+
+  // When track genre is missing or only marks Soundtrack/Film/Pop, also fetch artist's primary musical genre
+  const needsArtistGenre =
+    genres.length === 0 ||
+    /^(soundtrack|film|bollywood|indian\s*pop|pop|original\s*score)$/i.test(genres[0]);
+  if (needsArtistGenre && primaryArtist.length >= 2) {
+    const artistData = await fetchJsonSafe<{ results?: { primaryGenreName?: string }[] }>(
+      `https://itunes.apple.com/search?term=${encodeURIComponent(primaryArtist)}&entity=musicArtist&limit=1`,
+      2200
+    );
+    const gArtist = String(artistData?.results?.[0]?.primaryGenreName || '').trim();
+    if (gArtist && !GENERIC_GENRES.has(gArtist.toLowerCase()) && !genres.includes(gArtist)) {
+      genres.push(gArtist);
+    }
+  }
+  return genres;
 }
 
 function getCacheKey(track: Track): string {
@@ -345,15 +364,17 @@ export async function enrichTracksWithAudioFeatures(
         const existingGenres = [...(entry.track.genres ?? []), entry.track.genre || '']
           .map((g) => g.trim().toLowerCase())
           .filter((g) => Boolean(g) && !GENERIC_GENRES.has(g));
-        const needGenre = existingGenres.length === 0;
-        let [reccoId, itunesGenre] = await Promise.all([
+        const needGenre =
+          existingGenres.length === 0 ||
+          existingGenres.every((g) => /^(soundtrack|film|bollywood|pop)$/.test(g));
+        let [reccoId, itunesGenres] = await Promise.all([
           lookupReccoBeatsId(entry.cleanTitle, entry.primaryArtist),
-          needGenre ? lookupItunesGenre(entry.cleanTitle, entry.primaryArtist) : Promise.resolve(undefined),
+          needGenre ? lookupItunesGenres(entry.cleanTitle, entry.primaryArtist) : Promise.resolve([] as string[]),
         ]);
         if (!reccoId && maxLookups <= 2 && !signal?.aborted) {
           reccoId = await lookupReccoBeatsId(entry.cleanTitle, entry.primaryArtist);
         }
-        return { ...entry, reccoId, itunesGenre };
+        return { ...entry, reccoId, itunesGenres };
       })
     );
 
@@ -389,8 +410,8 @@ export async function enrichTracksWithAudioFeatures(
         patch.speechiness = clampUnit(feat.speechiness);
         patch.moodTags = deriveVerifiedMoodTags(patch);
       }
-      if (hit.itunesGenre) {
-        patch.genres = [hit.itunesGenre];
+      if (hit.itunesGenres.length > 0) {
+        patch.genres = hit.itunesGenres;
       }
 
       const hasUseful =

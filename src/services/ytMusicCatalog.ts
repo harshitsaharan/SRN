@@ -2842,6 +2842,7 @@ export async function fetchSmartShuffleRecommendations(
         moodTags: candMoods,
         isSmartPick: true,
         smartSeedTitle: seedTrack.title,
+        recommendationOrigin: isYtRadio ? 'yt_radio' : candidate.recommendationOrigin,
         smartReason: isYtRadio ? 'Related track radio' : undefined,
         sourceLabel: `${vibeLabel} • Based on current track`,
       });
