@@ -359,8 +359,9 @@ export function buildArtistIdentityProfile(
     }
   }
 
-  const primaryLanguage = inferLanguageCode(seedTrack ?? matchingTracks[0]);
-  const eraBucket = inferEraBucket(seedTrack ?? matchingTracks[0]);
+  const representativeTrack: Track | null = seedTrack ?? matchingTracks[0] ?? null;
+  const primaryLanguage = inferLanguageCode(representativeTrack);
+  const eraBucket = inferEraBucket(representativeTrack);
   const vibeVector = computeVibeVector(matchingTracks);
 
   return {
