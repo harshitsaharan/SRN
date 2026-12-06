@@ -7,7 +7,7 @@ import {
 import { loadSavedOnlineTracks } from '../storage/localSettings';
 import { extractPrimaryArtistName } from '../storage/followedArtists';
 import { fetchSmartShuffleRecommendations, fetchStationMixFast } from './ytMusicCatalog';
-import { recommendCandidates } from './recommendationAlgorithms';
+import { recommendCandidates, scoreVibeSimilarity } from './recommendationAlgorithms';
 
 const EVENT_DEBOUNCE_MS = 500;
 const recentEventWrites = new Map<string, number>();
@@ -33,58 +33,23 @@ function normalizeTitleKey(title: string): string {
     .trim();
 }
 
-function normalizeArtistNameKey(artist: string): string {
-  return artist
-    .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
-    .toLowerCase()
-    .replace(/\(.*?\)|\[.*?\]/g, '')
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
+function buildVibeQuery(track: Track): string {
+  const haystack = `${track.title} ${track.album} ${track.genre} ${(track.genres ?? []).join(' ')} ${(track.moodTags ?? []).join(' ')}`.toLowerCase();
+  const primaryArtist = extractPrimaryArtistName(track.artist);
 
-const LANGUAGE_PATTERNS: Array<{ lang: string; pattern: RegExp }> = [
-  { lang: 'punjabi', pattern: /\bpunjabi\b/i },
-  { lang: 'haryanvi', pattern: /\bharyanvi\b/i },
-  { lang: 'hindi', pattern: /\b(hindi|bollywood)\b/i },
-  { lang: 'bhojpuri', pattern: /\bbhojpuri\b/i },
-  { lang: 'tamil', pattern: /\btamil\b/i },
-  { lang: 'telugu', pattern: /\btelugu\b/i },
-  { lang: 'malayalam', pattern: /\bmalayalam\b/i },
-  { lang: 'kannada', pattern: /\bkannada\b/i },
-  { lang: 'marathi', pattern: /\bmarathi\b/i },
-  { lang: 'gujarati', pattern: /\bgujarati\b/i },
-  { lang: 'bengali', pattern: /\bbengali\b/i },
-  { lang: 'rajasthani', pattern: /\brajasthani\b/i },
-  { lang: 'urdu', pattern: /\burdu\b/i },
-  { lang: 'korean', pattern: /\b(korean|k-?pop)\b/i },
-  { lang: 'spanish', pattern: /\b(spanish|latin|reggaeton)\b/i },
-  { lang: 'japanese', pattern: /\b(japanese|anime|j-?pop)\b/i },
-  { lang: 'arabic', pattern: /\barabic\b/i },
-  { lang: 'english', pattern: /\benglish\b/i },
-];
-
-function inferTrackLanguage(track: Track): string {
-  const direct = (track.language || '').trim().toLowerCase();
-  if (direct && !['unknown', 'instrumental', 'none'].includes(direct)) {
-    return direct === 'kpop' ? 'korean' : direct;
+  if (/\b(sad|heartbreak|bewafa|dard|broken|emotional|tanhai|judai)\b/.test(haystack)) {
+    return 'sad emotional songs';
   }
-  const combined = `${track.genre || ''} ${(track.genres ?? []).join(' ')} ${track.album || ''} ${track.title || ''} ${track.artist || ''}`;
-  if (/[\u0A00-\u0A7F]/.test(combined)) return 'punjabi';
-  if (/[\u0900-\u097F]/.test(combined)) return 'hindi';
-  if (/[\u0B80-\u0BFF]/.test(combined)) return 'tamil';
-  if (/[\u0C00-\u0C7F]/.test(combined)) return 'telugu';
-  if (/[\u0C80-\u0CFF]/.test(combined)) return 'kannada';
-  if (/[\u0D00-\u0D7F]/.test(combined)) return 'malayalam';
-  if (/[\u0980-\u09FF]/.test(combined)) return 'bengali';
-  if (/[\uAC00-\uD7AF]/.test(combined)) return 'korean';
-
-  const lower = combined.toLowerCase();
-  for (const entry of LANGUAGE_PATTERNS) {
-    if (entry.pattern.test(lower)) return entry.lang;
+  if (/\b(romantic|love|ishq|pyaar|pyar|dil|mohabbat)\b/.test(haystack)) {
+    return 'romantic love songs';
   }
-  return '';
+  if (/\b(hip[\s-]?hop|rap|drill|trap|banger|party|dance|hype)\b/.test(haystack)) {
+    return track.genre || 'hip hop party mix';
+  }
+  if (/\b(lo-?fi|lofi|chill|acoustic|unplugged|ambient|mellow)\b/.test(haystack)) {
+    return 'chill lo-fi acoustic mix';
+  }
+  return `${track.genre || ''} ${primaryArtist || track.title} vibe`.trim();
 }
 
 export async function getRecommendedTracks({
@@ -124,11 +89,9 @@ export async function getRecommendedTracks({
   if (seedVariantKey) excludedTitleSet.add(seedVariantKey);
 
   const since = Date.now() - 7 * 86400000;
-  const primaryArtist = extractPrimaryArtistName(currentTrack.artist);
-  const seedLang = inferTrackLanguage(currentTrack);
-  const seedArtistNorm = normalizeArtistNameKey(primaryArtist);
+  const vibeQuery = buildVibeQuery(currentTrack);
 
-  const [events, smartCandidates, artistRadioTracks] = await Promise.all([
+  const [events, smartCandidates, vibeMixTracks] = await Promise.all([
     loadPlaybackEvents(effectiveUserId, since),
     fetchSmartShuffleRecommendations(
       currentTrack,
@@ -137,33 +100,16 @@ export async function getRecommendedTracks({
       Math.max(limit * 3, 24),
       signal
     ),
-    !currentTrack.isBuiltIn && primaryArtist
-      ? fetchStationMixFast(
-          `${primaryArtist} ${seedLang || 'Hits'}`.trim(),
-          signal
-        ).catch(() => [] as Track[])
+    !currentTrack.isBuiltIn && vibeQuery
+      ? fetchStationMixFast(vibeQuery, signal).catch(() => [] as Track[])
       : Promise.resolve([] as Track[]),
   ]);
   if (signal?.aborted) return [];
 
-  const filteredRadioTracks = artistRadioTracks.filter((track) => {
-    const candLang = inferTrackLanguage(track);
-    const candArtistNorm = normalizeArtistNameKey(track.artist);
-    if (
-      seedLang &&
-      candLang &&
-      candLang !== seedLang &&
-      (!seedArtistNorm || !candArtistNorm.includes(seedArtistNorm))
-    ) {
-      return false;
-    }
-    return true;
-  });
-
   const candidateMap = new Map<string, Track>();
   const seenTitles = new Set<string>(excludedTitleSet);
 
-  for (const track of [...smartCandidates, ...filteredRadioTracks]) {
+  for (const track of [...smartCandidates, ...vibeMixTracks]) {
     if (excluded.has(track.id) || candidateMap.has(track.id)) continue;
     const titleKey = normalizeTitleKey(track.title);
     if (titleKey && seenTitles.has(titleKey)) continue;
@@ -172,15 +118,17 @@ export async function getRecommendedTracks({
   }
 
   let candidates = Array.from(candidateMap.values());
-
-  // Soft fallback if title deduplication was too strict and left too few candidates
   if (candidates.length < Math.min(limit, 5)) {
-    for (const track of [...smartCandidates, ...artistRadioTracks]) {
+    for (const track of [...smartCandidates, ...vibeMixTracks]) {
       if (excluded.has(track.id) || candidateMap.has(track.id)) continue;
       candidateMap.set(track.id, track);
     }
     candidates = Array.from(candidateMap.values());
   }
+
+  // Keep tracks with clear vibe alignment or neutral metadata; drop strong vibe clashes
+  const vibeFiltered = candidates.filter((cand) => scoreVibeSimilarity(currentTrack, cand) >= 0.25);
+  const finalPool = vibeFiltered.length >= Math.min(limit, 4) ? vibeFiltered : candidates;
 
   if (signal?.aborted) return [];
 
@@ -194,7 +142,7 @@ export async function getRecommendedTracks({
     mergedHistoryMap.set(track.id, track);
   }
   mergedHistoryMap.set(currentTrack.id, currentTrack);
-  for (const track of candidates) {
+  for (const track of finalPool) {
     if (!mergedHistoryMap.has(track.id)) {
       mergedHistoryMap.set(track.id, track);
     }
@@ -202,7 +150,7 @@ export async function getRecommendedTracks({
 
   const ranked = recommendCandidates(
     currentTrack,
-    candidates,
+    finalPool,
     recentEvents,
     [...excluded],
     limit,
