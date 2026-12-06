@@ -1085,18 +1085,18 @@ export function App() {
             limit: Math.max(18, limit),
             signal,
           }).catch(() => [] as Track[]),
-          6000,
+          4500,
           [] as Track[]
         ),
         withTimeout(
           fetchStationMixFast(vibePhrase, signal).catch(() => [] as Track[]),
-          4500,
+          3500,
           [] as Track[]
         ),
         artistQuery !== vibePhrase
           ? withTimeout(
               fetchStationMixFast(artistQuery, signal).catch(() => [] as Track[]),
-              4500,
+              3500,
               [] as Track[]
             )
           : Promise.resolve([] as Track[]),
@@ -2018,7 +2018,7 @@ export function App() {
       setQueueIds(nextQ);
       void playAtQueueIndex(0, false);
 
-      if (nextQ.length < 8) {
+      if (nextQ.length <= 4 && (autoplaySimilar || smartShuffleEnabled)) {
         lastAutoplayRefreshedIdRef.current = track.id;
         void extendSmartQueueForTrack(track, smartShuffleEnabled || autoplaySimilar, false);
       }
@@ -2107,26 +2107,24 @@ export function App() {
 
   useEffect(() => {
     if (!currentTrack || currentTrack.isBuiltIn) return;
-    if (playlistModeRef.current) return;
     if (!currentTrack.isSmartPick || !sessionAnchorTrackRef.current) {
       sessionAnchorTrackRef.current = currentTrack;
     }
 
     const remainingUpcoming = Math.max(0, queueIds.length - 1 - currentIndex);
-    if (remainingUpcoming > 3) return;
+    if (remainingUpcoming > 2) return;
 
     const shouldRefill =
       settings.autoplaySimilar ||
       settings.smartShuffleEnabled ||
-      queueIds.length <= 1;
+      (!playlistModeRef.current && queueIds.length <= 1);
     if (!shouldRefill) return;
 
-    const trackChanged = lastAutoplayRefreshedIdRef.current !== currentTrack.id;
     const timer = window.setTimeout(() => {
       if (inFlightExtendRef.current?.trackId === currentTrack.id) return;
       lastAutoplayRefreshedIdRef.current = currentTrack.id;
       void extendSmartQueueForTrack(currentTrack, settings.smartShuffleEnabled, false);
-    }, trackChanged ? 300 : 500);
+    }, 250);
     return () => window.clearTimeout(timer);
   }, [
     currentIndex,
