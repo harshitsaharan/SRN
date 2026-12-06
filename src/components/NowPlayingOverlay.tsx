@@ -13,6 +13,7 @@ import {
   Headphones,
   Heart,
   ImageDown,
+  Infinity as InfinityIcon,
   ListMusic,
   Loader2,
   MessageSquareQuote,
@@ -309,7 +310,6 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
 
   return (
     <div className="fixed inset-0 z-[35] flex flex-col bg-[#07070a] text-white overflow-y-auto lg:overflow-hidden srn-slide-up srn-gpu">
-      {/* Lightweight GPU-friendly Ambient Backdrop */}
       <div className="fixed inset-0 pointer-events-none overflow-hidden">
         <img
           src={track.coverUrl}
@@ -325,7 +325,6 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
         />
       </div>
 
-      {/* Top Header */}
       <header className="relative z-10 flex items-center justify-between px-4 sm:px-8 pt-[max(0.85rem,env(safe-area-inset-top))] pb-2 shrink-0">
         <button
           onClick={() => {
@@ -370,7 +369,6 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
         </div>
       </header>
 
-      {/* Mobile Full Lyrics / Queue Sub-Pane */}
       {mobileSubPane !== 'none' && (
         <div className="lg:hidden relative z-10 flex-1 min-h-0 px-4 pb-[max(1.2rem,env(safe-area-inset-bottom))] pt-2 flex flex-col">
           <div className="flex items-center gap-2 pb-3">
@@ -432,15 +430,12 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
         </div>
       )}
 
-      {/* Main Player Layout (Mobile single-column artwork + controls; Desktop 2-column with Lyrics/Queue) */}
       <div
         className={`relative z-10 flex-1 lg:min-h-0 px-5 sm:px-10 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-2 grid gap-6 items-center max-w-6xl mx-auto w-full ${
           mobileSubPane !== 'none' ? 'hidden lg:grid' : 'grid'
         } grid-cols-1 lg:grid-cols-12`}
       >
-        {/* Left: Framed Rounded-3xl Artwork + Spectrum + Transport */}
         <div className="lg:col-span-5 flex flex-col justify-center gap-3.5 sm:gap-4 min-h-0">
-          {/* Classic Rounded-3xl Framed Album Artwork (Double-tap to Love) */}
           <div className="relative mx-auto w-full max-w-[270px] sm:max-w-[330px]">
             {isPlaying && (
               <div
@@ -493,12 +488,10 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             </div>
           </div>
 
-          {/* Live Compact Spectrum */}
           <div className="mx-auto w-full max-w-[330px]">
             <SpectrumVisualizer isPlaying={isPlaying} height={28} barCount={32} />
           </div>
 
-          {/* Track Title, Artist, Like & Live Lyric Preview */}
           <div className="mx-auto w-full max-w-[360px] space-y-1.5">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0 flex-1">
@@ -584,7 +577,6 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
               </div>
             </div>
 
-            {/* Live Active Lyric Preview Strip (tap to open full synced lyrics) */}
             <button
               onClick={() => setMobileSubPane('lyrics')}
               className="lg:hidden w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/[0.06] border border-white/10 text-left text-xs font-medium text-white/85"
@@ -598,7 +590,6 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             </button>
           </div>
 
-          {/* Live Seekbar */}
           <div className="mx-auto w-full max-w-[360px] space-y-1">
             <input
               type="range"
@@ -619,7 +610,6 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             </div>
           </div>
 
-          {/* Full 5-Button Transport Controls (Shuffle · Prev · Play/Pause · Next · Repeat) */}
           <div className="flex items-center justify-between mx-auto w-full max-w-[340px]">
             <button
               onClick={onToggleShuffle}
@@ -681,7 +671,13 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                   ? 'text-[var(--ink-primary)] bg-white/10'
                   : 'text-white/60 hover:text-white'
               }`}
-              title={`Repeat: ${settings.repeatMode}`}
+              title={
+                settings.repeatMode === 'one'
+                  ? 'Repeat: One (current track repeats when finished)'
+                  : settings.repeatMode === 'all'
+                    ? 'Repeat: All'
+                    : 'Repeat: Off (autoplay / queue continues when finished)'
+              }
               aria-label="Repeat mode"
             >
               {settings.repeatMode === 'one' ? (
@@ -692,7 +688,6 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             </button>
           </div>
 
-          {/* Slim Volume Slider */}
           <div className="mx-auto w-full max-w-[360px] flex items-center gap-2.5">
             <button
               onClick={() => onUpdateSettings({ muted: !settings.muted })}
@@ -724,7 +719,6 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             />
           </div>
 
-          {/* Quick Feature Pills: Lyrics | Sing | Automix | Queue */}
           <div className="flex flex-wrap items-center justify-center gap-2 mx-auto w-full max-w-[380px]">
             <button
               onClick={() => {
@@ -796,7 +790,6 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
           </div>
         </div>
 
-        {/* Desktop Right Panel: Synced Lyrics or Queue */}
         <div className="hidden lg:flex lg:col-span-7 h-[74vh] rounded-3xl bg-white/[0.06] border border-white/12 p-5 flex-col min-h-0 srn-gpu">
           {rightPane === 'lyrics' ? (
             <SyncedLyricsPanel
@@ -837,7 +830,6 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
         </div>
       </div>
 
-      {/* Liquid Glass Action Sheet (••• More Menu) */}
       {moreMenuOpen && (
         <div
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 p-3 sm:p-6"
@@ -861,6 +853,15 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             </div>
 
             <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
+              {onToggleAutoplaySimilar && !flowActive && (
+                <button
+                  onClick={() => onToggleAutoplaySimilar()}
+                  className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.07] hover:bg-white/15"
+                >
+                  <InfinityIcon className="w-4 h-4 text-[var(--ink-primary)]" />
+                  <span>Autoplay: {autoplaySimilar ? 'On' : 'Off'}</span>
+                </button>
+              )}
               {(onSaveOffline || onRemoveOffline) && (track.audioUrl || track.ytVideoId || track.isBuiltIn) && (
                 <button
                   onClick={() => {
