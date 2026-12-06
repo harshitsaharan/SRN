@@ -2059,11 +2059,7 @@ export function App() {
           }
         } else if (
           activeTrack &&
-          (cfg.autoplaySimilar ||
-            (!playlistModeRef.current &&
-              !activeTrack.isBuiltIn &&
-              ((cfg.shuffleEnabled && cfg.smartShuffleEnabled) ||
-                (workingQueue.length <= 2 && (cfg.shuffleEnabled || cfg.repeatMode === 'all'))))) &&
+          cfg.autoplaySimilar &&
           !(playlistModeRef.current && workingQueue.length > 2 && cfg.repeatMode === 'all')
         ) {
           const excludeIds = new Set<string>([
@@ -2635,7 +2631,7 @@ export function App() {
       setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
       mergeOnlineIntoStateRef(newMapEntries);
 
-      const { shuffleEnabled, smartShuffleEnabled } = stateRef.current.settings;
+      const { shuffleEnabled, smartShuffleEnabled, autoplaySimilar } = stateRef.current.settings;
 
       if (resolvedMode === 'search' || (resolvedMode === 'radio' && !contextTracks)) {
         const nextQ = [track.id];
@@ -2644,7 +2640,7 @@ export function App() {
         void playAtQueueIndex(0, false);
         if (shuffleEnabled && smartShuffleEnabled) {
           window.setTimeout(() => void weaveSmartShuffleForTrack(track, true), 300);
-        } else {
+        } else if (autoplaySimilar || resolvedMode === 'radio') {
           window.setTimeout(() => void extendSmartQueueForTrack(track), 300);
         }
         return;
@@ -2678,7 +2674,7 @@ export function App() {
 
       if ((resolvedMode === 'artist' || resolvedMode === 'radio') && shuffleEnabled && smartShuffleEnabled) {
         window.setTimeout(() => void weaveSmartShuffleForTrack(track, true), 300);
-      } else if (nextQ.length <= 3) {
+      } else if (nextQ.length <= 3 && (autoplaySimilar || resolvedMode === 'radio')) {
         window.setTimeout(() => void extendSmartQueueForTrack(track), 300);
       }
     },
@@ -2752,7 +2748,7 @@ export function App() {
 
       const keepSmart = stateRef.current.settings.shuffleEnabled
         ? stateRef.current.settings.smartShuffleEnabled
-        : true;
+        : false;
       updateSettings({
         shuffleEnabled: true,
         smartShuffleEnabled: keepSmart,
@@ -2816,15 +2812,28 @@ export function App() {
       unshuffledQueueRef.current = [...stateRef.current.queueIds];
       updateSettings({
         shuffleEnabled: true,
-        smartShuffleEnabled: true,
+        smartShuffleEnabled: false,
         repeatMode: settings.repeatMode === 'off' ? 'all' : settings.repeatMode,
       });
-      if (currentTrack) {
-        void weaveSmartShuffleForTrack(currentTrack, true);
-        showToast(`Smart Shuffle ✨ ON`);
-      } else {
-        showToast('Smart Shuffle ✨ ON');
-      }
+      setQueueIds((prev) => {
+        const safeIdx = Math.max(0, currentIndex);
+        const head = prev.slice(0, safeIdx + 1);
+        const tail = spotifyStyleShuffleIds(
+          prev.slice(safeIdx + 1),
+          stateRef.current.tracksById,
+          stateRef.current.recentIds,
+          currentTrack,
+          currentTrack,
+          sessionPlayedIdsRef.current,
+          sessionPlayedTitlesRef.current,
+          sessionPlayedArtistsRef.current,
+          failedStreamTrackIdsRef.current
+        );
+        const updated = [...head, ...tail];
+        stateRef.current.queueIds = updated;
+        return updated;
+      });
+      showToast('Shuffle ON');
     } else if (settings.smartShuffleEnabled) {
       smartWeaveAbortRef.current?.abort();
       smartSeedKeyRef.current = null;
@@ -2900,7 +2909,6 @@ export function App() {
     settings.smartShuffleEnabled,
     showToast,
     updateSettings,
-    weaveSmartShuffleForTrack,
   ]);
 
   const handleAddOnlineTrackToQueue = useCallback(
