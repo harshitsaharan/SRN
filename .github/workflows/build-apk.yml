@@ -68,7 +68,13 @@ jobs:
           fi
 
           KEYSTORE_PATH="$RUNNER_TEMP/srn-release.keystore"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          KEYSTORE_BASE64="$(printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]')"
+          KEYSTORE_BASE64="${KEYSTORE_BASE64#\"}"
+          KEYSTORE_BASE64="${KEYSTORE_BASE64%\"}"
+          if ! printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 must contain only the Base64 value from github-actions-secrets.json, without the JSON quotes or field name."
+            exit 1
+          fi
           echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
           echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
           echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"

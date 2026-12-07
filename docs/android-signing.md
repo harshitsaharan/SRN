@@ -24,7 +24,7 @@ repository secret** and add:
 
 | Secret name | Value |
 | --- | --- |
-| `ANDROID_KEYSTORE_BASE64` | Base64 encoding of the `.p12` file |
+| `ANDROID_KEYSTORE_BASE64` | Base64 encoding of the `.p12` file, without quotes or JSON field name |
 | `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
 | `ANDROID_KEY_ALIAS` | `srn-release` (or the alias you chose) |
 | `ANDROID_KEY_PASSWORD` | Key password |
