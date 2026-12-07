@@ -463,7 +463,11 @@ export function App() {
   const unshuffledQueueRef = useRef<string[] | null>(null);
   const smartWeaveAbortRef = useRef<AbortController | null>(null);
   const extendingQueueRef = useRef<boolean>(false);
-  const inFlightExtendRef = useRef<{ trackId: string; promise: Promise<string[]> } | null>(null);
+  const inFlightExtendRef = useRef<{
+    trackId: string;
+    replaceSmartPicks: boolean;
+    promise: Promise<string[]>;
+  } | null>(null);
   const extendRequestIdRef = useRef<number>(0);
   const smartExtendAbortRef = useRef<AbortController | null>(null);
   const lastAutoplayRefreshedIdRef = useRef<string | null>(null);
@@ -1168,7 +1172,12 @@ export function App() {
       replaceSmartPicks = false
     ): Promise<string[]> => {
       if (inFlightExtendRef.current && inFlightExtendRef.current.trackId === activeTrack.id) {
-        return inFlightExtendRef.current.promise;
+        const currentRequest = inFlightExtendRef.current;
+        if (!replaceSmartPicks || currentRequest.replaceSmartPicks) {
+          return currentRequest.promise;
+        }
+        // A manual refresh should supersede an automatic top-up for this song.
+        smartExtendAbortRef.current?.abort();
       }
       smartExtendAbortRef.current?.abort();
       const ctrl = new AbortController();
@@ -1212,7 +1221,7 @@ export function App() {
             excludeTitles,
             14,
             ctrl.signal
-          );
+          ).catch(() => [] as Track[]);
           if (ctrl.signal.aborted || reqId !== extendRequestIdRef.current) return [];
 
           // Provider radio endpoints occasionally return an empty first response
@@ -1227,7 +1236,7 @@ export function App() {
               excludeTitles,
               14,
               ctrl.signal
-            );
+            ).catch(() => [] as Track[]);
             if (ctrl.signal.aborted || reqId !== extendRequestIdRef.current) return [];
           }
 
@@ -1311,7 +1320,7 @@ export function App() {
           }
         }
       })();
-      inFlightExtendRef.current = { trackId: activeTrack.id, promise: run };
+      inFlightExtendRef.current = { trackId: activeTrack.id, replaceSmartPicks, promise: run };
       return run;
     },
     [fetchArtistAndRelatedMix, mergeOnlineIntoStateRef]
@@ -1660,7 +1669,8 @@ export function App() {
           } else if (cfg.autoplaySimilar && activeTrack) {
             void extendSmartQueueForTrack(activeTrack, cfg.smartShuffleEnabled).then((addedIds) => {
               if (addedIds.length > 0) {
-                void playAtQueueIndex(q.length, false);
+                const firstAddedIndex = stateRef.current.queueIds.indexOf(addedIds[0]);
+                if (firstAddedIndex >= 0) void playAtQueueIndex(firstAddedIndex, false);
               } else if (cfg.repeatMode === 'all' && q.length > 1) {
                 playedInCycleRef.current.clear();
                 void playAtQueueIndex(0, false);
@@ -1700,7 +1710,8 @@ export function App() {
         } else if (cfg.autoplaySimilar && activeTrack) {
           void extendSmartQueueForTrack(activeTrack, cfg.smartShuffleEnabled).then((addedIds) => {
             if (addedIds.length > 0) {
-              void playAtQueueIndex(q.length, false);
+              const firstAddedIndex = stateRef.current.queueIds.indexOf(addedIds[0]);
+              if (firstAddedIndex >= 0) void playAtQueueIndex(firstAddedIndex, false);
             } else if (cfg.repeatMode === 'all' && q.length > 1) {
               playedInCycleRef.current.clear();
               void playAtQueueIndex(0, false);
