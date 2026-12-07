@@ -53,8 +53,13 @@ export interface StoredTrackRecord {
   language?: string;
 }
 
+// FIX: share ONE connection instead of opening (and never closing) a new one on every call.
+let dbPromise: Promise<IDBDatabase> | null = null;
+
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (dbPromise) return dbPromise;
+
+  dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = (event) => {
       const db = req.result;
@@ -104,8 +109,37 @@ function openDb(): Promise<IDBDatabase> {
         }
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      // Release the connection if another tab upgrades the DB, and reopen lazily next time.
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+      };
+      db.onclose = () => {
+        dbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      dbPromise = null;
+      reject(req.error);
+    };
+    req.onblocked = () => {
+      // Another tab holds an old connection; the request will proceed once it closes.
+    };
+  });
+
+  return dbPromise;
+}
+
+// FIX: also listen for `abort` (e.g. QuotaExceededError). Previously the promise never settled
+// when storage was full, so "Save offline" hung forever.
+function txComplete(tx: IDBTransaction): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new DOMException('Transaction aborted', 'AbortError'));
   });
 }
 
@@ -142,12 +176,10 @@ export async function saveImportedTrack(track: Track, audioBlob: Blob): Promise<
     sourceLabel: track.sourceLabel,
     language: track.language,
   };
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_TRACKS, 'readwrite');
-    tx.objectStore(STORE_TRACKS).put(record);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  const tx = db.transaction(STORE_TRACKS, 'readwrite');
+  const done = txComplete(tx);
+  tx.objectStore(STORE_TRACKS).put(record);
+  await done;
 }
 
 export async function updateStoredTrackMeta(
@@ -155,51 +187,46 @@ export async function updateStoredTrackMeta(
   patch: Partial<Pick<StoredTrackRecord, 'rawLrc' | 'cachedOffline' | 'folderName' | 'title' | 'artist' | 'album'>>
 ): Promise<void> {
   const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_TRACKS, 'readwrite');
-    const store = tx.objectStore(STORE_TRACKS);
-    const getReq = store.get(trackId);
-    getReq.onsuccess = () => {
-      const existing = getReq.result as StoredTrackRecord | undefined;
-      if (existing) {
-        store.put({ ...existing, ...patch });
-      }
-    };
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  const tx = db.transaction(STORE_TRACKS, 'readwrite');
+  const done = txComplete(tx);
+  const store = tx.objectStore(STORE_TRACKS);
+  const getReq = store.get(trackId);
+  getReq.onsuccess = () => {
+    const existing = getReq.result as StoredTrackRecord | undefined;
+    if (existing) {
+      store.put({ ...existing, ...patch });
+    }
+  };
+  await done;
 }
 
 export async function deleteStoredTrack(trackId: string): Promise<void> {
   const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_TRACKS, 'readwrite');
-    tx.objectStore(STORE_TRACKS).delete(trackId);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  const tx = db.transaction(STORE_TRACKS, 'readwrite');
+  const done = txComplete(tx);
+  tx.objectStore(STORE_TRACKS).delete(trackId);
+  await done;
 }
 
 export async function clearOfflineCachedTracks(): Promise<string[]> {
   const db = await openDb();
-  return new Promise<string[]>((resolve, reject) => {
-    const tx = db.transaction(STORE_TRACKS, 'readwrite');
-    const store = tx.objectStore(STORE_TRACKS);
-    const removedIds: string[] = [];
-    const req = store.openCursor();
-    req.onsuccess = () => {
-      const cursor = req.result;
-      if (!cursor) return;
-      const rec = cursor.value as StoredTrackRecord;
-      if (rec.cachedOffline && !rec.id.startsWith('local-')) {
-        removedIds.push(rec.id);
-        cursor.delete();
-      }
-      cursor.continue();
-    };
-    tx.oncomplete = () => resolve(removedIds);
-    tx.onerror = () => reject(tx.error);
-  });
+  const tx = db.transaction(STORE_TRACKS, 'readwrite');
+  const done = txComplete(tx);
+  const store = tx.objectStore(STORE_TRACKS);
+  const removedIds: string[] = [];
+  const req = store.openCursor();
+  req.onsuccess = () => {
+    const cursor = req.result;
+    if (!cursor) return;
+    const rec = cursor.value as StoredTrackRecord;
+    if (rec.cachedOffline && !rec.id.startsWith('local-')) {
+      removedIds.push(rec.id);
+      cursor.delete();
+    }
+    cursor.continue();
+  };
+  await done;
+  return removedIds;
 }
 
 export async function loadImportedTracks(): Promise<Track[]> {
@@ -296,12 +323,10 @@ function normalizeMetadataId(value?: string): string {
 
 export async function savePlaybackEvent(event: PlaybackEvent): Promise<void> {
   const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_PLAYBACK_EVENTS, 'readwrite');
-    tx.objectStore(STORE_PLAYBACK_EVENTS).put(event);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  const tx = db.transaction(STORE_PLAYBACK_EVENTS, 'readwrite');
+  const done = txComplete(tx);
+  tx.objectStore(STORE_PLAYBACK_EVENTS).put(event);
+  await done;
 }
 
 export async function loadPlaybackEvents(userId: string, since: number): Promise<PlaybackEvent[]> {
@@ -324,16 +349,14 @@ export async function saveAllPlaylists(playlists: Playlist[]): Promise<void> {
     // Ignore storage quota issues
   }
   const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_PLAYLISTS, 'readwrite');
-    const store = tx.objectStore(STORE_PLAYLISTS);
-    store.clear();
-    for (const pl of playlists) {
-      store.put(pl);
-    }
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  const tx = db.transaction(STORE_PLAYLISTS, 'readwrite');
+  const done = txComplete(tx);
+  const store = tx.objectStore(STORE_PLAYLISTS);
+  store.clear();
+  for (const pl of playlists) {
+    store.put(pl);
+  }
+  await done;
 }
 
 export async function loadPlaylists(): Promise<Playlist[]> {
@@ -359,7 +382,9 @@ export async function loadPlaylists(): Promise<Playlist[]> {
     if (dbPlaylists.length > 0) {
       try {
         localStorage.setItem(KEY_PLAYLISTS_LS, JSON.stringify(dbPlaylists));
-      } catch {}
+      } catch {
+        // Ignore storage quota issues
+      }
       return dbPlaylists;
     }
     if (lsPlaylists.length > 0) {
@@ -374,16 +399,14 @@ export async function loadPlaylists(): Promise<Playlist[]> {
 
 export async function saveAllFolders(folders: CustomFolder[]): Promise<void> {
   const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_FOLDERS, 'readwrite');
-    const store = tx.objectStore(STORE_FOLDERS);
-    store.clear();
-    for (const f of folders) {
-      store.put(f);
-    }
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  const tx = db.transaction(STORE_FOLDERS, 'readwrite');
+  const done = txComplete(tx);
+  const store = tx.objectStore(STORE_FOLDERS);
+  store.clear();
+  for (const f of folders) {
+    store.put(f);
+  }
+  await done;
 }
 
 export async function loadFolders(): Promise<CustomFolder[]> {
@@ -400,15 +423,13 @@ export async function saveSongProfilesBatch(profiles: SongProfile[]): Promise<vo
   if (profiles.length === 0 || typeof indexedDB === 'undefined') return;
   try {
     const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_SONG_PROFILES, 'readwrite');
-      const store = tx.objectStore(STORE_SONG_PROFILES);
-      for (const p of profiles.slice(0, 60)) {
-        if (p?.canonicalKey) store.put(p);
-      }
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
+    const tx = db.transaction(STORE_SONG_PROFILES, 'readwrite');
+    const done = txComplete(tx);
+    const store = tx.objectStore(STORE_SONG_PROFILES);
+    for (const p of profiles.slice(0, 60)) {
+      if (p?.canonicalKey) store.put(p);
+    }
+    await done;
   } catch {
     // Graceful no-op in non-IDB environments or quota limit
   }
@@ -433,15 +454,13 @@ export async function upsertArtistKnowledgeBatch(records: ArtistKnowledgeRecord[
   if (records.length === 0 || typeof indexedDB === 'undefined') return;
   try {
     const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_ARTIST_KNOWLEDGE, 'readwrite');
-      const store = tx.objectStore(STORE_ARTIST_KNOWLEDGE);
-      for (const rec of records.slice(0, 50)) {
-        if (rec?.artistKey) store.put(rec);
-      }
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
+    const tx = db.transaction(STORE_ARTIST_KNOWLEDGE, 'readwrite');
+    const done = txComplete(tx);
+    const store = tx.objectStore(STORE_ARTIST_KNOWLEDGE);
+    for (const rec of records.slice(0, 50)) {
+      if (rec?.artistKey) store.put(rec);
+    }
+    await done;
   } catch {
     // Graceful no-op when IndexedDB is unavailable
   }
@@ -471,17 +490,15 @@ export async function saveRecommendationCache(entry: CachedRecommendationEntry):
   if (!entry?.cacheKey || typeof indexedDB === 'undefined') return;
   try {
     const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_RECOMMENDATION_CACHE, 'readwrite');
-      const store = tx.objectStore(STORE_RECOMMENDATION_CACHE);
-      // Strip transient blob/object URLs and keep serializable metadata only
-      const safeTracks = entry.tracks
-        .filter((t) => !t.audioUrl?.startsWith('blob:'))
-        .slice(0, 40);
-      store.put({ ...entry, tracks: safeTracks });
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
+    const tx = db.transaction(STORE_RECOMMENDATION_CACHE, 'readwrite');
+    const done = txComplete(tx);
+    const store = tx.objectStore(STORE_RECOMMENDATION_CACHE);
+    // Strip transient blob/object URLs and keep serializable metadata only
+    const safeTracks = entry.tracks
+      .filter((t) => !t.audioUrl?.startsWith('blob:'))
+      .slice(0, 40);
+    store.put({ ...entry, tracks: safeTracks });
+    await done;
   } catch {
     // Ignore storage quota / IDB unavailable
   }
