@@ -55,6 +55,22 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    @Override
+    public void onPause() {
+        super.onPause();
+        if (SrnMediaService.isKeepAliveActive() && getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().resumeTimers();
+        }
+    }
+
+    @Override
+    public void onStop() {
+        super.onStop();
+        if (SrnMediaService.isKeepAliveActive() && getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().resumeTimers();
+        }
+    }
+
     public static void dispatchMediaAction(final String action, final long value) {
         MainActivity activity = activeInstance.get();
         if (activity == null) return;
@@ -120,7 +136,11 @@ public class MainActivity extends BridgeActivity {
                 startService(svc);
             }
         } catch (Exception ignored) {
-            // Fallback gracefully if background launch restriction triggers
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(svc);
+                }
+            } catch (Exception ignoredAgain) {}
         }
     }
 

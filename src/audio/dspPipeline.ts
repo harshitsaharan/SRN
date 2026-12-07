@@ -109,6 +109,8 @@ export class SrnDspPipeline {
 
   private crossfadeTimerId: number | null = null;
   private isCrossfadingState = false;
+  private wantPlaying = false;
+  private handoffInFlight = false;
   private currentDeckAGain = 1;
   private currentDeckBGain = 0;
 
@@ -222,9 +224,10 @@ export class SrnDspPipeline {
   private routeInterruptedPlaybackToDirectDeck(): void {
     if (
       this.usingFallback ||
+      this.handoffInFlight ||
+      !this.wantPlaying ||
       !this.ctx ||
-      typeof document === 'undefined' ||
-      document.visibilityState === 'visible'
+      this.ctx.state === 'running'
     ) {
       return;
     }
@@ -235,9 +238,9 @@ export class SrnDspPipeline {
 
     const sourceUrl = active.currentSrc || active.src;
     const resumeAt = active.currentTime;
-    this.usingFallback = true;
-    this.releaseElement(this.deckA);
-    this.releaseElement(this.deckB);
+    const seqAtStart = this.loadSeq;
+    this.handoffInFlight = true;
+
     this.releaseElement(this.fallbackDeck);
     this.fallbackDeck.preload = 'auto';
     this.fallbackDeck.src = sourceUrl;
@@ -245,11 +248,34 @@ export class SrnDspPipeline {
     this.applyPlaybackProperties(this.fallbackDeck);
 
     const startPlay = () => {
-      if (!this.usingFallback || this.fallbackDeck.src !== sourceUrl) return;
-      void this.fallbackDeck.play().catch(() => {
-        this.onBufferingChange?.(false);
-        this.onDeckError?.('Unable to continue playback while the app is in the background');
-      });
+      if (
+        !this.wantPlaying ||
+        seqAtStart !== this.loadSeq ||
+        this.fallbackDeck.src !== sourceUrl
+      ) {
+        this.handoffInFlight = false;
+        this.releaseElement(this.fallbackDeck);
+        return;
+      }
+      void this.fallbackDeck
+        .play()
+        .then(() => {
+          if (seqAtStart !== this.loadSeq || !this.wantPlaying) {
+            this.releaseElement(this.fallbackDeck);
+            this.handoffInFlight = false;
+            return;
+          }
+          // Swap seamlessly only AFTER fallbackDeck has buffered and started playing
+          this.usingFallback = true;
+          this.releaseElement(this.deckA);
+          this.releaseElement(this.deckB);
+          this.handoffInFlight = false;
+          this.onBufferingChange?.(false);
+        })
+        .catch(() => {
+          this.handoffInFlight = false;
+          this.releaseElement(this.fallbackDeck);
+        });
     };
 
     if (resumeAt > 0) {
@@ -301,7 +327,7 @@ export class SrnDspPipeline {
         }
       });
       deck.addEventListener('pause', () => {
-        if (!this.usingFallback && this.activeDeck === id && !this.isCrossfadingState) {
+        if (!this.usingFallback && this.activeDeck === id && !this.isCrossfadingState && !this.handoffInFlight) {
           this.onBufferingChange?.(false);
           syncNativeMediaState('paused');
         }
@@ -314,6 +340,7 @@ export class SrnDspPipeline {
       deck.addEventListener('ended', () => {
         // Ignore end events from outgoing deck during an active crossfade
         if (!this.usingFallback && this.activeDeck === id && this.crossfadeOutgoingDeck !== id) {
+          this.wantPlaying = false;
           this.onBufferingChange?.(false);
           this.onDeckEnded?.();
         }
@@ -369,6 +396,7 @@ export class SrnDspPipeline {
     });
     this.fallbackDeck.addEventListener('ended', () => {
       if (this.usingFallback) {
+        this.wantPlaying = false;
         this.onBufferingChange?.(false);
         this.onDeckEnded?.();
       }
@@ -389,7 +417,20 @@ export class SrnDspPipeline {
           this.resumeContextIfForeground();
         } else {
           this.settleCrossfadeForBackground();
-          this.routeInterruptedPlaybackToDirectDeck();
+          if (this.wantPlaying && this.ctx && this.ctx.state !== 'running') {
+            this.routeInterruptedPlaybackToDirectDeck();
+          } else if (this.wantPlaying) {
+            window.setTimeout(() => {
+              if (
+                document.visibilityState !== 'visible' &&
+                this.wantPlaying &&
+                this.ctx &&
+                this.ctx.state !== 'running'
+              ) {
+                this.routeInterruptedPlaybackToDirectDeck();
+              }
+            }, 350);
+          }
         }
       });
     }
@@ -699,6 +740,8 @@ export class SrnDspPipeline {
   public async loadAndPlay(audioUrl: string, autoplay = true, signal?: AbortSignal): Promise<void> {
     const seq = ++this.loadSeq;
     this.fallbackHandledSeq = -1;
+    this.handoffInFlight = false;
+    this.wantPlaying = autoplay;
     this.pendingSeekSeconds = null;
     this.cancelCrossfade();
     this.usingFallback = false;
@@ -1013,6 +1056,7 @@ export class SrnDspPipeline {
   }
 
   public async play(): Promise<void> {
+    this.wantPlaying = true;
     if (this.usingFallback) {
       if (this.fallbackDeck.src) await this.fallbackDeck.play();
       return;
@@ -1040,6 +1084,8 @@ export class SrnDspPipeline {
   }
 
   public pause(): void {
+    this.wantPlaying = false;
+    this.handoffInFlight = false;
     this.deckA.pause();
     this.deckB.pause();
     this.fallbackDeck.pause();
@@ -1048,6 +1094,8 @@ export class SrnDspPipeline {
 
   public stopAll(): void {
     ++this.loadSeq;
+    this.wantPlaying = false;
+    this.handoffInFlight = false;
     this.pendingSeekSeconds = null;
     this.cancelCrossfade();
     this.usingFallback = false;

@@ -1286,8 +1286,15 @@ export async function resolveTrackStreamUrl(
   }
 
   const task = (async (): Promise<string | null> => {
-    const cleanTitle = stripTrackVariantKey(track.title) || normalizeTitleKey(track.title);
-    const primaryArtist = splitArtistCredits(track.artist)[0] || track.artist;
+    const cleanedSong = extractCleanSongTitle(track.title, track.artist);
+    const cleanTitle = stripTrackVariantKey(cleanedSong) || normalizeTitleKey(cleanedSong);
+    const artistCredits = splitArtistCredits(track.artist);
+    const primaryArtist =
+      artistCredits.find(
+        (c) => !/\b(productions?|beats?|records|music|official|tv|reupload|lyrics)\b/i.test(c)
+      ) ||
+      artistCredits[0] ||
+      track.artist;
 
     const pipedTasks = PIPED_INSTANCES.map(async (instance) => {
       const data = await httpGetJson<{
@@ -1339,25 +1346,36 @@ export async function resolveTrackStreamUrl(
 
     const directCatalogPromise = (async (): Promise<string | null> => {
       if (!cleanTitle || cleanTitle.length < 2) return null;
-      const q = `${cleanTitle} ${primaryArtist}`.trim();
+      const q = `${cleanTitle} ${
+        ['artist', 'unknown artist', 'youtube music', 'global artist'].includes(primaryArtist.toLowerCase())
+          ? ''
+          : primaryArtist
+      }`.trim();
       const [saavn, audius] = await Promise.all([
         fetchSaavnSongsPage(q, 1, 5).catch(() => ({ tracks: [] as Track[], total: 0 })),
         searchAudiusCatalog(q, 5).catch(() => [] as Track[]),
       ]);
       for (const cand of [...saavn.tracks, ...audius]) {
         if (!cand.audioUrl) continue;
-        if (isCompilationOrJunkVideo(cand.title, cand.duration, cand.artist, track.title)) continue;
-        if (isLowQualityVariant(cand, track.title.toLowerCase())) continue;
+        if (isCompilationOrJunkVideo(cand.title, cand.duration, cand.artist, cleanedSong)) continue;
+        if (isLowQualityVariant(cand, cleanedSong.toLowerCase())) continue;
         if (track.duration > 40 && cand.duration > 40 && Math.abs(cand.duration - track.duration) > 35) {
           continue;
         }
-        const candKey = stripTrackVariantKey(cand.title) || normalizeTitleKey(cand.title);
+        const candClean = extractCleanSongTitle(cand.title, cand.artist);
+        const candKey = stripTrackVariantKey(candClean) || normalizeTitleKey(candClean);
         if (!candKey) continue;
         const titleMatch =
           candKey === cleanTitle ||
           (cleanTitle.length >= 4 && (candKey.includes(cleanTitle) || cleanTitle.includes(candKey)));
         if (!titleMatch) continue;
-        if (!primaryArtist || primaryArtist === 'Artist' || isOfficialArtistTrack(cand, primaryArtist)) {
+        const matchesAnyCredit = artistCredits.some((c) => isOfficialArtistTrack(cand, c));
+        const onlyUploaderCredits =
+          artistCredits.length === 0 ||
+          artistCredits.every((c) =>
+            /\b(productions?|beats?|records|music|official|tv|3d\s*audio)\b/i.test(c)
+          );
+        if (matchesAnyCredit || (onlyUploaderCredits && candKey === cleanTitle)) {
           return cand.audioUrl;
         }
       }

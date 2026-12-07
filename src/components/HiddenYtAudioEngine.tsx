@@ -76,6 +76,8 @@ export const HiddenYtAudioEngine = React.forwardRef<HiddenYtHandle, HiddenYtAudi
     const readyRef = useRef(false);
     const activeVideoRef = useRef<string | null>(null);
     const pendingVideoRef = useRef<{ videoId: string; startSeconds: number } | null>(null);
+    const userWantsPlayingRef = useRef(false);
+    const bgResumeAttemptRef = useRef(0);
     const volumeStateRef = useRef<{ vol: number; muted: boolean; rate: number }>({
       vol: 0.85,
       muted: false,
@@ -130,12 +132,31 @@ export const HiddenYtAudioEngine = React.forwardRef<HiddenYtHandle, HiddenYtAudi
                 if (destroyed || !activeVideoRef.current) return;
                 const st = ev.data;
                 if (st === 1) {
+                  bgResumeAttemptRef.current = 0;
                   callbacksRef.current.onStateChange('playing');
                 } else if (st === 2) {
+                  // If WebView/system spuriously pauses YouTube during screen-off while user did not pause, recover cleanly.
+                  if (
+                    userWantsPlayingRef.current &&
+                    typeof document !== 'undefined' &&
+                    document.visibilityState === 'hidden' &&
+                    bgResumeAttemptRef.current < 3
+                  ) {
+                    bgResumeAttemptRef.current += 1;
+                    window.setTimeout(() => {
+                      if (!destroyed && userWantsPlayingRef.current && playerRef.current) {
+                        try {
+                          playerRef.current.playVideo();
+                        } catch {}
+                      }
+                    }, 120);
+                    return;
+                  }
                   callbacksRef.current.onStateChange('paused');
                 } else if (st === 3) {
                   callbacksRef.current.onStateChange('buffering');
                 } else if (st === 0) {
+                  userWantsPlayingRef.current = false;
                   callbacksRef.current.onEnded();
                 }
               },
@@ -198,6 +219,8 @@ export const HiddenYtAudioEngine = React.forwardRef<HiddenYtHandle, HiddenYtAudi
       () => ({
         loadVideo: (videoId: string, startSeconds = 0) => {
           activeVideoRef.current = videoId;
+          userWantsPlayingRef.current = true;
+          bgResumeAttemptRef.current = 0;
           if (readyRef.current && playerRef.current) {
             try {
               playerRef.current.loadVideoById({ videoId, startSeconds });
@@ -208,6 +231,8 @@ export const HiddenYtAudioEngine = React.forwardRef<HiddenYtHandle, HiddenYtAudi
           }
         },
         play: () => {
+          userWantsPlayingRef.current = true;
+          bgResumeAttemptRef.current = 0;
           if (readyRef.current && playerRef.current && activeVideoRef.current) {
             try {
               playerRef.current.playVideo();
@@ -215,6 +240,7 @@ export const HiddenYtAudioEngine = React.forwardRef<HiddenYtHandle, HiddenYtAudi
           }
         },
         pause: () => {
+          userWantsPlayingRef.current = false;
           if (readyRef.current && playerRef.current) {
             try {
               playerRef.current.pauseVideo();
@@ -229,6 +255,7 @@ export const HiddenYtAudioEngine = React.forwardRef<HiddenYtHandle, HiddenYtAudi
           }
         },
         stop: () => {
+          userWantsPlayingRef.current = false;
           activeVideoRef.current = null;
           pendingVideoRef.current = null;
           if (readyRef.current && playerRef.current) {

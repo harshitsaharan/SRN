@@ -11,11 +11,16 @@ import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.Icon;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.util.Base64;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -33,9 +38,46 @@ public class SrnMediaService extends Service {
     public static final String ACTION_NEXT = "com.auris.musicplayer.ACTION_NEXT";
     public static final String ACTION_STOP = "com.auris.musicplayer.ACTION_STOP";
 
+    private static volatile boolean keepAliveActive = false;
+
+    public static boolean isKeepAliveActive() {
+        return keepAliveActive;
+    }
+
     private MediaSession mediaSession;
     private NotificationManager notificationManager;
+    private AudioManager audioManager;
+    private AudioFocusRequest audioFocusRequest;
+    private PowerManager.WakeLock wakeLock;
+    private WifiManager.WifiLock wifiLock;
+    private boolean hasAudioFocus = false;
+    private boolean pausedByTransientFocusLoss = false;
     private final ExecutorService imageExecutor = Executors.newSingleThreadExecutor();
+
+    private final AudioManager.OnAudioFocusChangeListener audioFocusListener = focusChange -> {
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+            hasAudioFocus = false;
+            pausedByTransientFocusLoss = false;
+            if (currentPlaying) {
+                keepAliveActive = false;
+                releasePowerLocks();
+                MainActivity.dispatchMediaAction("pause", 0);
+            }
+        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            pausedByTransientFocusLoss = currentPlaying;
+            if (currentPlaying) {
+                MainActivity.dispatchMediaAction("pause", 0);
+            }
+        } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
+            hasAudioFocus = true;
+            if (pausedByTransientFocusLoss) {
+                pausedByTransientFocusLoss = false;
+                keepAliveActive = true;
+                acquirePowerLocks();
+                MainActivity.dispatchMediaAction("play", 0);
+            }
+        }
+    };
 
     private String currentTitle = "SRN";
     private String currentArtist = "";
@@ -43,6 +85,7 @@ public class SrnMediaService extends Service {
     private String currentCoverUrl = "";
     private Bitmap currentBitmap = null;
     private boolean currentPlaying = false;
+    private boolean inForeground = false;
     private long currentPositionMs = 0L;
     private long currentDurationMs = 0L;
     private float currentPlaybackRate = 1.0f;
@@ -51,8 +94,104 @@ public class SrnMediaService extends Service {
     public void onCreate() {
         super.onCreate();
         notificationManager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        initPowerLocks();
         createNotificationChannel();
         initMediaSession();
+    }
+
+    private void initPowerLocks() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SRN::MediaPlaybackWakeLock");
+                wakeLock.setReferenceCounted(false);
+            }
+        } catch (Exception ignored) {
+            wakeLock = null;
+        }
+        try {
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm != null) {
+                int mode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                    ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                    : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+                wifiLock = wm.createWifiLock(mode, "SRN::MediaPlaybackWifiLock");
+                wifiLock.setReferenceCounted(false);
+            }
+        } catch (Exception ignored) {
+            wifiLock = null;
+        }
+    }
+
+    private void acquirePowerLocks() {
+        try {
+            if (wakeLock != null && !wakeLock.isHeld()) {
+                wakeLock.acquire(6 * 60 * 60 * 1000L);
+            }
+        } catch (Exception ignored) {}
+        try {
+            if (wifiLock != null && !wifiLock.isHeld()) {
+                wifiLock.acquire();
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void releasePowerLocks() {
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) {
+                wakeLock.release();
+            }
+        } catch (Exception ignored) {}
+        try {
+            if (wifiLock != null && wifiLock.isHeld()) {
+                wifiLock.release();
+            }
+        } catch (Exception ignored) {}
+    }
+
+    @SuppressWarnings("deprecation")
+    private void requestPlaybackAudioFocus() {
+        if (audioManager == null || hasAudioFocus) return;
+        try {
+            int res;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build();
+                if (audioFocusRequest == null) {
+                    audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                        .setAudioAttributes(attrs)
+                        .setOnAudioFocusChangeListener(audioFocusListener)
+                        .build();
+                }
+                res = audioManager.requestAudioFocus(audioFocusRequest);
+            } else {
+                res = audioManager.requestAudioFocus(
+                    audioFocusListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN
+                );
+            }
+            hasAudioFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
+        } catch (Exception ignored) {}
+    }
+
+    @SuppressWarnings("deprecation")
+    private void abandonPlaybackAudioFocus() {
+        if (audioManager == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (audioFocusRequest != null) {
+                    audioManager.abandonAudioFocusRequest(audioFocusRequest);
+                }
+            } else {
+                audioManager.abandonAudioFocus(audioFocusListener);
+            }
+        } catch (Exception ignored) {}
+        hasAudioFocus = false;
+        pausedByTransientFocusLoss = false;
     }
 
     private void createNotificationChannel() {
@@ -74,11 +213,16 @@ public class SrnMediaService extends Service {
         mediaSession.setCallback(new MediaSession.Callback() {
             @Override
             public void onPlay() {
+                keepAliveActive = true;
+                acquirePowerLocks();
+                requestPlaybackAudioFocus();
                 MainActivity.dispatchMediaAction("play", 0);
             }
 
             @Override
             public void onPause() {
+                keepAliveActive = false;
+                releasePowerLocks();
                 MainActivity.dispatchMediaAction("pause", 0);
             }
 
@@ -112,15 +256,31 @@ public class SrnMediaService extends Service {
         if (intent == null) return START_NOT_STICKY;
         String action = intent.getAction();
         if (ACTION_PREV.equals(action)) {
+            keepAliveActive = true;
+            acquirePowerLocks();
             MainActivity.dispatchMediaAction("prev", 0);
-            return START_NOT_STICKY;
+            return START_STICKY;
         } else if (ACTION_PLAY_PAUSE.equals(action)) {
+            boolean willPlay = !currentPlaying;
+            keepAliveActive = willPlay;
+            if (willPlay) {
+                acquirePowerLocks();
+                requestPlaybackAudioFocus();
+            } else {
+                releasePowerLocks();
+            }
             MainActivity.dispatchMediaAction("toggle", 0);
-            return START_NOT_STICKY;
+            return START_STICKY;
         } else if (ACTION_NEXT.equals(action)) {
+            keepAliveActive = true;
+            acquirePowerLocks();
             MainActivity.dispatchMediaAction("next", 0);
-            return START_NOT_STICKY;
+            return START_STICKY;
         } else if (ACTION_STOP.equals(action)) {
+            keepAliveActive = false;
+            inForeground = false;
+            releasePowerLocks();
+            abandonPlaybackAudioFocus();
             stopForeground(true);
             if (mediaSession != null) mediaSession.setActive(false);
             stopSelf();
@@ -144,6 +304,14 @@ public class SrnMediaService extends Service {
         currentDurationMs = Math.max(0L, durMs);
         currentPlaybackRate = rate > 0 ? rate : 1.0f;
 
+        keepAliveActive = currentPlaying;
+        if (currentPlaying) {
+            acquirePowerLocks();
+            requestPlaybackAudioFocus();
+        } else {
+            releasePowerLocks();
+        }
+
         if (coverUrl != null && !coverUrl.equals(currentCoverUrl)) {
             currentCoverUrl = coverUrl;
             loadCoverAsync(coverUrl);
@@ -151,7 +319,7 @@ public class SrnMediaService extends Service {
 
         SrnWidgetProvider.updateAll(this, currentTitle, currentArtist, currentPlaying);
         refreshMediaSessionAndNotification();
-        return START_NOT_STICKY;
+        return START_STICKY;
     }
 
     private void loadCoverAsync(final String coverUrl) {
@@ -290,21 +458,17 @@ public class SrnMediaService extends Service {
             .build();
 
         try {
-            if (currentPlaying) {
+            // Keep service in foreground across track transitions, buffering, and pauses so
+            // Android 12+ never blocks resuming playback behind a locked screen.
+            if (currentPlaying || !inForeground) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
                 } else {
                     startForeground(NOTIFICATION_ID, notif);
                 }
-            } else {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    stopForeground(STOP_FOREGROUND_DETACH);
-                } else {
-                    stopForeground(false);
-                }
-                if (notificationManager != null) {
-                    notificationManager.notify(NOTIFICATION_ID, notif);
-                }
+                inForeground = true;
+            } else if (notificationManager != null) {
+                notificationManager.notify(NOTIFICATION_ID, notif);
             }
         } catch (Exception ignored) {
             if (notificationManager != null) {
@@ -315,6 +479,10 @@ public class SrnMediaService extends Service {
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
+        keepAliveActive = false;
+        inForeground = false;
+        releasePowerLocks();
+        abandonPlaybackAudioFocus();
         stopForeground(true);
         if (mediaSession != null) mediaSession.setActive(false);
         stopSelf();
@@ -323,6 +491,10 @@ public class SrnMediaService extends Service {
 
     @Override
     public void onDestroy() {
+        keepAliveActive = false;
+        inForeground = false;
+        releasePowerLocks();
+        abandonPlaybackAudioFocus();
         imageExecutor.shutdownNow();
         if (mediaSession != null) {
             mediaSession.setActive(false);
