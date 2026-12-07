@@ -54,6 +54,17 @@ public class SrnMediaService extends Service {
     private boolean pausedByTransientFocusLoss = false;
     private final ExecutorService imageExecutor = Executors.newSingleThreadExecutor();
 
+    private String currentTitle = "SRN";
+    private String currentArtist = "";
+    private String currentAlbum = "SRN";
+    private String currentCoverUrl = "";
+    private Bitmap currentBitmap = null;
+    private boolean currentPlaying = false;
+    private boolean inForeground = false;
+    private long currentPositionMs = 0L;
+    private long currentDurationMs = 0L;
+    private float currentPlaybackRate = 1.0f;
+
     private final AudioManager.OnAudioFocusChangeListener audioFocusListener = focusChange -> {
         if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
             hasAudioFocus = false;
@@ -78,17 +89,6 @@ public class SrnMediaService extends Service {
             }
         }
     };
-
-    private String currentTitle = "SRN";
-    private String currentArtist = "";
-    private String currentAlbum = "SRN";
-    private String currentCoverUrl = "";
-    private Bitmap currentBitmap = null;
-    private boolean currentPlaying = false;
-    private boolean inForeground = false;
-    private long currentPositionMs = 0L;
-    private long currentDurationMs = 0L;
-    private float currentPlaybackRate = 1.0f;
 
     @Override
     public void onCreate() {
