@@ -873,7 +873,6 @@ export function hasStrongMusicalEvidence(
 
   const seedArtistKey = normalizeArtistKey(seed.artist ?? '');
   const candidateArtistKey = normalizeArtistKey(candidate.artist ?? '');
-  if (seedArtistKey && seedArtistKey === candidateArtistKey) return true;
   if (evaluation.audioMatchCount >= 2 && evaluation.similarity >= 0.62) return true;
 
   const seedProfile = buildSongProfile(

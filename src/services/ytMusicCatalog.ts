@@ -3214,21 +3214,17 @@ export async function fetchSmartShuffleRecommendations(
     const qualified = strictQualified.map((entry) => entry.track);
 
     const diversified: Track[] = [];
-    const overflow: Track[] = [];
     const artistCounts = new Map<string, number>();
     for (const t of qualified) {
-      const pArtist = (splitArtistCredits(t.artist)[0] || t.artist).toLowerCase();
+      const pArtist = normalizeArtistKey(splitArtistCredits(t.artist)[0] || t.artist);
       const count = artistCounts.get(pArtist) ?? 0;
       if (count < 2) {
         artistCounts.set(pArtist, count + 1);
         diversified.push(t);
-      } else if (overflow.length < 10) {
-        artistCounts.set(pArtist, count + 1);
-        overflow.push(t);
       }
     }
 
-    const finalCandidates = [...diversified, ...overflow].slice(0, targetLimit);
+    const finalCandidates = diversified.slice(0, targetLimit);
     // Resolve official Full HD square album artwork for YouTube radio tracks within a tight non-blocking budget
     const artTargets = finalCandidates.filter((t) => needsOfficialHdArtwork(t.coverUrl)).slice(0, 6);
     if (artTargets.length > 0 && !signal?.aborted) {
