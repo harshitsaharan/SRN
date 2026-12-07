@@ -872,20 +872,15 @@ export function hasStrongMusicalEvidence(
   const seedArtistKey = normalizeArtistKey(seed.artist ?? '');
   const candidateArtistKey = normalizeArtistKey(candidate.artist ?? '');
   const sameArtist = Boolean(seedArtistKey && seedArtistKey === candidateArtistKey);
-  const seedAlbumKey = normalizeSongTitleKey(seed.album ?? '');
-  const candidateAlbumKey = normalizeSongTitleKey(candidate.album ?? '');
-  const sameAlbum = Boolean(seedAlbumKey && seedAlbumKey === candidateAlbumKey);
   const knownClash = /(?:vibe_clash|audio_feature_clash|genre_clash|language_mismatch)/i.test(
     evaluation.rejectionReason ?? ''
   );
 
-  // Catalog radio can return same-album tracks before audio features are available.
-  // Keep one as a safe sparse-metadata fallback; artist diversification counts the seed.
-  if (sameArtist && sameAlbum && !knownClash) return true;
+  // Catalog radio can return same-artist tracks before audio features are available.
+  // Keep one as a sparse-metadata fallback unless known signals explicitly clash.
+  if (sameArtist && !knownClash) return true;
   if (!evaluation.accepted) return false;
 
-  // Same-artist tracks can be useful when metadata is sparse. Queue ranking limits them.
-  if (sameArtist) return true;
   if (evaluation.audioMatchCount >= 2 && evaluation.similarity >= 0.62) return true;
 
   const seedProfile = buildSongProfile(
@@ -1582,10 +1577,10 @@ export function rankUniversalRecommendations(ctx: UniversalRankingContext): Trac
       const hasIndependentEvidence =
         !ctx.strictRelevance ||
         hasStrongMusicalEvidence(seed, item, evaluation, ctx.artistKnowledge);
-      const accepted = evaluation.accepted && hasIndependentEvidence && !anchorClash;
+      const accepted = hasIndependentEvidence && !anchorClash;
       const reason = anchorClash
         ? 'session_anchor_vibe_clash'
-        : evaluation.accepted && !hasIndependentEvidence
+        : !hasIndependentEvidence
           ? 'insufficient_independent_similarity_evidence'
           : evaluation.rejectionReason;
 
