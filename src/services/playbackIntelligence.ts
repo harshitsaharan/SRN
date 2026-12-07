@@ -24,6 +24,8 @@ import { recommendCandidates, scoreVibeSimilarity } from './recommendationAlgori
 import {
   DEFAULT_VIBE_WEIGHTS,
   evaluateMusicalMatch,
+  hasWesternLanguageContradiction,
+  isAiOrJunkTrack,
   learnArtistKnowledgeFromTracks,
   rankUniversalRecommendations,
   type RecommendationStrategyMode,
@@ -64,7 +66,9 @@ function normalizeTitleKey(title: string): string {
 }
 
 function buildVibeQuery(track: Track): string {
-  const rawLang = (track.language || '').trim().toLowerCase();
+  const rawLang = hasWesternLanguageContradiction(track)
+    ? 'english'
+    : (track.language || '').trim().toLowerCase();
   const haystack = `${track.title} ${track.album} ${track.genre} ${(track.genres ?? []).join(' ')} ${(track.moodTags ?? []).join(' ')}`.toLowerCase();
   const isPunjabi = /\b(punjabi|bhangra|jatt|gabru|pind|yaari|mitran|akhiyan|qismat)\b/.test(haystack);
   const isHindi = /\b(hindi|bollywood|zamana|zindagi|mohabbat|ishq|pyaar|pyar|dil|tanhai|bewafa|yaad|safar|ho\s+gaya)\b/.test(haystack);
@@ -213,15 +217,19 @@ export async function getRecommendedTracks({
 
   // Quality over quantity: reject low-similarity or clashing candidates strictly; never pad with unfiltered tracks
   const finalPool = candidates.filter((cand) => {
+    if (isAiOrJunkTrack(cand)) return false;
     const match = evaluateMusicalMatch(currentTrack, cand, DEFAULT_VIBE_WEIGHTS, minThreshold, artistKnowledge);
     if (match.accepted) return true;
     if (
+      cand.recommendationOrigin === 'yt_radio' &&
       cand.smartReason === 'Related track radio' &&
+      match.tier !== 'unknown' &&
+      match.similarity >= 0.45 &&
       !match.rejectionReason?.startsWith('vibe_clash') &&
       !match.rejectionReason?.startsWith('audio_feature_clash') &&
       !match.rejectionReason?.startsWith('language_mismatch')
     ) {
-      return scoreVibeSimilarity(currentTrack, cand) >= 0.45;
+      return scoreVibeSimilarity(currentTrack, cand) >= 0.5;
     }
     return false;
   });
@@ -277,6 +285,11 @@ export async function getRecommendedTracks({
           limit,
           Date.now(),
           Array.from(mergedHistoryMap.values())
+        ).filter(
+          (cand) =>
+            !isAiOrJunkTrack(cand) &&
+            evaluateMusicalMatch(currentTrack, cand, DEFAULT_VIBE_WEIGHTS, minThreshold, mergedKnowledge)
+              .accepted
         );
 
   if (result.length > 0) {
