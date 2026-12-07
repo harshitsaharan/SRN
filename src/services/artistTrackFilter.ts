@@ -10,7 +10,9 @@ const blockedTitlePatterns = [
   /\blive\s+(?:at|from|in|on|concert|performance|session|tour|unplugged)\b|\(live\)|\[live\]/i,
   /\bmash[\s-]?up\b/i,
   /\bkaraoke\b/i,
-  /\bcover version\b/i,
+  /\bcover\s+version\b|\b(?:acoustic|piano|guitar|violin|flute|vocal|lofi|lo-?fi|female|male)\s+cover\b|\bcover\s+by\b|[\(\[\-|]\s*[^)\]\n]{0,40}\bcover\b/i,
+  /\boriginally\s+performed\s+by\b|\bin\s+the\s+style\s+of\b/i,
+  /\b(?:female|male|clean|instrumental)\s+version\b|\(clean\)|\[clean\]|\breprise\b/i,
   /\b(?:8-?bit|chiptune)\b/i,
   /\bemulation\b/i,
 ];
@@ -32,16 +34,14 @@ const compilationTitlePatterns = [
 ];
 
 const altEditPatterns =
-  /\b(?:slowed|reverb|nightcore|8d\s*audio|sped\s*up|lofi|lo-?fi|remix|bootleg|flip)\b/i;
+  /\b(?:slowed|reverb|nightcore|8d\s*audio|bass\s*boost(?:ed)?|sped\s*up|lofi|lo-?fi|remix|bootleg|flip|unplugged)\b/i;
 
 const fanChannelPatterns = [
   /\btop\s*\d+\b/i,
   /\bjukebox\b/i,
   /\bsongs?\s*collection\b/i,
-  /\blyrical\s*world\b/i,
-  /\b8d\s*audio\b/i,
-  /\bmusic\s*hub\b/i,
-  /\bstatus\s*world\b/i,
+  /\blyrical\s*world\b|\blyric\s*video\b|\b7clouds\b|\bstatus\s*world\b|\bmusic\s*hub\b|\b8d\s*audio\b/i,
+  /[°•●★☆✦✧]/,
 ];
 
 const OFFICIAL_LABEL_PATTERN =

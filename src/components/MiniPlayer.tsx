@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { FastForward, Heart, Loader2, Pause, Play } from 'lucide-react';
 import { AppSettings, Track } from '../types/music';
+import { ArtworkImage } from './ArtworkImage';
 
 interface MiniPlayerProps {
   track: Track | null;
@@ -124,11 +125,13 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
             className="flex min-w-0 flex-1 items-center gap-2 text-left group cursor-pointer active:scale-[0.98] transition-transform"
             aria-label="Open Now Playing"
           >
-            <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-lg shadow-md ring-1 ring-white/15">
-              <img
+            <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-lg bg-zinc-900 shadow-md ring-1 ring-white/15 flex items-center justify-center">
+              <ArtworkImage
                 src={track.coverUrl}
                 alt={track.title}
-                className="h-full w-full object-cover"
+                fallbackTitle={track.title}
+                fallbackArtist={track.artist}
+                className="h-full w-full"
               />
             </div>
 

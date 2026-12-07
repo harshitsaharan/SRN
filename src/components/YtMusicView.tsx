@@ -21,6 +21,7 @@ import {
 import { AppSettings, PlayOnlineMode, Track } from '../types/music';
 import { FollowedArtist, isArtistFollowed } from '../storage/followedArtists';
 import { formatTime } from '../utils/lrcParser';
+import { ArtworkImage } from './ArtworkImage';
 
 interface YtMusicViewProps {
   currentTrackId: string | null;
@@ -333,9 +334,16 @@ export const YtMusicView: React.FC<YtMusicViewProps> = React.memo(({
               >
                 <button
                   onClick={() => onPlayOnlineTrack(track, results, selectedArtist ? 'artist' : 'search')}
-                  className="relative w-14 h-14 rounded-xl overflow-hidden shrink-0 shadow"
+                  className="relative w-14 h-14 rounded-xl overflow-hidden shrink-0 shadow bg-zinc-900"
                 >
-                  <img src={track.coverUrl} alt={track.title} className="w-full h-full object-cover" />
+                  <ArtworkImage
+                    src={track.coverUrl}
+                    alt={track.title}
+                    fallbackTitle={track.title}
+                    fallbackArtist={track.artist}
+                    loading="lazy"
+                    className="w-full h-full"
+                  />
                   <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
                     <Play className="w-5 h-5 text-white fill-white" />
                   </div>

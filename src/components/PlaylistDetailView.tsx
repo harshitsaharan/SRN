@@ -3,6 +3,7 @@ import { Loader2, MoreVertical, Music2, Play, Plus, Shuffle } from 'lucide-react
 import { fetchCollectionCoverArt } from '../services/ytMusicCatalog';
 import { Track } from '../types/music';
 import { formatTime } from '../utils/lrcParser';
+import { ArtworkImage } from './ArtworkImage';
 import { SrnLogo } from './SrnLogo';
 
 export interface PlaylistDetailData {
@@ -259,13 +260,16 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
                   <span className={`w-5 shrink-0 text-center text-[11px] tabular-nums ${muted}`}>
                     {index + 1}
                   </span>
-                  <img
-                    src={track.coverUrl}
-                    alt=""
-                    loading="lazy"
-                    referrerPolicy="no-referrer"
-                    className="h-11 w-11 shrink-0 rounded-lg object-cover bg-zinc-900"
-                  />
+                  <div className="h-11 w-11 shrink-0 rounded-lg overflow-hidden bg-zinc-900">
+                    <ArtworkImage
+                      src={track.coverUrl}
+                      alt={track.title}
+                      fallbackTitle={track.title}
+                      fallbackArtist={track.artist}
+                      loading="lazy"
+                      className="h-full w-full"
+                    />
+                  </div>
                   <span className="min-w-0 flex-1">
                     <span
                       className={`block truncate text-[13px] font-bold ${

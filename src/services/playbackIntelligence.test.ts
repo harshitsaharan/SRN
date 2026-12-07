@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { PlaybackEvent, Track } from '../types/music.ts';
 import { recommendCandidates, scoreVibeSimilarity, smartShuffle } from './recommendationAlgorithms.ts';
-import { filterOfficialArtistTracks } from './artistTrackFilter.ts';
+import { filterOfficialArtistTracks, isCompilationOrJunkVideo } from './artistTrackFilter.ts';
+import { getArtworkFallbackUrls, upgradeArtworkUrl } from '../utils/artworkEngine.ts';
 import {
   clearRecommendationDiagnostics,
   computeVibeSimilarityScore,
@@ -638,4 +639,45 @@ test('makeYtGlobalTrack album placeholder Global Music Catalog is not rejected a
   assert.ok(!ids.includes(tamilClash.id), 'Tamil clash must be rejected');
   assert.ok(!ids.includes(haryanviClash.id), 'Haryanvi clash must be rejected');
   assert.ok(!ids.includes(spanishClash.id), 'Spanish clash must be rejected');
+});
+
+test('original track filters reject covers and clean/slowed edits while preserving real titles and Full HD artwork upgrades', () => {
+  assert.equal(
+    isCompilationOrJunkVideo('Star Shopping (feat. Dopey) [Lil Peep cover]', 150, 'Flowra', 'Star Shopping Lil Peep'),
+    true,
+    'Bracketed artist cover knockoffs must be rejected'
+  );
+  assert.equal(
+    isCompilationOrJunkVideo('Save That Shit (clean) - Lil Peep', 229, 'fern°•°•●', 'Save That Shit'),
+    true,
+    'Clean edit / symbol fan channel must be rejected'
+  );
+  assert.equal(
+    isCompilationOrJunkVideo('Cover Me in Sunshine', 142, 'P!nk, Willow Sage Hart', 'Cover Me in Sunshine'),
+    false,
+    'Genuine song title containing the word Cover must not be falsely rejected'
+  );
+  assert.equal(
+    isCompilationOrJunkVideo('Mr. Clean', 150, 'Yung Gravy', 'Mr. Clean'),
+    false,
+    'Genuine song title containing Clean must not be falsely rejected'
+  );
+
+  assert.equal(
+    upgradeArtworkUrl('https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/11/22/33/cover/100x100bb.jpg'),
+    'https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/11/22/33/cover/1200x1200bb.jpg'
+  );
+  assert.equal(
+    upgradeArtworkUrl('http://c.saavncdn.com/123/art-150x150.jpg'),
+    'https://c.saavncdn.com/123/art-500x500.jpg'
+  );
+  assert.deepEqual(
+    getArtworkFallbackUrls('https://i.ytimg.com/vi/NARhyydu5X8/hqdefault.jpg').slice(0, 4),
+    [
+      'https://i.ytimg.com/vi/NARhyydu5X8/maxresdefault.jpg',
+      'https://i.ytimg.com/vi/NARhyydu5X8/hq720.jpg',
+      'https://i.ytimg.com/vi/NARhyydu5X8/sddefault.jpg',
+      'https://i.ytimg.com/vi/NARhyydu5X8/hqdefault.jpg',
+    ]
+  );
 });

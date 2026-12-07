@@ -28,6 +28,7 @@ import {
   searchOnlineCatalogPage,
 } from '../services/ytMusicCatalog';
 import { isAiOrJunkTrack } from '../services/universalRecommendationEngine';
+import { ArtworkImage } from './ArtworkImage';
 import { PlaylistDetailData, PlaylistDetailView } from './PlaylistDetailView';
 import { ArtistAvatar, isUsableAvatarUrl } from './ArtistAvatar';
 import { ArtistProfilePanel } from './ArtistProfilePanel';
@@ -1016,8 +1017,15 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                           }
                           className="flex items-center gap-3 min-w-0 flex-1 text-left"
                         >
-                          <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0">
-                            <img src={track.coverUrl} alt={track.title} className="w-full h-full object-cover" />
+                          <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 bg-zinc-900">
+                            <ArtworkImage
+                              src={track.coverUrl}
+                              alt={track.title}
+                              fallbackTitle={track.title}
+                              fallbackArtist={track.artist}
+                              loading="lazy"
+                              className="w-full h-full"
+                            />
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="text-[14px] font-bold truncate">{track.title}</div>
@@ -1111,7 +1119,9 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                   className="flex min-w-0 items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.04] p-2.5 text-left transition hover:bg-white/[0.08]"
                 >
                   {cover ? (
-                    <img src={cover} alt="" className="h-12 w-12 shrink-0 rounded-xl object-cover" />
+                    <div className="h-12 w-12 shrink-0 rounded-xl overflow-hidden bg-zinc-900">
+                      <ArtworkImage src={cover} alt={playlist.name} loading="lazy" className="h-full w-full" />
+                    </div>
                   ) : (
                     <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-white/10">
                       <ListMusic className="h-5 w-5 opacity-60" />
@@ -1153,8 +1163,15 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                   onClick={() => onPlayTrack(track.id)}
                   className="flex items-center gap-3 min-w-0 flex-1 text-left"
                 >
-                  <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0">
-                    <img src={track.coverUrl} alt={track.title} className="w-full h-full object-cover" />
+                  <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 bg-zinc-900">
+                    <ArtworkImage
+                      src={track.coverUrl}
+                      alt={track.title}
+                      fallbackTitle={track.title}
+                      fallbackArtist={track.artist}
+                      loading="lazy"
+                      className="w-full h-full"
+                    />
                     <div className="absolute inset-0 bg-black/30 opacity-0 hover:opacity-100 flex items-center justify-center">
                       <Play className="w-4 h-4 text-white fill-white" />
                     </div>

@@ -109,9 +109,9 @@ export const DEFAULT_VIBE_WEIGHTS: Readonly<VibeWeights> = {
 const AI_AND_FAKE_PATTERNS: RegExp[] = [
   /\b(ai\s*(song|songs|music|cover|covers|version|remix|generated|voice|clone|cloning|track|tracks|vocal|vocals|rap|beat|beats)|made\s*with\s*ai|by\s*ai|using\s*ai)\b/i,
   /\b(suno(\s*ai)?|udio(\s*ai)?|elevenlabs|rvc|jukebox\s*ai|mubert|soundraw|boomy)\b/i,
-  /\b(type\s*beat|free\s*beat|free\s*for\s*profit|beat\s*tape|boom\s*bap\s*beat|hip[\s-]?hop\s*beat|rap\s*beat|freestyle\s*beat|underground\s+hip[\s-]?hop|karaoke|instrumental\s*cover|tribute\s*to|made\s+popular\s+by|party\s*tyme)\b/i,
+  /\b(type\s*beat|free\s*beat|free\s*for\s*profit|beat\s*tape|boom\s*bap\s*beat|hip[\s-]?hop\s*beat|rap\s*beat|freestyle\s*beat|underground\s+hip[\s-]?hop|karaoke|instrumental\s*cover|instrumental\s*version|cover\s*version|acoustic\s*cover|piano\s*cover|guitar\s*cover|originally\s+performed\s+by|in\s+the\s+style\s+of|tribute\s*to|made\s+popular\s+by|party\s*tyme)\b|[\(\[]\s*[^)\]\n]{0,40}\b(?:cover|clean)\b/i,
   /\b(compilation|megamix|nonstop|non-stop|best\s*of|top\s*100|top\s*50|1\s*hour|2\s*hour|3\s*hour|hour\s*loop|gaming\s*(hip[\s-]?hop|music|mix)|hip[\s-]?hop\s*exercise)\b/i,
-  /\b(slowed\s*\+\s*reverb|sped\s*up|8d\s*audio|nightcore)\b/i,
+  /\b(slowed\s*\+\s*reverb|sped\s*up|nightcore|8d\s*audio|bass\s*boost(?:ed)?)\b/i,
   /\b(sonubanga|your\s*fake\s*friends)\b/i,
 ];
 

@@ -26,6 +26,7 @@ import { FollowedArtist, isArtistFollowed } from '../storage/followedArtists';
 import { fetchCollectionCoverArt } from '../services/ytMusicCatalog';
 import { AppSettings, CustomFolder, Playlist, Track } from '../types/music';
 import { formatTime } from '../utils/lrcParser';
+import { ArtworkImage } from './ArtworkImage';
 
 interface LibraryViewProps {
   tracks: Track[];
@@ -286,10 +287,17 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
               >
                 <button
                   onClick={() => onPlayTrackList(ids, idx)}
-                  className="relative w-11 h-11 rounded-lg overflow-hidden shrink-0 shadow"
+                  className="relative w-11 h-11 rounded-lg overflow-hidden shrink-0 shadow bg-zinc-900"
                   aria-label={`Play ${track.title}`}
                 >
-                  <img src={track.coverUrl} alt={track.title} className="w-full h-full object-cover" />
+                  <ArtworkImage
+                    src={track.coverUrl}
+                    alt={track.title}
+                    fallbackTitle={track.title}
+                    fallbackArtist={track.artist}
+                    loading="lazy"
+                    className="w-full h-full"
+                  />
                   <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
                     <Play className="w-4 h-4 text-white fill-white" />
                   </div>

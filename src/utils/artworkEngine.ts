@@ -1,4 +1,4 @@
-import { InkPalette, ThemeMode } from '../types/music';
+import type { InkPalette, ThemeMode } from '../types/music';
 
 function hashString(str: string): number {
   let h = 2166136261;
@@ -413,4 +413,65 @@ export async function extractInkPaletteFromCover(
   } catch {
     return fallback;
   }
+}
+
+export function upgradeArtworkUrl(rawUrl: string): string {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  if (/(?:default[-_]?artist|artist[-_]?default|placeholder|no[-_]?image)/i.test(trimmed)) {
+    return '';
+  }
+  if (trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
+    return trimmed;
+  }
+
+  let upgraded = trimmed
+    .replace(/^http:\/\//i, 'https://')
+    .replace(/([_-])(?:50x50|150x150)(\.(?:jpg|jpeg|png|webp))/i, '$1500x500$2');
+
+  if (/mzstatic\.com/i.test(upgraded)) {
+    upgraded = upgraded.replace(/\/\d+x\d+(?:bb)?\./i, '/1200x1200bb.');
+  } else if (/(?:googleusercontent\.com|ggpht\.com)/i.test(upgraded)) {
+    upgraded = upgraded
+      .replace(/=w\d+-h\d+[^/?#\s]*/i, '=w1200-h1200-l90-rj')
+      .replace(/=s\d+[^/?#\s]*/i, '=s1200');
+  }
+
+  return upgraded;
+}
+
+export function getArtworkFallbackUrls(rawUrl?: string, fallbackTitle = '', fallbackArtist = ''): string[] {
+  const urls: string[] = [];
+  const pushUnique = (u?: string) => {
+    if (u && !urls.includes(u)) urls.push(u);
+  };
+
+  const upgraded = rawUrl ? upgradeArtworkUrl(rawUrl) : '';
+  const ytMatch = upgraded.match(
+    /^https?:\/\/i\.ytimg\.com\/vi(?:_webp)?\/([a-zA-Z0-9_-]{11})\/([a-z0-9]+)\.(jpg|webp)/i
+  );
+
+  if (ytMatch) {
+    const vid = ytMatch[1];
+    pushUnique(`https://i.ytimg.com/vi/${vid}/maxresdefault.jpg`);
+    pushUnique(`https://i.ytimg.com/vi/${vid}/hq720.jpg`);
+    pushUnique(`https://i.ytimg.com/vi/${vid}/sddefault.jpg`);
+    pushUnique(`https://i.ytimg.com/vi/${vid}/hqdefault.jpg`);
+  } else if (upgraded) {
+    pushUnique(upgraded);
+    if (rawUrl && rawUrl.trim() && rawUrl.trim() !== upgraded) {
+      pushUnique(rawUrl.trim());
+    }
+    // Audius nodes occasionally lack 1000x1000 and serve 480x480
+    if (/\/1000x1000(?:\.|$)/i.test(upgraded)) {
+      pushUnique(upgraded.replace(/\/1000x1000(\.|$)/i, '/480x480$1'));
+    }
+  }
+
+  if (fallbackTitle || fallbackArtist) {
+    pushUnique(generateProceduralCover(fallbackTitle || 'SRN', fallbackArtist || 'Studio'));
+  }
+
+  return urls;
 }

@@ -47,6 +47,7 @@ import {
   prefetchTrackStream,
   resolveAlternateTrackSource,
   resolveAlternateTrackStream,
+  resolveOfficialHdArtwork,
   resolveTrackStreamUrl,
   setPreferredAudioQuality,
 } from './services/ytMusicCatalog';
@@ -104,7 +105,11 @@ import {
   SearchHistoryItem,
   Track,
 } from './types/music';
-import { extractInkPaletteFromCover, generateProceduralCover } from './utils/artworkEngine';
+import {
+  extractInkPaletteFromCover,
+  generateProceduralCover,
+  upgradeArtworkUrl,
+} from './utils/artworkEngine';
 import { parseLocalAudioFile } from './utils/audioMetadata';
 import { parseLrc } from './utils/lrcParser';
 import { saveTrackOfflineInApp } from './utils/offlineCache';
@@ -244,9 +249,12 @@ function sanitizeTrack(track: Track): Track {
   ).trim();
   const cleanTitle = cleanDisplayTitle(track.title, primaryArtist);
   const cleanAlbum = track.album ? cleanDisplayTitle(track.album, primaryArtist) : track.album;
-  const safeCover = isValidMediaUrl(track.coverUrl)
-    ? track.coverUrl.trim()
-    : generateProceduralCover(cleanTitle, primaryArtist);
+  const upgradedCover = upgradeArtworkUrl(track.coverUrl);
+  const safeCover = isValidMediaUrl(upgradedCover)
+    ? upgradedCover
+    : isValidMediaUrl(track.coverUrl)
+      ? track.coverUrl.trim()
+      : generateProceduralCover(cleanTitle, primaryArtist);
 
   return {
     ...track,
@@ -3995,7 +4003,7 @@ export function App() {
       } catch {}
     };
 
-    const rawCover = currentTrack.coverUrl;
+    const rawCover = upgradeArtworkUrl(currentTrack.coverUrl) || currentTrack.coverUrl;
     if (rawCover && rawCover.startsWith('data:image/svg+xml')) {
       const img = new Image();
       img.onload = () => {
@@ -4017,6 +4025,48 @@ export function App() {
       img.src = rawCover;
     } else {
       applyMetadata(rawCover || null);
+    }
+
+    if (
+      !rawCover ||
+      rawCover.startsWith('data:image/svg+xml') ||
+      /(?:i\.ytimg\.com|img\.youtube\.com)/i.test(rawCover)
+    ) {
+      const targetId = currentTrack.id;
+      void resolveOfficialHdArtwork(currentTrack).then((art) => {
+        if (cancelled || !art?.coverUrl) return;
+        setTracks((prev) =>
+          prev.some((t) => t.id === targetId)
+            ? prev.map((t) =>
+                t.id === targetId
+                  ? {
+                      ...t,
+                      coverUrl: art.coverUrl,
+                      album:
+                        t.album && t.album !== 'Global Music Catalog'
+                          ? t.album
+                          : art.album || t.album,
+                    }
+                  : t
+              )
+            : prev
+        );
+        setOnlineTracksMap((prev) => {
+          const existing = prev[targetId];
+          if (!existing) return prev;
+          return {
+            ...prev,
+            [targetId]: {
+              ...existing,
+              coverUrl: art.coverUrl,
+              album:
+                existing.album && existing.album !== 'Global Music Catalog'
+                  ? existing.album
+                  : art.album || existing.album,
+            },
+          };
+        });
+      });
     }
 
     return () => {

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ArtworkImage } from './ArtworkImage';
 import {
   ArrowDownToLine,
   ArrowLeft,
@@ -313,10 +314,12 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
   return (
     <div className="fixed inset-0 z-[35] flex flex-col bg-[#07070a] text-white overflow-y-auto lg:overflow-hidden srn-slide-up srn-gpu">
       <div className="fixed inset-0 pointer-events-none overflow-hidden">
-        <img
+        <ArtworkImage
           src={track.coverUrl}
           alt=""
-          className="w-full h-full object-cover scale-105 opacity-[0.14]"
+          fallbackTitle={track.title}
+          fallbackArtist={track.artist}
+          className="w-full h-full scale-105 opacity-[0.14]"
         />
         <div
           className="absolute inset-0"
@@ -461,14 +464,16 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                     : 'transform 180ms ease-out, opacity 180ms ease-out',
               }}
               title="Swipe artwork to skip • Double-tap to favorite"
-              className="relative aspect-square rounded-3xl overflow-hidden shadow-2xl border border-white/15 cursor-pointer select-none srn-card-interactive touch-pan-y"
+              className="relative aspect-square w-full flex items-center justify-center rounded-3xl overflow-hidden bg-zinc-900 shadow-2xl border border-white/15 cursor-pointer select-none srn-card-interactive touch-pan-y"
             >
-              <img
+              <ArtworkImage
                 src={track.coverUrl}
                 alt={track.title}
+                fallbackTitle={track.title}
+                fallbackArtist={track.artist}
                 draggable={false}
-                className={`w-full h-full object-cover transition-transform duration-700 ease-out ${
-                  isPlaying ? 'scale-100' : 'scale-[0.94]'
+                className={`w-full h-full transition duration-500 ease-out ${
+                  isPlaying ? 'brightness-100' : 'brightness-90'
                 }`}
               />
               {settings.spatialEnabled && (
@@ -845,7 +850,15 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
           >
             <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/10">
               <div className="flex items-center gap-3 min-w-0">
-                <img src={track.coverUrl} alt={track.title} className="w-11 h-11 rounded-xl object-cover" />
+                <div className="w-11 h-11 rounded-xl overflow-hidden shrink-0 bg-zinc-900">
+                  <ArtworkImage
+                    src={track.coverUrl}
+                    alt={track.title}
+                    fallbackTitle={track.title}
+                    fallbackArtist={track.artist}
+                    className="w-full h-full"
+                  />
+                </div>
                 <div className="min-w-0">
                   <div className="text-sm font-bold truncate">{track.title}</div>
                   <div className="text-xs text-white/60 truncate">{track.artist}</div>

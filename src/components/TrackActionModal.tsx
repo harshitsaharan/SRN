@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { Playlist, Track } from '../types/music';
 import { extractPrimaryArtistName } from '../storage/followedArtists';
+import { ArtworkImage } from './ArtworkImage';
 
 interface TrackActionModalProps {
   track: Track | null;
@@ -84,11 +85,15 @@ export const TrackActionModal: React.FC<TrackActionModalProps> = ({
         {/* Track Header */}
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <img
-              src={track.coverUrl}
-              alt={track.title}
-              className="w-12 h-12 rounded-xl object-cover shrink-0 shadow"
-            />
+            <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0 shadow bg-zinc-900">
+              <ArtworkImage
+                src={track.coverUrl}
+                alt={track.title}
+                fallbackTitle={track.title}
+                fallbackArtist={track.artist}
+                className="w-full h-full"
+              />
+            </div>
             <div className="min-w-0">
               <div className="text-sm font-black truncate">{track.title}</div>
               <div className="text-xs text-white/60 truncate">{track.artist}</div>

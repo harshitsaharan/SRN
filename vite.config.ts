@@ -197,12 +197,21 @@ function attachSrnMiddlewares(middlewares: Connect.Server) {
           pvr.title?.simpleText ||
           pvr.title?.runs?.map((r) => r.text || '').join('') ||
           'YouTube Music Track';
-        const artist =
+        const rawArtist =
           pvr.shortBylineText?.runs?.map((r) => r.text || '').join('') ||
           pvr.longBylineText?.runs?.map((r) => r.text || '').join('') ||
           'Artist';
+        const artist = rawArtist.replace(/\s*-\s*Topic$/i, '').trim() || 'Artist';
         const duration = parseDurationText(pvr.lengthText?.simpleText);
         if (duration < 45 || duration > 540) continue;
+        if (/[°•●★☆✦✧]/.test(rawArtist)) continue;
+        if (
+          /\b(?:top\s*\d+|best\s+of|(?:all|full)\s+songs?|full\s+album|jukebox|compilation|non[\s-]?stop|megamix|playlist|\d+\s*(?:hr|hours?|mins?|minutes?)|karaoke|cover\s+version|originally\s+performed\s+by|in\s+the\s+style\s+of|reactions?|reacting\s+to|podcast|interview|concert|8-?bit|emulation|tribute|slowed|reverb|sped\s*up|nightcore|8d\s*audio|bass\s*boost(?:ed)?)\b|\blive\s+(?:at|from|in|on|concert|performance|session|tour|unplugged)\b|[\(\[]\s*[^)\]\n]{0,40}\b(?:live|cover|clean)\b/i.test(
+            title
+          )
+        ) {
+          continue;
+        }
         const thumbs = pvr.thumbnail?.thumbnails || [];
         const rawThumb = thumbs[thumbs.length - 1]?.url || '';
         const normalizedThumb = rawThumb.startsWith('//') ? `https:${rawThumb}` : rawThumb;
@@ -259,7 +268,7 @@ function attachSrnMiddlewares(middlewares: Connect.Server) {
               query: `${q} official audio`,
             }),
           },
-          4500
+          6000
         );
         if (innertubeRes.ok) {
           data = (await innertubeRes.json()) as YtInitialData;
@@ -313,6 +322,7 @@ function attachSrnMiddlewares(middlewares: Connect.Server) {
               v.ownerText?.runs?.map((r) => r.text || '').join('') ||
               'YouTube Music';
             const artist = rawArtist.replace(/\s*-\s*Topic$/i, '').trim() || 'YouTube Music';
+            if (/[°•●★☆✦✧]/.test(rawArtist)) continue;
             const lengthText = v.lengthText?.simpleText;
             if (!lengthText) continue;
 
@@ -322,19 +332,24 @@ function attachSrnMiddlewares(middlewares: Connect.Server) {
                 q
               );
             const wantsChillOrEdit =
-              /\b(?:lofi|lo-?fi|chill|slowed|reverb|nightcore|8d|remix|karaoke|concert)\b/i.test(
+              /\b(?:lofi|lo-?fi|chill|slowed|reverb|nightcore|8d|remix|karaoke|concert|cover|clean|live|unplugged)\b/i.test(
                 q
               );
             if (duration < 45 || (!wantsLongMix && duration > 540)) continue;
             if (
               !wantsLongMix &&
-              /\b(?:top\s*\d+|best\s+of|(?:all|full)\s+songs?|full\s+album|jukebox|compilation|non[\s-]?stop|megamix|playlist|\d+\s*(?:hr|hours?|mins?|minutes?)|karaoke|cover\s+version|reactions?|reacting\s+to|podcast|interview|concert|8-?bit|emulation|tribute)\b|\blive\s+(?:at|from|in|on|concert|performance|session|tour|unplugged)\b|\(live\)|\[live\]/i.test(
+              /\b(?:top\s*\d+|best\s+of|(?:all|full)\s+songs?|full\s+album|jukebox|compilation|non[\s-]?stop|megamix|playlist|\d+\s*(?:hr|hours?|mins?|minutes?)|karaoke|cover\s+version|originally\s+performed\s+by|in\s+the\s+style\s+of|reactions?|reacting\s+to|podcast|interview|concert|8-?bit|emulation|tribute)\b|\blive\s+(?:at|from|in|on|concert|performance|session|tour|unplugged)\b|\(live\)|\[live\]/i.test(
                 title
               )
             ) {
               continue;
             }
-            if (!wantsChillOrEdit && /\b(?:slowed|reverb|nightcore|8d\s*audio)\b/i.test(title)) {
+            if (
+              !wantsChillOrEdit &&
+              /\b(?:slowed|reverb|nightcore|8d\s*audio|bass\s*boost(?:ed)?|sped\s*up)\b|[\(\[]\s*[^)\]\n]{0,40}\b(?:cover|clean|unplugged|reprise)\b/i.test(
+                title
+              )
+            ) {
               continue;
             }
 

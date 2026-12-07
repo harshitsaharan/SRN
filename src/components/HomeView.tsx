@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArtworkImage } from './ArtworkImage';
 import {
   ArrowDownToLine,
   LayoutGrid,
@@ -969,12 +970,10 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         <header className="space-y-3">
           <div className={`relative overflow-hidden rounded-2xl shadow-2xl border border-white/10 p-4 sm:p-5 bg-gradient-to-br ${selectedChart.gradient}`}>
             {chartHeroCover && (
-              <img
+              <ArtworkImage
                 src={chartHeroCover}
                 alt=""
-                aria-hidden="true"
-                referrerPolicy="no-referrer"
-                className="absolute inset-0 h-full w-full object-cover blur-2xl scale-110 opacity-45 pointer-events-none"
+                className="absolute inset-0 h-full w-full blur-2xl scale-110 opacity-45 pointer-events-none"
               />
             )}
             <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/55 to-black/25 pointer-events-none" />
@@ -982,11 +981,10 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
               <div className="flex flex-col sm:flex-row sm:items-end gap-4 min-w-0 flex-1">
                 {chartHeroCover && (
                   <div className="w-36 h-36 sm:w-40 sm:h-40 shrink-0 mx-auto sm:mx-0 overflow-hidden rounded-xl shadow-2xl border border-white/15 bg-zinc-900">
-                    <img
+                    <ArtworkImage
                       src={chartHeroCover}
                       alt={selectedChart.title}
-                      referrerPolicy="no-referrer"
-                      className="h-full w-full object-cover object-center"
+                      className="h-full w-full"
                     />
                   </div>
                 )}
@@ -1036,13 +1034,16 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                 className="flex w-full items-center gap-2.5 rounded-xl p-1.5 pr-2.5 text-left transition hover:bg-white/[0.07]"
               >
                 <span className={`w-5 shrink-0 text-center text-[11px] tabular-nums ${muted}`}>{index + 1}</span>
-                <img
-                  src={track.coverUrl}
-                  alt=""
-                  loading="lazy"
-                  referrerPolicy="no-referrer"
-                  className="h-11 w-11 shrink-0 rounded-lg object-cover"
-                />
+                <div className="h-11 w-11 shrink-0 rounded-lg overflow-hidden bg-zinc-900">
+                  <ArtworkImage
+                    src={track.coverUrl}
+                    alt={track.title}
+                    fallbackTitle={track.title}
+                    fallbackArtist={track.artist}
+                    loading="lazy"
+                    className="h-full w-full"
+                  />
+                </div>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] font-bold">{track.title}</span>
                   <span className={`block truncate text-[11px] ${muted}`}>{track.artist}</span>
@@ -1148,9 +1149,16 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                 >
                   <button
                     onClick={() => onPlayOnlineTrack?.(track, artistTracks, 'artist')}
-                    className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 shadow"
+                    className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 shadow bg-zinc-900"
                   >
-                    <img src={track.coverUrl} alt={track.title} className="w-full h-full object-cover" />
+                    <ArtworkImage
+                      src={track.coverUrl}
+                      alt={track.title}
+                      fallbackTitle={track.title}
+                      fallbackArtist={track.artist}
+                      loading="lazy"
+                      className="w-full h-full"
+                    />
                   </button>
                   <button
                     onClick={() => onPlayOnlineTrack?.(track, artistTracks, 'artist')}
@@ -1340,11 +1348,13 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                             isCurrent ? 'ring-2 ring-[var(--ink-primary)]' : ''
                           }`}
                         >
-                          <img
+                          <ArtworkImage
                             src={t.coverUrl}
                             alt={t.title}
+                            fallbackTitle={t.title}
+                            fallbackArtist={t.artist}
                             loading="lazy"
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                            className="w-full h-full group-hover:scale-105 transition-transform duration-300"
                           />
                           <div className="absolute bottom-2 right-2 w-7 h-7 rounded-full bg-black/65 backdrop-blur-sm flex items-center justify-center shadow">
                             <Play className="w-3 h-3 text-white fill-white ml-0.5" />
@@ -1482,10 +1492,13 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                         isCurrent ? 'ring-2 ring-[var(--ink-primary)]' : ''
                       }`}
                     >
-                      <img
+                      <ArtworkImage
                         src={track.coverUrl}
                         alt={track.title}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        fallbackTitle={track.title}
+                        fallbackArtist={track.artist}
+                        loading="lazy"
+                        className="w-full h-full group-hover:scale-105 transition-transform duration-300"
                       />
                     </div>
                     <div
@@ -1615,8 +1628,15 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                   }
                   className="text-left group active:scale-[0.97] transition-transform"
                 >
-                  <div className="aspect-square rounded-2xl overflow-hidden mb-1.5 shadow">
-                    <img src={t.coverUrl} alt={t.title} className="w-full h-full object-cover" />
+                  <div className="aspect-square rounded-2xl overflow-hidden mb-1.5 shadow bg-zinc-900">
+                    <ArtworkImage
+                      src={t.coverUrl}
+                      alt={t.title}
+                      fallbackTitle={t.title}
+                      fallbackArtist={t.artist}
+                      loading="lazy"
+                      className="w-full h-full"
+                    />
                   </div>
                   <div
                     className={`text-xs font-bold truncate ${
@@ -1653,11 +1673,14 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                         }
                         className="flex items-center gap-3 min-w-0 flex-1 text-left active:scale-[0.98] transition-transform"
                       >
-                        <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 shadow bg-white/10">
-                          <img
+                        <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 shadow bg-zinc-900">
+                          <ArtworkImage
                             src={t.coverUrl}
                             alt={t.title}
-                            className="w-full h-full object-cover"
+                            fallbackTitle={t.title}
+                            fallbackArtist={t.artist}
+                            loading="lazy"
+                            className="w-full h-full"
                           />
                           {isCurrent && (
                             <div className="absolute inset-0 bg-black/50 flex items-end justify-center gap-0.5 pb-2">
@@ -1763,7 +1786,16 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                       }}
                       className="flex min-w-0 flex-1 items-center gap-3 text-left"
                     >
-                      <img src={track.coverUrl} alt="" className="w-11 h-11 rounded-lg object-cover" />
+                      <div className="w-11 h-11 rounded-lg overflow-hidden shrink-0 bg-zinc-900">
+                        <ArtworkImage
+                          src={track.coverUrl}
+                          alt={track.title}
+                          fallbackTitle={track.title}
+                          fallbackArtist={track.artist}
+                          loading="lazy"
+                          className="w-full h-full"
+                        />
+                      </div>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-bold">{track.title}</span>
                         <span className={`block truncate text-xs ${muted}`}>{track.artist}</span>
@@ -1820,14 +1852,17 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                   className="snap-start shrink-0 w-36 sm:w-40 text-left group srn-card-interactive"
                 >
                   <div
-                    className={`relative w-36 h-36 sm:w-40 sm:h-40 rounded-2xl overflow-hidden shadow-xl ${
+                    className={`relative w-36 h-36 sm:w-40 sm:h-40 rounded-2xl overflow-hidden shadow-xl bg-zinc-900 ${
                       isCurrent ? 'ring-2 ring-[var(--ink-primary)]' : ''
                     }`}
                   >
-                    <img
+                    <ArtworkImage
                       src={track.coverUrl}
                       alt={track.title}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      fallbackTitle={track.title}
+                      fallbackArtist={track.artist}
+                      loading="lazy"
+                      className="w-full h-full group-hover:scale-105 transition-transform duration-300"
                     />
                     <div className="absolute bottom-2 right-2 w-7 h-7 rounded-full bg-black/65 backdrop-blur-sm flex items-center justify-center shadow">
                       <Play className="w-3 h-3 text-white fill-white ml-0.5" />

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Track } from '../types/music';
 import { formatTime } from '../utils/lrcParser';
+import { ArtworkImage } from './ArtworkImage';
 
 interface QueuePanelProps {
   tracksById: Record<string, Track>;
@@ -289,11 +290,15 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
                 isLight ? 'bg-black/5 border-black/10' : 'bg-white/10 border-white/15'
               }`}
             >
-              <img
-                src={currentTrack.coverUrl}
-                alt={currentTrack.title}
-                className="w-11 h-11 rounded-xl object-cover shrink-0"
-              />
+              <div className="w-11 h-11 rounded-xl overflow-hidden shrink-0 bg-zinc-900">
+                <ArtworkImage
+                  src={currentTrack.coverUrl}
+                  alt={currentTrack.title}
+                  fallbackTitle={currentTrack.title}
+                  fallbackArtist={currentTrack.artist}
+                  className="w-full h-full"
+                />
+              </div>
               <div className="min-w-0 flex-1">
                 <div
                   className="text-sm font-semibold truncate"
@@ -375,12 +380,15 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
                     <button
                       type="button"
                       onClick={() => onPlayAtIndex(absIdx)}
-                      className="relative w-10 h-10 rounded-lg overflow-hidden shrink-0 group/cover"
+                      className="relative w-10 h-10 rounded-lg overflow-hidden shrink-0 bg-zinc-900 group/cover"
                     >
-                      <img
+                      <ArtworkImage
                         src={track.coverUrl}
                         alt={track.title}
-                        className="w-full h-full object-cover"
+                        fallbackTitle={track.title}
+                        fallbackArtist={track.artist}
+                        loading="lazy"
+                        className="w-full h-full"
                       />
                       <div className="absolute inset-0 bg-black/50 opacity-0 group-hover/cover:opacity-100 flex items-center justify-center transition">
                         <Play className="w-4 h-4 text-white fill-white" />
