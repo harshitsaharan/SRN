@@ -48,10 +48,15 @@ async function fetchBinaryBlob(url: string, formatHint?: string, signal?: AbortS
   if (signal?.aborted) return null;
 
   if (url.startsWith('blob:') || url.startsWith('data:')) {
-    const res = await fetch(url, { signal });
-    if (!res.ok) return null;
-    const blob = await res.blob();
-    return isValidAudioBlob(blob) ? blob : null;
+    // FIX: a revoked/invalid blob URL makes fetch() throw; return null instead of crashing the caller.
+    try {
+      const res = await fetch(url, { signal });
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      return isValidAudioBlob(blob) ? blob : null;
+    } catch {
+      return null;
+    }
   }
 
   // On Android APK / Capacitor native runtime, use CapacitorHttp first to bypass CORS on CDN audio URLs
@@ -213,30 +218,42 @@ export async function saveTrackOfflineInApp(
   }
 
   const { coverUrl, rawLrc, lyrics } = await resolveCoverAndLyrics(track);
-  const offlineObjectUrl = URL.createObjectURL(audioBlob);
   const baseSource = track.sourceLabel
     ? track.sourceLabel.replace(/\s*•\s*Offline$/i, '').trim()
     : 'Saved Offline';
 
-  const offlineTrack: Track = {
-    ...track,
-    ytVideoId: fallbackVideoId,
-    isBuiltIn: false,
-    cachedOffline: true,
-    audioUrl: offlineObjectUrl,
-    coverUrl,
-    rawLrc,
-    lyrics,
-    fileSizeBytes: audioBlob.size,
-    addedAt: track.addedAt || Date.now(),
-    sourceLabel: baseSource === 'Saved Offline' ? 'Saved Offline' : `${baseSource} • Offline`,
-  };
+  // FIX: if saving to IndexedDB fails (storage full / unavailable) return { ok: false }
+  // instead of throwing, and release the object URL so it doesn't leak.
+  let offlineObjectUrl = '';
+  try {
+    offlineObjectUrl = URL.createObjectURL(audioBlob);
 
-  await saveImportedTrack(offlineTrack, audioBlob);
+    const offlineTrack: Track = {
+      ...track,
+      ytVideoId: fallbackVideoId,
+      isBuiltIn: false,
+      cachedOffline: true,
+      audioUrl: offlineObjectUrl,
+      coverUrl,
+      rawLrc,
+      lyrics,
+      fileSizeBytes: audioBlob.size,
+      addedAt: track.addedAt || Date.now(),
+      sourceLabel: baseSource === 'Saved Offline' ? 'Saved Offline' : `${baseSource} • Offline`,
+    };
 
-  return {
-    ok: true,
-    track: offlineTrack,
-    message: `Saved "${track.title}" offline in app`,
-  };
+    await saveImportedTrack(offlineTrack, audioBlob);
+
+    return {
+      ok: true,
+      track: offlineTrack,
+      message: `Saved "${track.title}" offline in app`,
+    };
+  } catch {
+    if (offlineObjectUrl) URL.revokeObjectURL(offlineObjectUrl);
+    return {
+      ok: false,
+      message: `Could not save "${track.title}" offline — storage full or unavailable`,
+    };
+  }
 }
