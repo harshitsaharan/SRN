@@ -122,7 +122,8 @@ export const DEFAULT_VIBE_WEIGHTS: Readonly<VibeWeights> = {
 const AI_AND_FAKE_PATTERNS: RegExp[] = [
   /\b(ai\s*(song|songs|music|cover|covers|version|remix|generated|voice|clone|cloning|track|tracks|vocal|vocals|rap|beat|beats)|made\s*with\s*ai|by\s*ai|using\s*ai)\b/i,
   /\b(suno(\s*ai)?|udio(\s*ai)?|elevenlabs|rvc|jukebox\s*ai|mubert|soundraw|boomy)\b/i,
-  /\b(type\s*beat|free\s*beat|free\s*for\s*profit|beat\s*tape|boom\s*bap\s*beat|hip[\s-]?hop\s*beat|rap\s*beat|freestyle\s*beat|underground\s+hip[\s-]?hop|karaoke|instrumental\s*cover|instrumental\s*version|cover\s*version|acoustic\s*cover|piano\s*cover|guitar\s*cover|originally\s+performed\s+by|in\s+the\s+style\s+of|tribute\s*to|made\s+popular\s+by|party\s*tyme)\b|[\(\[]\s*[^)\]\n]{0,40}\b(?:cover|clean)\b/i,
+  /\b(type\s*beat|free\s*beat|free\s*for\s*profit|beat\s*tape|boom\s*bap\s*beat|hip[\s-]?hop\s*beat|rap\s*beat|trap\s*beat|drill\s*beat|freestyle\s*beat|underground\s+hip[\s-]?hop|(?:rap|hip[\s-]?hop|trap|drill|boom[\s-]?bap|lo[\s-]?fi|freestyle)\s+instrumental|instrumental\s*(?:beat|beats|cover|version|track)|prod\.?\s*by|karaoke|cover\s*version|acoustic\s*cover|piano\s*cover|guitar\s*cover|originally\s+performed\s+by|in\s+the\s+style\s+of|tribute\s*to|made\s+popular\s+by|party\s*tyme)\b|[\(\[]\s*[^)\]\n]{0,45}\b(?:cover|clean|instrumental)\b/i,
+  /\b(nursery\s*rhymes?|abc\s*song|for\s*kids|kids\s*songs?|songs?\s*for\s*(?:kids|children|toddlers|babies)|children'?s\s*(?:song|music|rhymes?)|phonics\s*song|baby\s*shark|wheels\s*on\s*the\s*bus|twinkle\s*twinkle|johny\s*johny|old\s*macdonald|toddler\s*songs?|preschool\s*songs?|kindergarten\s*songs?|lullaby\s*for\s*babies)\b/i,
   /\b(compilation|megamix|nonstop|non-stop|best\s*of|top\s*100|top\s*50|1\s*hour|2\s*hour|3\s*hour|hour\s*loop|gaming\s*(hip[\s-]?hop|music|mix)|hip[\s-]?hop\s*exercise)\b/i,
   /\b(slowed\s*\+\s*reverb|sped\s*up|nightcore|8d\s*audio|bass\s*boost(?:ed)?)\b/i,
   /\b(sonubanga|your\s*fake\s*friends)\b/i,
@@ -137,6 +138,9 @@ const AI_ARTIST_NAME_PATTERNS: RegExp[] = [
   /^ai\s+[-–—:|]/i,
   /[-–—:|]\s*ai$/i,
   /\b(infraction(\s*music)?|331\s*music|alec\s*koff|audio\s*jungle|epidemic\s*sound|bensound|kevin\s*macleod|no\s*copyright\s*sounds?|copyright[\s-]*free|royalty[\s-]*free|stock\s*music|production\s*music|background\s*music\s*library)\b/i,
+  /\b(ticklecake|cocomelon|pinkfong|super\s*simple\s*songs|little\s*baby\s*bum|chuchu\s*tv|chu\s*chu\s*tv|dave\s*and\s*ava|kids\s*tv)\b/i,
+  /^(?!.*\b(?:chill|lo[\s-]?fi|lofi)\b).*\b(?:beats|beatz)\b$/i,
+  /\bbeats?\s*(?:by|prod\.?)\b|\bprod\.?\s*by\b|^\s*prod\.\s/i,
 ];
 
 const STOCK_ALBUM_PATTERNS: RegExp[] = [
@@ -304,8 +308,12 @@ export function readOptionalTrackMeta(track: Track): TrackAudioSignalMeta {
     typeof track.genre === 'string' ? track.genre : '',
     typeof rec.subgenre === 'string' ? rec.subgenre : '',
   ];
+  const westernContradiction = hasWesternLanguageContradiction(track);
   for (const g of rawGenres) {
     const clean = g.trim().toLowerCase();
+    if (westernContradiction && INDIC_GENRE_OR_LANG_RX.test(clean)) {
+      continue;
+    }
     if (
       !clean ||
       [
@@ -341,7 +349,6 @@ export function readOptionalTrackMeta(track: Track): TrackAudioSignalMeta {
   const instrumentalnessValue = clampUnit(rec.instrumentalness);
   const valenceValue = clampUnit(rec.valence);
   const speechinessValue = clampUnit(rec.speechiness);
-
   const bpmRaw = rec.bpm ?? rec.tempo;
   const bpmValue =
     typeof bpmRaw === 'number' && Number.isFinite(bpmRaw) && bpmRaw > 30 && bpmRaw < 260
@@ -384,6 +391,7 @@ export function inferTrackVibe(track?: Track | null): VibeBucket {
 
   if (DEVOTIONAL_SUFI_RX.test(text)) return 'devotional_sufi';
   if (SAD_EMOTIONAL_RX.test(text)) return 'sad';
+  if (HIPHOP_URBAN_RX.test(genreText)) return 'hiphop_urban';
   if (ROMANTIC_RX.test(text)) return 'romantic';
   if (CHILL_LOFI_RX.test(text)) return 'chill_lofi';
   if (HIPHOP_URBAN_RX.test(text)) return 'hiphop_urban';
@@ -875,7 +883,7 @@ export function inferLanguageCode(text?: string): string {
   if (/\b(kannada|sandalwood)\b/.test(lower)) return 'kn';
   if (/\b(malayalam|mollywood)\b/.test(lower)) return 'ml';
   if (/\bbengali\b/.test(lower)) return 'bn';
-  if (/\bharyanvi\b/.test(lower)) return 'bgc';
+  if (/\b(haryanvi|rohtakiya|chhaniwala|nyoliwala|deshwal|ragni)\b/.test(lower)) return 'bgc';
   if (/\bbhojpuri\b/.test(lower)) return 'bho';
   if (/\bmarathi\b/.test(lower)) return 'mr';
   if (/\bgujarati\b/.test(lower)) return 'gu';
@@ -894,13 +902,71 @@ export function inferLanguageCode(text?: string): string {
   return 'en';
 }
 
+const WESTERN_ENGLISH_ARTIST_RX =
+  /\b(kanye\s*west|xxxtentacion|travis\s*scott|drake|eminem|kendrick\s*lamar|j\.?\s*cole|lil\s+(?:peep|wayne|uzi|baby|durk|yachty)|juice\s*wrld|post\s*malone|playboi\s*carti|future|metro\s*boomin|21\s*savage|snoop\s*dogg|2pac|tupac|notorious\s*b\.?i\.?g|nicki\s*minaj|cardi\s*b|tyler,?\s*the\s*creator|frank\s*ocean|a\$ap\s*rocky|asap\s*rocky|taylor\s*swift|the\s*weeknd|justin\s*bieber|ariana\s*grande|billie\s*eilish|dua\s*lipa|ed\s*sheeran|coldplay|imagine\s*dragons|bruno\s*mars|sza|doja\s*cat|olivia\s*rodrigo|daft\s*punk|tame\s*impala|mgmt|disclosure|kaytranada|foster\s*the\s*people|eazy-?e|dr\.?\s*dre|warren\s*g|50\s*cent|pop\s*smoke|kid\s*cudi|mac\s*miller|migos|offset|quavo|young\s*thug|gunna|rod\s*wave|polo\s*g|nba\s*youngboy)\b/i;
+
+const WESTERN_SUBGENRE_MARKER_RX =
+  /\b(west\s*coast\s*hip[\s-]?hop|east\s*coast\s*hip[\s-]?hop|gangsta\s*rap|g[\s-]?funk|country|bluegrass|americana|grunge|heavy\s*metal|synth[\s-]?pop)\b/i;
+
+export const INDIC_GENRE_OR_LANG_RX =
+  /\b(hindi|bollywood|filmi|punjabi|bhangra|haryanvi|bhojpuri|tamil|telugu|kannada|malayalam|bengali|marathi|gujarati|rajasthani|urdu|desi)\b/i;
+
+function detectNonLatinScriptCode(text: string): string | null {
+  if (/[\u0900-\u097F]/.test(text)) return 'hi';
+  if (/[\u0A00-\u0A7F]/.test(text)) return 'pa';
+  if (/[\u0600-\u06FF]/.test(text)) return 'ur';
+  if (/[\u0B80-\u0BFF]/.test(text)) return 'ta';
+  if (/[\u0C00-\u0C7F]/.test(text)) return 'te';
+  if (/[\u0C80-\u0CFF]/.test(text)) return 'kn';
+  if (/[\u0D00-\u0D7F]/.test(text)) return 'ml';
+  if (/[\u0980-\u09FF]/.test(text)) return 'bn';
+  if (/[\u4E00-\u9FFF]/.test(text)) return 'zh';
+  if (/[\u3040-\u30FF]/.test(text)) return 'ja';
+  if (/[\uAC00-\uD7AF]/.test(text)) return 'ko';
+  return null;
+}
+
+export function hasWesternLanguageContradiction(track?: Track | null): boolean {
+  if (!track) return false;
+  const titleAlbum = `${track.title ?? ''} ${track.album ?? ''}`;
+  if (detectNonLatinScriptCode(`${titleAlbum} ${track.artist ?? ''}`)) return false;
+  const titleLang = inferLanguageCode(titleAlbum);
+  if (titleLang !== 'en' && titleLang !== 'unknown') return false;
+
+  const genreText = `${track.genre ?? ''} ${(track.genres ?? []).join(' ')}`;
+  const hasWesternEvidence =
+    WESTERN_ENGLISH_ARTIST_RX.test(track.artist ?? '') ||
+    WESTERN_SUBGENRE_MARKER_RX.test(genreText);
+  if (!hasWesternEvidence) return false;
+
+  const rawLang = (track.language ?? '').trim().toLowerCase();
+  const parsedLang = rawLang ? inferLanguageCode(rawLang) : 'unknown';
+  const hasPoisonedIndicLang = parsedLang !== 'en' && parsedLang !== 'unknown';
+  const hasPoisonedIndicGenre = INDIC_GENRE_OR_LANG_RX.test(genreText);
+  return hasPoisonedIndicLang || hasPoisonedIndicGenre;
+}
+
 function getTrackLanguage(track: Track): string {
-  // Detect unmistakable Hinglish/Punjabi track titles even when providers tag them "english"
-  const titleLang = inferLanguageCode(
+  const scriptLang = detectNonLatinScriptCode(
+    `${track.title ?? ''} ${track.artist ?? ''} ${track.album ?? ''}`
+  );
+  if (scriptLang) return scriptLang;
+
+  // Detect unmistakable Hinglish/Punjabi track titles/artists even when providers tag them "english"
+  const titleAlbumLang = inferLanguageCode(
     `${track.title ?? ''} ${track.album ?? ''}`
   );
-  if (titleLang !== 'en' && titleLang !== 'unknown') {
-    return titleLang;
+  if (titleAlbumLang !== 'en' && titleAlbumLang !== 'unknown') {
+    return titleAlbumLang;
+  }
+
+  const artistLang = inferLanguageCode(track.artist ?? '');
+  if (artistLang !== 'en' && artistLang !== 'unknown') {
+    return artistLang;
+  }
+
+  if (hasWesternLanguageContradiction(track)) {
+    return 'en';
   }
 
   const meta = readOptionalTrackMeta(track);
@@ -1093,7 +1159,13 @@ export function isMusicallyCoherent(
   if (strictRelevance) {
     return evaluation.accepted;
   }
-  return evaluation.similarity >= 0.4 && !evaluation.rejectionReason?.startsWith('vibe_clash') && !evaluation.rejectionReason?.startsWith('audio_feature_clash');
+  return (
+    evaluation.tier !== 'unknown' &&
+    evaluation.similarity >= 0.4 &&
+    !evaluation.rejectionReason?.startsWith('vibe_clash') &&
+    !evaluation.rejectionReason?.startsWith('audio_feature_clash') &&
+    !evaluation.rejectionReason?.startsWith('language_mismatch')
+  );
 }
 
 export function scoreUniversalCandidate(
@@ -1129,6 +1201,7 @@ export function scoreUniversalCandidate(
       ctx.artistKnowledge
     );
     const similarity = evaluation.tier === 'unknown' ? 0.35 : evaluation.similarity;
+
     // Primary driver: Auto Queue leans slightly closer on direct similarity; Song Radio blends musical discovery
     score += similarity * (isRadioMode ? 76 : 90);
 
@@ -1242,21 +1315,19 @@ function formatRecommendationExplanation(
 ): string {
   const mode = ctx.recommendationMode ?? 'auto_queue';
   const tags: string[] = [];
+
   if (evaluation.matchedCharacteristics.includes('subgenre')) {
     const sg = candProfile.subgenres.value?.[0];
     tags.push(sg ? `Similar subgenre (${sg})` : 'Similar subgenre');
   } else if (evaluation.matchedCharacteristics.includes('style')) {
     tags.push('Similar musical style');
   }
-
   if (evaluation.audioMatchCount >= 2) {
     tags.push('Similar audio characteristics');
   }
-
   if (evaluation.matchedCharacteristics.some((c) => c.startsWith('mood:'))) {
     tags.push('Similar mood');
   }
-
   if (evaluation.matchedCharacteristics.includes('era') && candProfile.era.value) {
     tags.push(`Same musical era (${candProfile.era.value})`);
   }
@@ -1299,6 +1370,7 @@ export function learnArtistKnowledgeFromTracks(
     if (!tr || isAiOrJunkTrack(tr)) continue;
     const key = normalizeArtistKey(tr.artist ?? '');
     if (!key) continue;
+
     const profile = buildSongProfile(tr, existing[key]);
     const prev = updated.get(key) ?? existing[key];
     const genreSet = new Set<string>([
@@ -1313,8 +1385,8 @@ export function learnArtistKnowledgeFromTracks(
       ...(prev?.relatedArtists ?? []),
       ...profile.featuredArtists,
     ]);
-    const nextSamples = (prev?.sampleCount ?? 0) + 1;
 
+    const nextSamples = (prev?.sampleCount ?? 0) + 1;
     updated.set(key, {
       artistKey: key,
       displayName: prev?.displayName || tr.artist,
@@ -1342,6 +1414,7 @@ export function rankUniversalRecommendations(ctx: UniversalRankingContext): Trac
   const seedProfile = seed
     ? buildSongProfile(seed, seedArtistKey ? ctx.artistKnowledge?.[seedArtistKey] : undefined)
     : null;
+
   const seenIds = new Set<string>();
   const acceptedCanonicalTracks: Track[] = [];
   const seenCanonicalKeys = new Set<string>();
@@ -1369,7 +1442,6 @@ export function rankUniversalRecommendations(ctx: UniversalRankingContext): Trac
     const alreadyPlayed =
       Boolean(ctx.sessionPlayedIds?.has(item.id)) ||
       Boolean(titleKey && ctx.sessionPlayedTitles?.has(titleKey));
-
     if (alreadyPlayed) {
       if (seed) {
         pushRecommendationDiagnostic({
@@ -1437,7 +1509,14 @@ export function rankUniversalRecommendations(ctx: UniversalRankingContext): Trac
       });
 
       if (!accepted) {
-        if (!ctx.strictRelevance && !anchorClash && !reason?.startsWith('vibe_clash') && !reason?.startsWith('audio_feature_clash')) {
+        if (
+          !ctx.strictRelevance &&
+          !anchorClash &&
+          !reason?.startsWith('vibe_clash') &&
+          !reason?.startsWith('audio_feature_clash') &&
+          !reason?.startsWith('language_mismatch') &&
+          !reason?.startsWith('unknown_similarity')
+        ) {
           fallbackPool.push(item);
         }
         continue;
