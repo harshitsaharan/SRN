@@ -79,7 +79,7 @@ function splitArtistTokens(artistName?: string): string[] {
   if (!artistName) return [];
   const rawParts = artistName
     .split(/[,&|•/]|\b(?:feat\.?|ft\.?|featuring|with|and|x)\b/i)
-    .map((p) => normalizeMatchToken(p.replace(/\b(?:official|vevo|music|topic)\b/gi, ' ')))
+    .map((p) => normalizeMatchToken(p.replace(/\b(?:official|vevo|music|topic|media|channel|tv|records)\b/gi, ' ')))
     .filter((p) => p.length >= 2);
   const whole = normalizeMatchToken(artistName);
   if (whole.length >= 2 && !rawParts.includes(whole)) {

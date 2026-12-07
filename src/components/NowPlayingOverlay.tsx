@@ -353,7 +353,9 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             {flowActive ? 'SRN Flow Radio' : 'Playing From'}
           </div>
           <div className="text-xs font-bold truncate max-w-[180px] sm:max-w-[260px]">
-            {track.album || 'SRN Studio'}
+            {track.album && track.album !== 'Global Music Catalog'
+              ? track.album
+              : track.artist || 'SRN Studio'}
           </div>
         </div>
 

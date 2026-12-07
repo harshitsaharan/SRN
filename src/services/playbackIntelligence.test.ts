@@ -1016,6 +1016,10 @@ test('extractCleanSongTitle extracts only clean song names from messy multi-pipe
     'Boyz-n-the-Hood'
   );
   assert.equal(
+    extractCleanSongTitle('Drake | One Dance | Lyrics', 'Drake Media'),
+    'One Dance'
+  );
+  assert.equal(
     extractCleanSongTitle(
       'Russian Bandana (3D AUDIO) - Dhanda Nyoliwala | Haryanvi Song',
       '3D Music'

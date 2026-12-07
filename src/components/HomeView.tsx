@@ -973,6 +973,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
               <ArtworkImage
                 src={chartHeroCover}
                 alt=""
+                fitWideCover={false}
                 className="absolute inset-0 h-full w-full blur-2xl scale-110 opacity-45 pointer-events-none"
               />
             )}
