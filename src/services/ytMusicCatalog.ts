@@ -3162,7 +3162,9 @@ export async function fetchSmartShuffleRecommendations(
         smartSeedTitle: seedTrack.title,
         recommendationOrigin: isYtRadio ? 'yt_radio' : candidate.recommendationOrigin,
         smartReason: isYtRadio ? 'Related track radio' : undefined,
-        sourceLabel: `${vibeLabel} • Based on current track`,
+        sourceLabel: isYtRadio
+          ? 'YouTube Music Radio'
+          : `${vibeLabel} • Based on current track`,
       });
     }
 
@@ -3281,17 +3283,19 @@ export async function fetchSmartShuffleRecommendations(
       : Promise.resolve([] as Track[]),
   ]);
   if (signal?.aborted) return [];
-  const resolvedYtId =
-    seedTrack.ytVideoId ||
-    seedYtLookup.find((t) => Boolean(t.ytVideoId))?.ytVideoId ||
-    undefined;
-
   const matchedSeedTrack = exactSeedSearch.tracks.find(
     (t) =>
       !isLowQualityVariant(t, seedTitleLower) &&
       !isCompilationOrJunkVideo(t.title, t.duration, t.artist, seedTrack.title) &&
       isCredibleSeedMatch(t, cleanTitleQuery, seedArtistKey)
   );
+  const matchedYtSeed = seedYtLookup.find(
+    (t) =>
+      Boolean(t.ytVideoId) &&
+      !isLowQualityVariant(t, seedTitleLower) &&
+      isCredibleSeedMatch(t, cleanTitleQuery, seedArtistKey)
+  );
+  const resolvedYtId = seedTrack.ytVideoId || matchedYtSeed?.ytVideoId || undefined;
   const matchedArtist = matchedSeedTrack ? splitArtistCredits(matchedSeedTrack.artist)[0] : '';
   const artistCtx =
     artistCtxInitial && (artistCtxInitial.playlists.length > 0 || artistCtxInitial.topSongs.length > 0)

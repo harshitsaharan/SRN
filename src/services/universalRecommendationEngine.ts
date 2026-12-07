@@ -872,13 +872,21 @@ export function hasStrongMusicalEvidence(
   const seedArtistKey = normalizeArtistKey(seed.artist ?? '');
   const candidateArtistKey = normalizeArtistKey(candidate.artist ?? '');
   const sameArtist = Boolean(seedArtistKey && seedArtistKey === candidateArtistKey);
-  const knownClash = /(?:vibe_clash|audio_feature_clash|genre_clash|language_mismatch)/i.test(
+  const providerRadio =
+    candidate.recommendationOrigin === 'yt_radio' ||
+    candidate.smartReason === 'Related track radio' ||
+    candidate.sourceLabel === 'YouTube Music Radio';
+  // Language detection from titles is frequently wrong (especially for rap,
+  // remixes, and transliterated songs). A provider radio result should only be
+  // blocked by a direct musical conflict, not a language classifier guess.
+  const knownClash = /(?:vibe_clash|audio_feature_clash|genre_clash)/i.test(
     evaluation.rejectionReason ?? ''
   );
 
-  // Catalog radio can return same-artist tracks before audio features are available.
-  // Keep one as a sparse-metadata fallback unless known signals explicitly clash.
-  if (sameArtist && !knownClash) return true;
+  // The provider's own song-radio graph is already a relevance signal. Do not
+  // discard it just because a third-party audio-feature lookup is sparse.
+  // Explicit incompatibilities still win; queue ranking handles artist variety.
+  if ((providerRadio || sameArtist) && !knownClash) return true;
   if (!evaluation.accepted) return false;
 
   if (evaluation.audioMatchCount >= 2 && evaluation.similarity >= 0.62) return true;
