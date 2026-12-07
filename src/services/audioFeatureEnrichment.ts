@@ -224,7 +224,7 @@ async function lookupReccoBeatsId(
       trackTitle?: string;
       artists?: { name?: string }[];
     }[];
-  }>(`${searchBase}/v1/track/search?searchText=${encodeURIComponent(cleanTitle)}&size=15`, 4800);
+  }>(`${searchBase}/v1/track/search?searchText=${encodeURIComponent(cleanTitle)}&size=15`, 2600);
 
   const items = Array.isArray(data?.content) ? data.content : [];
   if (items.length === 0) return null;
@@ -367,13 +367,10 @@ export async function enrichTracksWithAudioFeatures(
         const needGenre =
           existingGenres.length === 0 ||
           existingGenres.every((g) => /^(soundtrack|film|bollywood|pop)$/.test(g));
-        let [reccoId, itunesGenres] = await Promise.all([
+        const [reccoId, itunesGenres] = await Promise.all([
           lookupReccoBeatsId(entry.cleanTitle, entry.primaryArtist),
           needGenre ? lookupItunesGenres(entry.cleanTitle, entry.primaryArtist) : Promise.resolve([] as string[]),
         ]);
-        if (!reccoId && maxLookups <= 2 && !signal?.aborted) {
-          reccoId = await lookupReccoBeatsId(entry.cleanTitle, entry.primaryArtist);
-        }
         return { ...entry, reccoId, itunesGenres };
       })
     );

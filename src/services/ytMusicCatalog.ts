@@ -1205,11 +1205,11 @@ async function searchGlobalMusicProviders(
   signal?: AbortSignal
 ): Promise<Track[]> {
   if (signal?.aborted) return [];
-  const piped = await searchPipedCatalog(cleanQuery, limit, signal);
-  if (piped.length > 0) return piped;
-  if (signal?.aborted) return [];
   const nativeYt = await searchNativeOrProxyYt(cleanQuery, limit, signal);
   if (nativeYt.length > 0) return nativeYt;
+  if (signal?.aborted) return [];
+  const piped = await searchPipedCatalog(cleanQuery, limit, signal);
+  if (piped.length > 0) return piped;
   if (signal?.aborted) return [];
   return searchInvidiousCatalog(cleanQuery, limit, signal);
 }
@@ -1670,6 +1670,9 @@ function scoreTrackRelevance(track: Track, queryLower: string): number {
   }
   if (isCompilationOrJunkVideo(track.title, track.duration, track.artist, queryLower)) {
     score -= 200;
+  }
+  if (/[°•●★☆✦✧]/.test(track.artist)) {
+    score -= 48;
   }
   if (track.sourceLabel === 'Official Global Catalog') {
     score += 32;
@@ -2660,10 +2663,11 @@ export async function fetchYtNextMix(
           pvr.title?.simpleText ||
           pvr.title?.runs?.map((r: { text?: string }) => r.text || '').join('') ||
           'YouTube Music Track';
-        const artist =
+        const rawArtist =
           pvr.shortBylineText?.runs?.map((r: { text?: string }) => r.text || '').join('') ||
           pvr.longBylineText?.runs?.map((r: { text?: string }) => r.text || '').join('') ||
           'Artist';
+        const artist = cleanYoutubeChannelName(rawArtist) || rawArtist || 'Artist';
         const dur = parseDurationText(pvr.lengthText?.simpleText);
         if (dur < 45 || dur > 540) continue;
         const thumbs = pvr.thumbnail?.thumbnails || [];
@@ -2735,9 +2739,10 @@ export async function fetchSmartShuffleRecommendations(
   const seedTrack = enrichedSeed ?? rawSeedTrack;
   const artistCredits = splitArtistCredits(seedTrack.artist);
   const rawPrimaryArtist = artistCredits[0] || seedTrack.artist.trim();
-  const isSpamChannelArtist = /\b(lyrical|lyrics|status|bgm|world|collection|t-?series|zeemusic|tips)\b/i.test(
-    rawPrimaryArtist
-  );
+  const isSpamChannelArtist =
+    /\b(lyrical|lyrics|status|bgm|world|collection|t-?series|zeemusic|tips|elevator|topic)\b/i.test(
+      rawPrimaryArtist
+    ) || /[°•●★☆✦✧]/.test(rawPrimaryArtist);
   const dashSplitTitle = seedTrack.title.split(/\s[-–—|]\s/);
   const extractedArtistFromTitle =
     isSpamChannelArtist && dashSplitTitle.length >= 2
@@ -2822,7 +2827,7 @@ export async function fetchSmartShuffleRecommendations(
       const candGenres =
         candidate.genres && candidate.genres.length > 0
           ? candidate.genres
-          : candLang
+          : candLang && candLang.toLowerCase() !== 'english'
             ? [candLang.charAt(0).toUpperCase() + candLang.slice(1)]
             : undefined;
       const candMoods =
@@ -2845,9 +2850,12 @@ export async function fetchSmartShuffleRecommendations(
 
     const enrichedCandidates =
       unique.length > 0
-        ? await enrichTracksWithAudioFeatures(unique.slice(0, Math.min(8, unique.length)), 4, signal).catch(
-            () => unique
-          )
+        ? await Promise.race([
+            enrichTracksWithAudioFeatures(unique.slice(0, Math.min(8, unique.length)), 4, signal).catch(
+              () => unique
+            ),
+            new Promise<Track[]>((resolve) => setTimeout(() => resolve(unique), 2500)),
+          ])
         : unique;
     const remainder = unique.slice(enrichedCandidates.length);
     const rankingPool = [...enrichedCandidates, ...remainder];

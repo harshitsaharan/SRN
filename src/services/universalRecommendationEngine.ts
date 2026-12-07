@@ -112,7 +112,11 @@ const AI_AND_FAKE_PATTERNS: RegExp[] = [
   /\b(type\s*beat|free\s*beat|free\s*for\s*profit|beat\s*tape|boom\s*bap\s*beat|hip[\s-]?hop\s*beat|rap\s*beat|freestyle\s*beat|underground\s+hip[\s-]?hop|karaoke|instrumental\s*cover|tribute\s*to|made\s+popular\s+by|party\s*tyme)\b/i,
   /\b(compilation|megamix|nonstop|non-stop|best\s*of|top\s*100|top\s*50|1\s*hour|2\s*hour|3\s*hour|hour\s*loop|gaming\s*(hip[\s-]?hop|music|mix)|hip[\s-]?hop\s*exercise)\b/i,
   /\b(slowed\s*\+\s*reverb|sped\s*up|8d\s*audio|nightcore)\b/i,
-  /\b(sonubanga|your\s*fake\s*friends|global\s*music\s*catalog)\b/i,
+  /\b(sonubanga|your\s*fake\s*friends)\b/i,
+];
+
+const AI_TITLE_OR_ARTIST_PATTERNS: RegExp[] = [
+  /\bglobal\s*music\s*catalog\b/i,
 ];
 
 const AI_ARTIST_NAME_PATTERNS: RegExp[] = [
@@ -236,6 +240,10 @@ export function readOptionalTrackMeta(track: Track): TrackAudioSignalMeta {
         'youtube music radio',
         'jiosaavn',
         'album',
+        'music',
+        'single',
+        'song',
+        'general',
         'unknown',
       ].includes(clean)
     ) {
@@ -589,10 +597,17 @@ export function evaluateMusicalMatch(
     };
   }
 
-  // When metadata-only (0 audio features), keep similarity bounded strictly by verified overlap so
-  // real audio-feature matches rank above keyword-only title hits
+  // When metadata-only (0 audio features and no verified yt_radio graph), bound similarity by verified evidence
+  // so bare zero-genre title keyword matches cannot outrank verified yt_radio or audio-matched tracks
   const rawSim = weightedScore / weightSum;
-  const similarity = audioMatchCount === 0 ? Math.min(0.84, rawSim * 0.88) : rawSim;
+  const similarity =
+    audioMatchCount === 0 && candidate.recommendationOrigin !== 'yt_radio'
+      ? candMeta.genres.size === 0
+        ? Math.min(0.56, rawSim * 0.65)
+        : Math.min(0.68, rawSim * 0.78)
+      : audioMatchCount === 0
+        ? Math.min(0.84, rawSim * 0.92)
+        : rawSim;
   if (isClashingVibePair(seedVibe, candVibe)) {
     const penalized = Math.max(0, similarity - 0.45);
     return {
@@ -713,6 +728,11 @@ export function inferLanguageCode(text?: string): string {
   if (/[\u0900-\u097F]/.test(safe)) return 'hi';
   if (/[\u0A00-\u0A7F]/.test(safe)) return 'pa';
   if (/[\u0600-\u06FF]/.test(safe)) return 'ur';
+  if (/[\u0B80-\u0BFF]/.test(safe)) return 'ta';
+  if (/[\u0C00-\u0C7F]/.test(safe)) return 'te';
+  if (/[\u0C80-\u0CFF]/.test(safe)) return 'kn';
+  if (/[\u0D00-\u0D7F]/.test(safe)) return 'ml';
+  if (/[\u0980-\u09FF]/.test(safe)) return 'bn';
   if (/[\u4E00-\u9FFF]/.test(safe)) return 'zh';
   if (/[\u3040-\u30FF]/.test(safe)) return 'ja';
   if (/[\uAC00-\uD7AF]/.test(safe)) return 'ko';
@@ -732,6 +752,27 @@ export function inferLanguageCode(text?: string): string {
   ) {
     return 'hi';
   }
+  if (/\b(tamil|kollywood)\b/.test(lower)) return 'ta';
+  if (/\b(telugu|tollywood)\b/.test(lower)) return 'te';
+  if (/\b(kannada|sandalwood)\b/.test(lower)) return 'kn';
+  if (/\b(malayalam|mollywood)\b/.test(lower)) return 'ml';
+  if (/\bbengali\b/.test(lower)) return 'bn';
+  if (/\bharyanvi\b/.test(lower)) return 'bgc';
+  if (/\bbhojpuri\b/.test(lower)) return 'bho';
+  if (/\bmarathi\b/.test(lower)) return 'mr';
+  if (/\bgujarati\b/.test(lower)) return 'gu';
+  if (/\brajasthani\b/.test(lower)) return 'raj';
+  if (/\burdu\b/.test(lower)) return 'ur';
+  if (
+    /\b(spanish|espanol|español|reggaeton|latin|el\s+chico|de\s+la|aventuras|canción|corazón)\b|[áéíóúñü¿¡]/i.test(
+      lower
+    )
+  ) {
+    return 'es';
+  }
+  if (/\b(french|français)\b/.test(lower)) return 'fr';
+  if (/\b(portuguese|português|funk\s+brasileiro|phonk\s+brasileiro)\b/.test(lower)) return 'pt';
+  if (/\barabic\b/.test(lower)) return 'ar';
   return 'en';
 }
 
@@ -765,6 +806,11 @@ export function isAiOrJunkTrack(track?: Track | null): boolean {
     return true;
   }
   if (AI_ARTIST_NAME_PATTERNS.some((rx) => rx.test(artist))) {
+    return true;
+  }
+
+  const titleAndArtist = `${title} ${artist}`;
+  if (AI_TITLE_OR_ARTIST_PATTERNS.some((rx) => rx.test(titleAndArtist))) {
     return true;
   }
 
@@ -958,6 +1004,10 @@ export function scoreUniversalCandidate(
       } else if (similarity >= 0.62) {
         score += 4;
       }
+    }
+
+    if (candidate.recommendationOrigin === 'yt_radio') {
+      score += 14;
     }
 
     if (ctx.strictRelevance && !isMusicallyCoherent(seed, candidate, true)) {

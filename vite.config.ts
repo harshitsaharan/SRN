@@ -236,25 +236,59 @@ function attachSrnMiddlewares(middlewares: Connect.Server) {
         return;
       }
 
-      const ytUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
-        `${q} official audio`
-      )}`;
-      const upstream = await fetchWithTimeout(ytUrl, {
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-          'Accept-Language': 'en-US,en;q=0.9',
-        },
-      });
-      if (!upstream.ok) {
-        res.statusCode = upstream.status;
-        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.end(JSON.stringify({ items: [], error: `Upstream HTTP ${upstream.status}` }));
-        return;
+      let data: YtInitialData | null = null;
+      try {
+        const innertubeRes = await fetchWithTimeout(
+          'https://www.youtube.com/youtubei/v1/search?prettyPrint=false',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+            },
+            body: JSON.stringify({
+              context: {
+                client: {
+                  clientName: 'WEB',
+                  clientVersion: '2.20250227.01.00',
+                  hl: 'en',
+                  gl: 'US',
+                },
+              },
+              query: `${q} official audio`,
+            }),
+          },
+          4500
+        );
+        if (innertubeRes.ok) {
+          data = (await innertubeRes.json()) as YtInitialData;
+        }
+      } catch {
+        data = null;
       }
 
-      const html = await upstream.text();
-      const data = extractYtInitialDataJson(html);
+      if (!data) {
+        const ytUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
+          `${q} official audio`
+        )}`;
+        const upstream = await fetchWithTimeout(ytUrl, {
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+            'Accept-Language': 'en-US,en;q=0.9',
+          },
+        });
+        if (!upstream.ok) {
+          res.statusCode = upstream.status;
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.end(JSON.stringify({ items: [], error: `Upstream HTTP ${upstream.status}` }));
+          return;
+        }
+
+        const html = await upstream.text();
+        data = extractYtInitialDataJson(html);
+      }
       const items: {
         videoId: string;
         title: string;

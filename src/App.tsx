@@ -1022,8 +1022,10 @@ export function App() {
       limit = 16,
       signal?: AbortSignal
     ): Promise<Track[]> => {
-      const [enrichedActive] = await enrichTracksWithAudioFeatures([activeTrack], 1, signal).catch(
-        () => [activeTrack]
+      const [enrichedActive] = await withTimeout(
+        enrichTracksWithAudioFeatures([activeTrack], 1, signal).catch(() => [activeTrack]),
+        2600,
+        [activeTrack]
       );
       const seedTrack = enrichedActive ?? activeTrack;
       if (signal?.aborted) return [];
@@ -1077,7 +1079,7 @@ export function App() {
           limit: Math.max(18, limit),
           signal,
         }).catch(() => [] as Track[]),
-        14000,
+        9000,
         [] as Track[]
       );
 

@@ -8,6 +8,7 @@ import {
   computeVibeSimilarityScore,
   evaluateMusicalMatch,
   getRecentRecommendationDiagnostics,
+  isAiOrJunkTrack,
   rankUniversalRecommendations,
 } from './universalRecommendationEngine.ts';
 
@@ -563,4 +564,78 @@ test('soundtrack tracks inherit artist genre and verified yt_radio matches pass 
   assert.ok(ids.includes(righteous.id), 'Righteous should pass');
   assert.ok(ids.includes(sunflower.id), 'Sunflower should pass');
   assert.ok(!ids.includes(bhangraClash.id), 'Bhangra clash must be rejected');
+});
+
+test('makeYtGlobalTrack album placeholder Global Music Catalog is not rejected as junk while foreign tracks are filtered', () => {
+  const kissSeed = track('apple-song-1705998120', 'Lil Peep', {
+    title: 'Kiss',
+    album: 'Kiss - Single',
+    genre: 'Hip-Hop/Rap',
+    genres: ['Hip-Hop/Rap', 'Alternative'],
+    language: 'english',
+    tempo: 112,
+    energy: 0.56,
+  });
+
+  const starShopping = track('yt-star-shopping', 'Lil Peep', {
+    title: 'Star Shopping',
+    album: 'Global Music Catalog',
+    genre: 'Worldwide',
+    genres: [],
+    language: 'english',
+    recommendationOrigin: 'yt_radio',
+  });
+
+  const rightHere = track('yt-right-here', 'Lil Peep', {
+    title: 'right here',
+    album: 'Global Music Catalog',
+    genre: 'Music',
+    genres: [],
+    language: 'english',
+    recommendationOrigin: 'yt_radio',
+  });
+
+  const tamilClash = track('yt-tamil-clash', 'Anirudh Ravichander', {
+    title: 'Hukum Tamil Mass',
+    album: 'Global Music Catalog',
+    genre: 'Tamil',
+    genres: ['Tamil'],
+    language: 'tamil',
+    recommendationOrigin: 'search',
+  });
+
+  const haryanviClash = track('yt-haryanvi-clash', 'Dhanda Nyoliwala', {
+    title: 'Russian Bandana Haryanvi Rap',
+    album: 'Global Music Catalog',
+    genre: 'Haryanvi',
+    genres: ['Haryanvi'],
+    language: 'haryanvi',
+    recommendationOrigin: 'search',
+  });
+
+  const spanishClash = track('yt-spanish-clash', 'Bad Bunny', {
+    title: 'El Chico de la Canción',
+    album: 'Global Music Catalog',
+    genre: 'Latin',
+    genres: ['Latin'],
+    language: 'spanish',
+    recommendationOrigin: 'search',
+  });
+
+  assert.equal(isAiOrJunkTrack(starShopping), false, 'yt_radio track with Global Music Catalog album must not be treated as junk');
+
+  const ranked = rankUniversalRecommendations({
+    anchorTrack: kissSeed,
+    currentTrack: kissSeed,
+    candidatePool: [tamilClash, haryanviClash, spanishClash, starShopping, rightHere],
+    strictRelevance: true,
+    limit: 8,
+  });
+
+  const ids = ranked.map((t) => t.id);
+  assert.ok(ids.includes(starShopping.id), 'Star Shopping should be ranked');
+  assert.ok(ids.includes(rightHere.id), 'right here should be ranked');
+  assert.ok(!ids.includes(tamilClash.id), 'Tamil clash must be rejected');
+  assert.ok(!ids.includes(haryanviClash.id), 'Haryanvi clash must be rejected');
+  assert.ok(!ids.includes(spanishClash.id), 'Spanish clash must be rejected');
 });
