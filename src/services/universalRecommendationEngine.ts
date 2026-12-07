@@ -826,7 +826,10 @@ export function evaluateMusicalMatch(
     seedLang !== 'unknown' &&
     candLang !== 'unknown' &&
     seedLang !== candLang &&
-    !areRelatedIndicLanguages(seedLang, candLang);
+    !(
+      areRelatedIndicLanguages(seedLang, candLang) &&
+      (candidate.recommendationOrigin === 'yt_radio' || (seedLang !== 'pa' && candLang !== 'pa'))
+    );
 
   if (languageDiffers) {
     // Cross-language discovery allowed ONLY when verified audio features or strong mood match back it up

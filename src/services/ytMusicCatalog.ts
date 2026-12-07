@@ -3169,10 +3169,10 @@ export async function fetchSmartShuffleRecommendations(
     const enrichedCandidates =
       unique.length > 0
         ? await Promise.race([
-            enrichTracksWithAudioFeatures(unique.slice(0, Math.min(8, unique.length)), 4, signal).catch(
+            enrichTracksWithAudioFeatures(unique.slice(0, Math.min(14, unique.length)), 10, signal).catch(
               () => unique
             ),
-            new Promise<Track[]>((resolve) => setTimeout(() => resolve(unique), 2500)),
+            new Promise<Track[]>((resolve) => setTimeout(() => resolve(unique), 3500)),
           ])
         : unique;
     const remainder = unique.slice(enrichedCandidates.length);

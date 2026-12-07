@@ -1066,3 +1066,10 @@ test('a rap seed keeps its radio picks first and rejects other genres', () => {
   }).map((t) => t.title);
   assert.deepEqual(queue, ['California Love', 'Gin And Juice']);
 });
+
+test('Punjabi and Hindi songs mix only through the radio', () => {
+  const seed = track('Softly', 'Karan Aujla', { language: 'punjabi', genres: ['Punjabi Pop'] });
+  const hindi = track('Kesariya', 'Arijit Singh', { language: 'hindi', genres: ['Bollywood'] });
+  assert.equal(evaluateMusicalMatch(seed, hindi).accepted, false);
+  assert.equal(evaluateMusicalMatch(seed, { ...hindi, recommendationOrigin: 'yt_radio' }).accepted, true);
+});

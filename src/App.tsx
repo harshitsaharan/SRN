@@ -314,7 +314,7 @@ function spotifyStyleShuffleIds(
       jitter.set(id, (Math.random() - 0.5) * 4);
     }
     const seedRef = activeTrack ?? anchorTrack ?? null;
-    const candidateTracks = bucketIds.map((id) => tracksById[id]);
+    const candidateTracks = bucketIds.map((id) => ({ ...tracksById[id], recommendationOrigin: undefined }));
 
     const scored = [...candidateTracks].sort((a, b) => {
       const sB =
@@ -981,7 +981,7 @@ export function App() {
     return rankUniversalRecommendations({
       anchorTrack: anchor,
       currentTrack: anchor,
-      candidatePool: candidates,
+      candidatePool: candidates.map((t) => ({ ...t, recommendationOrigin: undefined })),
       historyTracks: [...allTracks, ...Object.values(map)],
       recentIds: recent,
       favoriteIds: favs,
@@ -1952,7 +1952,8 @@ export function App() {
         showToast('Skipped AI / fake track');
         return;
       }
-      const track = sanitizeTrack(rawTrack);
+      // A song the user taps is their choice, even if it was once an auto-pick.
+      const track = sanitizeTrack({ ...rawTrack, isSmartPick: false });
       setFlowActive(false);
       recommendationModeRef.current = 'auto_queue';
       setRecommendationMode('auto_queue');
@@ -1976,6 +1977,7 @@ export function App() {
 
       const newMapEntries: Record<string, Track> = { [track.id]: track };
       for (const t of batch) newMapEntries[t.id] = t;
+      newMapEntries[track.id] = track;
 
       setOnlineTracksMap((prev) => ({ ...prev, ...newMapEntries }));
       mergeOnlineIntoStateRef(newMapEntries);
