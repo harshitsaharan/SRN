@@ -556,6 +556,35 @@ function areRelatedIndicLanguages(a: string, b: string): boolean {
  * Missing features are omitted from the denominator and never invented; unknown/weakly evidenced pairs
  * or clashing vibes are rejected rather than padded into the queue.
  */
+/**
+ * A radio pick with no measured sound or mood data. Its vibe could only be guessed from
+ * title words ("California Love" is not a romantic ballad), so the radio is trusted instead.
+ */
+function isUnmeasuredRadioPick(track: Track): boolean {
+  return (
+    track.recommendationOrigin === 'yt_radio' &&
+    typeof track.energy !== 'number' &&
+    typeof track.valence !== 'number' &&
+    !track.moodTags?.length
+  );
+}
+
+/** Outside the radio, a song must be by the same artist or from the same genre family. */
+function isOutsideSeedGenre(seed: Track, candidate: Track, seedProfile: SongProfile, candProfile: SongProfile): boolean {
+  if (candidate.recommendationOrigin === 'yt_radio') return false;
+  const seedArtist = normalizeArtistKey(seed.artist ?? '');
+  if (seedArtist && seedArtist === normalizeArtistKey(candidate.artist ?? '')) return false;
+  // Indian film/regional tags are really language tags; the language check covers those.
+  const wanted = (seedProfile.genres.value ?? []).filter((g) => g !== 'regional indian');
+  if (wanted.length === 0) return false;
+  // Neighbouring styles (deep house and synth-pop, say) are fine.
+  const link = compareMusicalTaxonomy(seedProfile, candProfile);
+  if (link.exactSubgenreMatch || link.adjacentSubgenreMatch) return false;
+  const family = (g: string) => (g === 'soul' ? 'r&b' : g === 'metal' ? 'rock' : g);
+  const have = new Set((candProfile.genres.value ?? []).map(family));
+  return !wanted.some((g) => have.has(family(g)));
+}
+
 export function evaluateMusicalMatch(
   seed: Track,
   candidate: Track,
@@ -583,7 +612,13 @@ export function evaluateMusicalMatch(
   const seedHasRealMood = seedVibe !== 'melodic_general' || seedMeta.moodText.trim().length > 0;
   const candHasRealMood = candVibe !== 'melodic_general' || candMeta.moodText.trim().length > 0;
 
-  if (seedHasRealMood && candHasRealMood && seedMoods.size > 0 && candMoods.size > 0) {
+  if (
+    !isUnmeasuredRadioPick(candidate) &&
+    seedHasRealMood &&
+    candHasRealMood &&
+    seedMoods.size > 0 &&
+    candMoods.size > 0
+  ) {
     const bucketCompat = getVibeCompatibilityScore(seedVibe, candVibe);
     const normalizedBucket = Math.max(0, Math.min(1, (bucketCompat + 24) / 56));
     const tagOverlap = setJaccardOverlap(seedMoods, candMoods);
@@ -746,7 +781,19 @@ export function evaluateMusicalMatch(
   ) {
     similarity = Math.max(0, similarity - 0.18);
   }
-  if (isClashingVibePair(seedVibe, candVibe)) {
+  if (isOutsideSeedGenre(seed, candidate, seedProfile, candProfile)) {
+    return {
+      similarity: Math.max(0, similarity - 0.45),
+      evidenceWeight: weightSum,
+      audioMatchCount,
+      tier: 'low',
+      matchedCharacteristics,
+      accepted: false,
+      rejectionReason: 'genre_mismatch',
+    };
+  }
+
+  if (isClashingVibePair(seedVibe, candVibe) && !isUnmeasuredRadioPick(candidate)) {
     const penalized = Math.max(0, similarity - 0.45);
     return {
       similarity: penalized,
@@ -1248,7 +1295,9 @@ export function scoreUniversalCandidate(
     const candMeta = readOptionalTrackMeta(candidate);
     const seedVibe = inferTrackVibe(seed);
     const candVibe = inferTrackVibe(candidate);
-    const clashes = isClashingVibePair(seedVibe, candVibe) || isAudioFeatureClash(seedMeta, candMeta);
+    const clashes =
+      (isClashingVibePair(seedVibe, candVibe) && !isUnmeasuredRadioPick(candidate)) ||
+      isAudioFeatureClash(seedMeta, candMeta);
     if (clashes) {
       score -= strictPenalty(ctx.strictRelevance);
     }
@@ -1272,7 +1321,8 @@ export function scoreUniversalCandidate(
     }
 
     if (candidate.recommendationOrigin === 'yt_radio') {
-      score += 14;
+      // Radio picks lead the queue, closest first.
+      score += 60 - Math.min(30, candidate.radioRank ?? 15);
     }
 
     if (ctx.strictRelevance && !evaluation.accepted) {
@@ -1499,7 +1549,8 @@ export function rankUniversalRecommendations(ctx: UniversalRankingContext): Trac
       // Guard session continuity against jarring swings from original user anchor
       const anchorClash =
         ctx.anchorTrack && ctx.anchorTrack.id !== seed.id
-          ? isClashingVibePair(inferTrackVibe(ctx.anchorTrack), inferTrackVibe(item)) ||
+          ? (isClashingVibePair(inferTrackVibe(ctx.anchorTrack), inferTrackVibe(item)) &&
+              !isUnmeasuredRadioPick(item)) ||
             isAudioFeatureClash(readOptionalTrackMeta(ctx.anchorTrack), readOptionalTrackMeta(item))
           : false;
 

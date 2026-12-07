@@ -31,6 +31,8 @@ export interface Track {
   smartSeedTitle?: string;
   smartReason?: string;
   recommendationOrigin?: 'yt_radio' | 'artist_radio' | 'search';
+  /** Position in the YouTube radio of the seed song (0 = closest). */
+  radioRank?: number;
   artistId?: string;
   albumId?: string;
   genres?: string[];

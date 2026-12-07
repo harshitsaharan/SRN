@@ -341,6 +341,9 @@ export function deriveEraFromYear(year?: number | null): string | null {
 const MIP_WESTERN_ENGLISH_ARTIST_RX =
   /\b(kanye\s*west|xxxtentacion|travis\s*scott|drake|eminem|kendrick\s*lamar|j\.?\s*cole|lil\s+(?:peep|wayne|uzi|baby|durk|yachty)|juice\s*wrld|post\s*malone|playboi\s*carti|future|metro\s*boomin|21\s*savage|snoop\s*dogg|2pac|tupac|notorious\s*b\.?i\.?g|nicki\s*minaj|cardi\s*b|tyler,?\s*the\s*creator|frank\s*ocean|a\$ap\s*rocky|asap\s*rocky|taylor\s*swift|the\s*weeknd|justin\s*bieber|ariana\s*grande|billie\s*eilish|dua\s*lipa|ed\s*sheeran|coldplay|imagine\s*dragons|bruno\s*mars|sza|doja\s*cat|olivia\s*rodrigo|daft\s*punk|tame\s*impala|mgmt|disclosure|kaytranada|foster\s*the\s*people|eazy-?e|dr\.?\s*dre|warren\s*g|50\s*cent|pop\s*smoke|kid\s*cudi|mac\s*miller|migos|offset|quavo|young\s*thug|gunna|rod\s*wave|polo\s*g|nba\s*youngboy)\b/i;
 
+const KNOWN_RAP_ARTIST_RX =
+  /\b(eazy-?e|2\s?pac|tupac|n\.?w\.?a|ice cube|dr\.? dre|snoop dogg|warren g|nate dogg|notorious b\.?i\.?g|biggie|nas|jay-?z|dmx|50 cent|eminem|kendrick lamar|j\.? cole|drake|travis scott|kanye west|lil wayne|21 savage|future|pop smoke|juice wrld|xxxtentacion|divine|emiway|raftaar|kr\$na|krsna|seedhe maut|mc stan)(?![\w$])/i;
+
 const MIP_WESTERN_SUBGENRE_RX =
   /\b(west\s*coast\s*hip[\s-]?hop|east\s*coast\s*hip[\s-]?hop|gangsta\s*rap|g[\s-]?funk|country|bluegrass|americana|grunge|heavy\s*metal|synth[\s-]?pop)\b/i;
 
@@ -407,6 +410,13 @@ export function buildSongProfile(
         genreConfidence = 0.58;
       }
     }
+  }
+
+  // Plenty of catalogs (YouTube especially) send no genre, so name well-known rappers.
+  if (detectedGenres.size === 0 && KNOWN_RAP_ARTIST_RX.test(track.artist ?? '')) {
+    detectedGenres.add('hip-hop');
+    genreSource = 'inferred';
+    genreConfidence = 0.6;
   }
 
   // Fallback to artist-level knowledge ONLY when track-level genre/subgenre info is missing

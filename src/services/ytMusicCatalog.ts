@@ -2877,7 +2877,7 @@ function scoreShuffleVibeMatch(params: {
   }
 
   if (candidate.smartReason === 'Related track radio') {
-    score += 24;
+    score += 120 - Math.min(40, candidate.radioRank ?? 20);
   }
 
   if (seedArtistNorm && candArtistNorm.includes(seedArtistNorm)) {
@@ -2995,7 +2995,7 @@ export async function fetchYtNextMix(
         );
         if (tracks.length >= limit) break;
       }
-      return tracks;
+      return tracks.map((t, radioRank) => ({ ...t, radioRank }));
     }
 
     const data = await httpGetJson<{
@@ -3024,7 +3024,8 @@ export async function fetchYtNextMix(
           thumbnail: item.thumbnail,
           sourceLabel: 'YouTube Music Radio',
         })
-      );
+      )
+      .map((t, radioRank) => ({ ...t, radioRank }));
   } catch {
     return [];
   }
@@ -3422,7 +3423,7 @@ export async function fetchSmartShuffleRecommendations(
         .map((q) => fetchSaavnSongsPage(q, 1, 16, signal).then((r) => r.tracks))
     ),
     resolvedYtId
-      ? fetchYtNextMix(resolvedYtId, 16, signal).catch(() => [] as Track[])
+      ? fetchYtNextMix(resolvedYtId, 30, signal).catch(() => [] as Track[])
       : Promise.resolve([] as Track[]),
   ]);
   if (signal?.aborted) return [];

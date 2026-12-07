@@ -1045,3 +1045,24 @@ test('vibe follows the sound, and a missing language is not treated as English',
   });
   assert.equal(evaluateMusicalMatch(seed, unlabelled).accepted, true);
 });
+
+test('a rap seed keeps its radio picks first and rejects other genres', () => {
+  const song = (title: string, artist: string, extra: Partial<Track> = {}) =>
+    track(title, artist, { album: '', genre: 'Worldwide', ...extra });
+  const radio = (title: string, artist: string, radioRank: number) =>
+    song(title, artist, { recommendationOrigin: 'yt_radio', radioRank, language: 'english' });
+  const seed = song('Boyz-n-the-Hood', 'Eazy-E');
+  const queue = rankUniversalRecommendations({
+    anchorTrack: seed,
+    currentTrack: seed,
+    candidatePool: [
+      song('Love Story', 'Taylor Swift', { genres: ['Pop'], language: 'english' }),
+      song('Enter Sandman', 'Metallica', { genres: ['Metal'] }),
+      radio('California Love', '2Pac', 0),
+      radio('Gin And Juice', 'Snoop Dogg', 1),
+    ],
+    strictRelevance: true,
+    limit: 10,
+  }).map((t) => t.title);
+  assert.deepEqual(queue, ['California Love', 'Gin And Juice']);
+});
