@@ -1073,3 +1073,15 @@ test('Punjabi and Hindi songs mix only through the radio', () => {
   assert.equal(evaluateMusicalMatch(seed, hindi).accepted, false);
   assert.equal(evaluateMusicalMatch(seed, { ...hindi, recommendationOrigin: 'yt_radio' }).accepted, true);
 });
+
+test('emo rap radio picks tagged only by mood stay in a hip-hop queue', () => {
+  const calm = { energy: 0.4, danceability: 0.55, valence: 0.25, acousticness: 0.55, language: 'english' };
+  const seed = track('Hope', 'XXXTENTACION', { ...calm, genre: 'Hip-Hop/Rap', genres: ['Hip-Hop/Rap'] });
+  const pick = track('Lucid Dreams', 'Juice WRLD', {
+    ...calm,
+    album: '',
+    genre: 'Worldwide',
+    recommendationOrigin: 'yt_radio',
+  });
+  assert.equal(evaluateMusicalMatch(seed, pick).accepted, true);
+});

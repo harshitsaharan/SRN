@@ -793,7 +793,8 @@ export function evaluateMusicalMatch(
     };
   }
 
-  if (isClashingVibePair(seedVibe, candVibe) && !isUnmeasuredRadioPick(candidate)) {
+  // Mood labels don't veto radio picks: emo rap is both "sad" and "hip-hop".
+  if (isClashingVibePair(seedVibe, candVibe) && candidate.recommendationOrigin !== 'yt_radio') {
     const penalized = Math.max(0, similarity - 0.45);
     return {
       similarity: penalized,
@@ -1299,7 +1300,7 @@ export function scoreUniversalCandidate(
     const seedVibe = inferTrackVibe(seed);
     const candVibe = inferTrackVibe(candidate);
     const clashes =
-      (isClashingVibePair(seedVibe, candVibe) && !isUnmeasuredRadioPick(candidate)) ||
+      (isClashingVibePair(seedVibe, candVibe) && candidate.recommendationOrigin !== 'yt_radio') ||
       isAudioFeatureClash(seedMeta, candMeta);
     if (clashes) {
       score -= strictPenalty(ctx.strictRelevance);
@@ -1553,7 +1554,7 @@ export function rankUniversalRecommendations(ctx: UniversalRankingContext): Trac
       const anchorClash =
         ctx.anchorTrack && ctx.anchorTrack.id !== seed.id
           ? (isClashingVibePair(inferTrackVibe(ctx.anchorTrack), inferTrackVibe(item)) &&
-              !isUnmeasuredRadioPick(item)) ||
+              item.recommendationOrigin !== 'yt_radio') ||
             isAudioFeatureClash(readOptionalTrackMeta(ctx.anchorTrack), readOptionalTrackMeta(item))
           : false;
 
