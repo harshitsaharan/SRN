@@ -385,14 +385,12 @@ export function inferTrackVibe(track?: Track | null): VibeBucket {
   if (!track) return 'melodic_general';
   const meta = readOptionalTrackMeta(track);
   const genreText = Array.from(meta.genres).join(' ');
-  // Artist and album names are left out on purpose: "Dil Dhadakne Do" or "Ram-Leela"
-  // describe the film, not how each song on it sounds.
-  const text = `${track.title ?? ''} ${track.genre ?? ''} ${genreText} ${meta.moodText}`;
+  // Names and titles can describe lyrics or a film, not how the recording sounds.
+  // Keep vibe inference grounded in mood/genre metadata plus measured audio features.
+  const text = `${track.genre ?? ''} ${genreText} ${meta.moodText}`;
 
   if (DEVOTIONAL_SUFI_RX.test(text)) return 'devotional_sufi';
-  if (HIPHOP_URBAN_RX.test(genreText)) return 'hiphop_urban';
-  // Measured sound beats title words: a loud, danceable, upbeat song is a party song
-  // even when its title says "dil" or "love".
+  // Measured audio features take priority over broad genre and mood labels.
   if (
     meta.energyValue !== null &&
     meta.energyValue >= 0.72 &&
@@ -403,14 +401,13 @@ export function inferTrackVibe(track?: Track | null): VibeBucket {
   ) {
     return 'party_hype';
   }
-  if (SAD_EMOTIONAL_RX.test(text)) return 'sad';
-  if (ROMANTIC_RX.test(text)) return 'romantic';
-  if (CHILL_LOFI_RX.test(text)) return 'chill_lofi';
-  if (HIPHOP_URBAN_RX.test(text)) return 'hiphop_urban';
-  if (PARTY_HYPE_RX.test(text)) return 'party_hype';
-
-  // Use real audio features when available (accurate even if track title has no mood keywords)
-  if (meta.speechinessValue !== null && meta.speechinessValue >= 0.18) {
+  // Speechiness alone is not enough to label a Punjabi/pop vocal as hip-hop.
+  // Require either explicit genre metadata or a very strong speech signal with no genre data.
+  if (
+    meta.speechinessValue !== null &&
+    meta.speechinessValue >= 0.28 &&
+    (HIPHOP_URBAN_RX.test(genreText) || genreText.trim().length === 0)
+  ) {
     return 'hiphop_urban';
   }
   if (meta.acousticnessValue !== null) {
@@ -426,7 +423,7 @@ export function inferTrackVibe(track?: Track | null): VibeBucket {
     if (meta.valenceValue <= 0.36 && meta.energyValue <= 0.58) return 'sad';
     if (
       meta.energyValue >= 0.68 &&
-      (meta.danceabilityValue === null || meta.danceabilityValue >= 0.56) &&
+      meta.danceabilityValue !== null && meta.danceabilityValue >= 0.56 &&
       (meta.acousticnessValue === null || meta.acousticnessValue < 0.45)
     ) {
       return 'party_hype';
@@ -436,7 +433,7 @@ export function inferTrackVibe(track?: Track | null): VibeBucket {
   if (meta.energyValue !== null) {
     if (
       meta.energyValue >= 0.72 &&
-      (meta.danceabilityValue === null || meta.danceabilityValue >= 0.55) &&
+      meta.danceabilityValue !== null && meta.danceabilityValue >= 0.55 &&
       (meta.acousticnessValue === null || meta.acousticnessValue < 0.45)
     ) {
       return 'party_hype';
@@ -447,6 +444,14 @@ export function inferTrackVibe(track?: Track | null): VibeBucket {
     if (meta.bpmValue >= 126 && (meta.danceabilityValue ?? 0.5) >= 0.58) return 'party_hype';
     if (meta.bpmValue <= 82) return 'chill_lofi';
   }
+
+  // Metadata labels are useful when measured features are unavailable.
+  if (HIPHOP_URBAN_RX.test(genreText)) return 'hiphop_urban';
+  if (SAD_EMOTIONAL_RX.test(text)) return 'sad';
+  if (ROMANTIC_RX.test(text)) return 'romantic';
+  if (CHILL_LOFI_RX.test(text)) return 'chill_lofi';
+  if (HIPHOP_URBAN_RX.test(text)) return 'hiphop_urban';
+  if (PARTY_HYPE_RX.test(text)) return 'party_hype';
 
   return 'melodic_general';
 }
@@ -702,11 +707,10 @@ export function evaluateMusicalMatch(
     if (eraSim >= 0.72) matchedCharacteristics.push('era');
   }
 
-  // 9. Verified collaborative listener radio graph (e.g. YouTube Music Next Mix RD<videoId>)
-  // Provides signal when tracks lack ReccoBeats audio features, while still rejected on any audio/vibe/language clash
+  // 9. Radio graph is a weak discovery hint, not a substitute for track metadata or audio evidence.
   if (candidate.recommendationOrigin === 'yt_radio') {
-    const collabWeight = 0.24;
-    weightedScore += 0.72 * collabWeight;
+    const collabWeight = 0.08;
+    weightedScore += 0.65 * collabWeight;
     weightSum += collabWeight;
     matchedCharacteristics.push('radio_graph');
   }
@@ -723,26 +727,22 @@ export function evaluateMusicalMatch(
     };
   }
 
-  // When metadata-only (0 audio features and no verified yt_radio graph), allow high-confidence taxonomy subgenre matches
-  // while bounding weak generic keyword matches so they cannot outrank verified audio/yt_radio matches.
+  // Metadata-only matches remain bounded even when a radio graph supplied the candidate.
   const rawSim = weightedScore / weightSum;
   let similarity =
-    audioMatchCount === 0 && candidate.recommendationOrigin !== 'yt_radio'
+    audioMatchCount === 0
       ? candMeta.genres.size === 0 && !taxonomy.exactSubgenreMatch
         ? Math.min(0.56, rawSim * 0.65)
         : taxonomy.exactSubgenreMatch || taxonomy.adjacentSubgenreMatch
           ? Math.min(0.78, rawSim * 0.88)
           : Math.min(0.68, rawSim * 0.78)
-      : audioMatchCount === 0
-        ? Math.min(0.84, rawSim * 0.92)
-        : rawSim;
+      : rawSim;
 
   // When both tracks carry explicit non-overlapping musical taxonomy & no adjacent subgenre link,
   // prevent coarse mood/energy labels alone from overriding incompatible genres.
   if (
     taxonomy.hasEvidence &&
-    taxonomy.score < 0.2 &&
-    candidate.recommendationOrigin !== 'yt_radio'
+    taxonomy.score < 0.2
   ) {
     similarity = Math.max(0, similarity - 0.18);
   }
@@ -769,6 +769,25 @@ export function evaluateMusicalMatch(
       matchedCharacteristics,
       accepted: false,
       rejectionReason: 'audio_feature_clash',
+    };
+  }
+
+  // A verified radio graph or matching energy must not override an explicit,
+  // high-confidence genre clash.
+  if (
+    taxonomy.hasEvidence &&
+    taxonomy.score <= 0.08 &&
+    seedProfile.genres.confidence >= 0.8 &&
+    candProfile.genres.confidence >= 0.8
+  ) {
+    return {
+      similarity: Math.max(0, Math.min(1, similarity)),
+      evidenceWeight: weightSum,
+      audioMatchCount,
+      tier: 'low',
+      matchedCharacteristics,
+      accepted: false,
+      rejectionReason: 'genre_clash',
     };
   }
 
@@ -832,6 +851,47 @@ export function computeVibeSimilarityScore(
   const evaluation = evaluateMusicalMatch(seed, candidate, weights, 0);
   if (evaluation.tier === 'unknown') return 0.35;
   return evaluation.similarity;
+}
+
+/** Strict queues need independent musical evidence; a mood label or radio graph alone is insufficient. */
+export function hasStrongMusicalEvidence(
+  seed: Track,
+  candidate: Track,
+  evaluation: MusicalMatchEvaluation,
+  artistKnowledge?: Record<string, ArtistKnowledgeRecord>
+): boolean {
+  if (!evaluation.accepted) return false;
+
+  const seedArtistKey = normalizeArtistKey(seed.artist ?? '');
+  const candidateArtistKey = normalizeArtistKey(candidate.artist ?? '');
+  if (seedArtistKey && seedArtistKey === candidateArtistKey) return true;
+  if (evaluation.audioMatchCount >= 2 && evaluation.similarity >= 0.62) return true;
+
+  const seedProfile = buildSongProfile(
+    seed,
+    seedArtistKey ? artistKnowledge?.[seedArtistKey] : undefined
+  );
+  const candidateProfile = buildSongProfile(
+    candidate,
+    candidateArtistKey ? artistKnowledge?.[candidateArtistKey] : undefined
+  );
+  const taxonomy = compareMusicalTaxonomy(seedProfile, candidateProfile);
+  const reliableSubgenre =
+    seedProfile.subgenres.confidence >= 0.7 &&
+    candidateProfile.subgenres.confidence >= 0.7;
+  if (
+    reliableSubgenre &&
+    (taxonomy.exactSubgenreMatch || taxonomy.adjacentSubgenreMatch)
+  ) {
+    return true;
+  }
+
+  const reliableSharedGenre =
+    taxonomy.score >= 0.42 &&
+    seedProfile.genres.confidence >= 0.7 &&
+    candidateProfile.genres.confidence >= 0.7;
+  const sharedMood = evaluation.matchedCharacteristics.some((item) => item.startsWith('mood:'));
+  return reliableSharedGenre && sharedMood && evaluation.similarity >= 0.62;
 }
 
 export function normalizeArtistKey(artist?: string): string {
@@ -1175,12 +1235,13 @@ export function isMusicallyCoherent(
     strictRelevance ? minSimilarity : 0.4
   );
   if (strictRelevance) {
-    return evaluation.accepted;
+    return hasStrongMusicalEvidence(anchorTrack, candidateTrack, evaluation);
   }
   return (
     evaluation.tier !== 'unknown' &&
     evaluation.similarity >= 0.4 &&
     !evaluation.rejectionReason?.startsWith('vibe_clash') &&
+    !evaluation.rejectionReason?.startsWith('genre_clash') &&
     !evaluation.rejectionReason?.startsWith('audio_feature_clash') &&
     !evaluation.rejectionReason?.startsWith('language_mismatch')
   );
@@ -1503,10 +1564,15 @@ export function rankUniversalRecommendations(ctx: UniversalRankingContext): Trac
             isAudioFeatureClash(readOptionalTrackMeta(ctx.anchorTrack), readOptionalTrackMeta(item))
           : false;
 
-      const accepted = evaluation.accepted && !anchorClash;
+      const hasIndependentEvidence =
+        !ctx.strictRelevance ||
+        hasStrongMusicalEvidence(seed, item, evaluation, ctx.artistKnowledge);
+      const accepted = evaluation.accepted && hasIndependentEvidence && !anchorClash;
       const reason = anchorClash
         ? 'session_anchor_vibe_clash'
-        : evaluation.rejectionReason;
+        : evaluation.accepted && !hasIndependentEvidence
+          ? 'insufficient_independent_similarity_evidence'
+          : evaluation.rejectionReason;
 
       pushRecommendationDiagnostic({
         seedId: seed.id,
@@ -1531,6 +1597,7 @@ export function rankUniversalRecommendations(ctx: UniversalRankingContext): Trac
           !ctx.strictRelevance &&
           !anchorClash &&
           !reason?.startsWith('vibe_clash') &&
+          !reason?.startsWith('genre_clash') &&
           !reason?.startsWith('audio_feature_clash') &&
           !reason?.startsWith('language_mismatch') &&
           !reason?.startsWith('unknown_similarity')

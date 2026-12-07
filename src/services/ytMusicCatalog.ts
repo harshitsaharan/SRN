@@ -14,6 +14,7 @@ import {
   computeVibeSimilarityScore,
   DEFAULT_VIBE_WEIGHTS,
   evaluateMusicalMatch,
+  hasStrongMusicalEvidence,
   inferTrackVibe,
   isAiOrJunkTrack,
   normalizeArtistKey,
@@ -3182,15 +3183,7 @@ export async function fetchSmartShuffleRecommendations(
 
     for (const candidate of rankingPool) {
       const match = evaluateMusicalMatch(seedTrack, candidate, DEFAULT_VIBE_WEIGHTS, 0.5);
-      const isYtRadioMatch = candidate.smartReason === 'Related track radio';
-      const passesRadioFallback =
-        isYtRadioMatch &&
-        !match.rejectionReason?.startsWith('vibe_clash') &&
-        !match.rejectionReason?.startsWith('audio_feature_clash') &&
-        !match.rejectionReason?.startsWith('language_mismatch');
-      const accepted = match.accepted || passesRadioFallback;
-
-      if (!accepted) continue;
+      if (!hasStrongMusicalEvidence(seedTrack, candidate, match)) continue;
 
       const vibeScore = scoreShuffleVibeMatch({
         candidate,

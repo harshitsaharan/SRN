@@ -20,11 +20,13 @@ import {
   fetchSmartShuffleRecommendations,
   fetchStationMixFast,
 } from './ytMusicCatalog';
-import { recommendCandidates, scoreVibeSimilarity } from './recommendationAlgorithms';
+import { recommendCandidates } from './recommendationAlgorithms';
 import {
   DEFAULT_VIBE_WEIGHTS,
   evaluateMusicalMatch,
+  hasStrongMusicalEvidence,
   hasWesternLanguageContradiction,
+  inferTrackVibe,
   isAiOrJunkTrack,
   learnArtistKnowledgeFromTracks,
   rankUniversalRecommendations,
@@ -69,7 +71,7 @@ function buildVibeQuery(track: Track): string {
   const rawLang = hasWesternLanguageContradiction(track)
     ? 'english'
     : (track.language || '').trim().toLowerCase();
-  const haystack = `${track.title} ${track.album} ${track.genre} ${(track.genres ?? []).join(' ')} ${(track.moodTags ?? []).join(' ')}`.toLowerCase();
+  const haystack = `${track.genre} ${(track.genres ?? []).join(' ')} ${(track.moodTags ?? []).join(' ')}`.toLowerCase();
   const isPunjabi = /\b(punjabi|bhangra|jatt|gabru|pind|yaari|mitran|akhiyan|qismat)\b/.test(haystack);
   const isHindi = /\b(hindi|bollywood|zamana|zindagi|mohabbat|ishq|pyaar|pyar|dil|tanhai|bewafa|yaad|safar|ho\s+gaya)\b/.test(haystack);
   const langPrefix = isPunjabi
@@ -85,21 +87,21 @@ function buildVibeQuery(track: Track): string {
       ? primaryArtist
       : '';
 
-  if (/\b(sad|heartbreak|bewafa|dard|broken|emotional|tanhai|judai)\b/.test(haystack)) {
-    return `${langPrefix}sad emotional songs`.trim();
-  }
-  if (/\b(romantic|love|ishq|pyaar|pyar|dil|mohabbat)\b/.test(haystack)) {
-    return `${langPrefix}romantic love songs`.trim();
-  }
-  if (/\b(hip[\s-]?hop|rap|drill|trap)\b/.test(haystack)) {
-    return `${langPrefix}${cleanArtist ? `${cleanArtist} ` : ''}hip hop rap songs`.trim();
-  }
-  if (/\b(banger|party|dance|hype|club|bhangra)\b/.test(haystack)) {
-    return `${langPrefix}party dance hits`.trim();
-  }
-  if (/\b(lo-?fi|lofi|chill|acoustic|unplugged|ambient|mellow)\b/.test(haystack)) {
-    return `${langPrefix}chill acoustic songs`.trim();
-  }
+  const genre = [...(track.genres ?? []), track.genre]
+    .map((value) => value.trim())
+    .find((value) => value && !/^(online stream|worldwide|global stream|unknown|album|music)$/i.test(value));
+  const vibeQueryByBucket = {
+    sad: 'sad emotional songs',
+    romantic: 'romantic love songs',
+    chill_lofi: 'chill mellow songs',
+    hiphop_urban: 'hip hop rap songs',
+    party_hype: 'party dance hits',
+    devotional_sufi: 'devotional sufi songs',
+    melodic_general: '',
+  } as const;
+  const inferredVibe = vibeQueryByBucket[inferTrackVibe(track)];
+  const queryParts = [langPrefix.trim(), genre, inferredVibe].filter(Boolean);
+  if (inferredVibe || genre) return queryParts.join(' ').trim();
   return `${langPrefix}${cleanArtist || track.title} songs`.trim();
 }
 
@@ -219,19 +221,7 @@ export async function getRecommendedTracks({
   const finalPool = candidates.filter((cand) => {
     if (isAiOrJunkTrack(cand)) return false;
     const match = evaluateMusicalMatch(currentTrack, cand, DEFAULT_VIBE_WEIGHTS, minThreshold, artistKnowledge);
-    if (match.accepted) return true;
-    if (
-      cand.recommendationOrigin === 'yt_radio' &&
-      cand.smartReason === 'Related track radio' &&
-      match.tier !== 'unknown' &&
-      match.similarity >= 0.45 &&
-      !match.rejectionReason?.startsWith('vibe_clash') &&
-      !match.rejectionReason?.startsWith('audio_feature_clash') &&
-      !match.rejectionReason?.startsWith('language_mismatch')
-    ) {
-      return scoreVibeSimilarity(currentTrack, cand) >= 0.5;
-    }
-    return false;
+    return hasStrongMusicalEvidence(currentTrack, cand, match, artistKnowledge);
   });
 
   if (signal?.aborted || finalPool.length === 0) return [];
@@ -288,8 +278,12 @@ export async function getRecommendedTracks({
         ).filter(
           (cand) =>
             !isAiOrJunkTrack(cand) &&
-            evaluateMusicalMatch(currentTrack, cand, DEFAULT_VIBE_WEIGHTS, minThreshold, mergedKnowledge)
-              .accepted
+            hasStrongMusicalEvidence(
+              currentTrack,
+              cand,
+              evaluateMusicalMatch(currentTrack, cand, DEFAULT_VIBE_WEIGHTS, minThreshold, mergedKnowledge),
+              mergedKnowledge
+            )
         );
 
   if (result.length > 0) {

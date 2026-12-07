@@ -37,6 +37,7 @@ import { smartShuffle } from './services/recommendationAlgorithms';
 import {
   inferLanguageCode,
   inferTrackVibe,
+  isMusicallyCoherent,
   normalizeArtistKey,
   normalizeSongTitleKey,
   rankUniversalRecommendations,
@@ -811,7 +812,17 @@ export function App() {
       stateRef.current.tracksById = fullMap;
 
       if (savedPlayback && savedPlayback.queueIds.length > 0) {
-        const validQueue = savedPlayback.queueIds.filter((id) => Boolean(fullMap[id]));
+        const savedActiveTrack =
+          (savedPlayback.currentTrackId && fullMap[savedPlayback.currentTrackId]) ||
+          fullMap[savedPlayback.queueIds[Math.max(0, savedPlayback.currentIndex)]];
+        const validQueue = savedPlayback.queueIds.filter((id) => {
+          const candidate = fullMap[id];
+          if (!candidate) return false;
+          if (!candidate.isSmartPick || candidate.id === savedActiveTrack?.id || !savedActiveTrack) {
+            return true;
+          }
+          return isMusicallyCoherent(savedActiveTrack, candidate, true);
+        });
         if (validQueue.length > 0) {
           let restoredIdx = savedPlayback.currentIndex;
           if (savedPlayback.currentTrackId) {
@@ -1054,7 +1065,22 @@ export function App() {
         (seedTrack.language && !['unknown', 'english'].includes(seedTrack.language.toLowerCase())
           ? seedTrack.language.toLowerCase()
           : '');
-      const vibePhrase = `${langHint ? `${langHint} ` : ''}${vibeLabelByBucket[activeVibe] || 'melodic'} songs`.trim();
+      const genreHint = [...(seedTrack.genres ?? []), seedTrack.genre]
+        .map((genre) => genre.trim())
+        .find(
+          (genre) =>
+            genre &&
+            !/^(online stream|worldwide|global stream|official global catalog|youtube music|jiosaavn|album|music|unknown|pop|rock|electronic)$/i.test(genre)
+        );
+      const vibePhrase = [
+        langHint,
+        genreHint,
+        vibeLabelByBucket[activeVibe] || 'melodic',
+        'songs',
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .trim();
 
       const recMode = recommendationModeRef.current;
       const resRecs = await withTimeout(
@@ -2295,13 +2321,29 @@ export function App() {
       const { queueIds: curQ, tracks: curTracks, settings: curCfg } = stateRef.current;
       const shuffleOn = curCfg.shuffleEnabled;
       const existingIdx = curQ.indexOf(trackId);
-      if (existingIdx >= 0 && !shuffleOn) {
-        void playAtQueueIndex(existingIdx, false, seekTo);
+      if (existingIdx >= 0) {
+        const remainingManualIds = curQ
+          .slice(existingIdx + 1)
+          .filter((id) => !stateRef.current.tracksById[id]?.isSmartPick);
+        const orderedManualIds = shuffleOn
+          ? spotifyStyleShuffleIds(
+              remainingManualIds,
+              stateRef.current.tracksById,
+              stateRef.current.recentIds,
+              pickedTrack,
+              pickedTrack,
+              sessionPlayedIdsRef.current,
+              sessionPlayedTitlesRef.current,
+              sessionPlayedArtistsRef.current,
+              failedStreamTrackIdsRef.current
+            )
+          : remainingManualIds;
+        const nextQ = [trackId, ...orderedManualIds];
+        stateRef.current.queueIds = nextQ;
+        setQueueIds(nextQ);
+        void playAtQueueIndex(0, false, seekTo);
       } else {
-        const rawPool =
-          curQ.includes(trackId) && curQ.length > 1
-            ? curQ.filter((id) => id !== trackId)
-            : curTracks.filter((t) => t.id !== trackId).map((t) => t.id);
+        const rawPool = curTracks.filter((t) => t.id !== trackId).map((t) => t.id);
         const pool = shuffleOn
           ? spotifyStyleShuffleIds(
               rawPool,

@@ -146,11 +146,18 @@ function validTempo(value: unknown): number | undefined {
 
 function inferMoodsFromTrack(track: Track): Set<string> {
   const moods = new Set<string>();
+  const audio = track as Track & {
+    danceability?: unknown;
+    acousticness?: unknown;
+    valence?: unknown;
+  };
   for (const m of track.moodTags ?? []) {
     const clean = normalize(m);
     if (clean) moods.add(clean);
   }
-  const haystack = `${track.title} ${track.album} ${track.genre} ${(track.genres ?? []).join(' ')}`.toLowerCase();
+  // Song titles and album names frequently contain lyrical/film words that are not
+  // reliable evidence of the recording's sound (for example, "Dil" != romantic).
+  const haystack = `${track.genre} ${(track.genres ?? []).join(' ')}`.toLowerCase();
 
   if (/\b(sad|heartbreak|bewafa|dard|broken|cry|pain|tanhai|judai|alone|emotional|tears|sorrow|melancholy)\b/.test(haystack)) {
     moods.add('sad');
@@ -183,10 +190,20 @@ function inferMoodsFromTrack(track: Track): Set<string> {
 
   const energy = clamp01(track.energy);
   const tempo = validTempo(track.tempo);
+  const danceability = clamp01(audio.danceability);
+  const acousticness = clamp01(audio.acousticness);
+  const valence = clamp01(audio.valence);
   if (energy !== undefined) {
     if (energy >= 0.72) {
       moods.add('energetic');
-      moods.add('party');
+      if (
+        danceability !== undefined &&
+        danceability >= 0.6 &&
+        (valence === undefined || valence >= 0.5) &&
+        (acousticness === undefined || acousticness < 0.45)
+      ) {
+        moods.add('party');
+      }
     } else if (energy <= 0.35) {
       moods.add('chill');
     }
@@ -234,7 +251,7 @@ function buildVibeProfile(track: Track): VibeProfile {
   const instrumentalness = clamp01(anyTrack.instrumentalness);
   const valence = clamp01((track as Track & { valence?: unknown }).valence);
 
-  const text = `${track.title} ${track.album} ${track.genre} ${(track.genres ?? []).join(' ')}`.toLowerCase();
+  const text = `${track.genre} ${(track.genres ?? []).join(' ')}`.toLowerCase();
   const isInstrumental =
     (instrumentalness !== undefined && instrumentalness >= 0.65) ||
     /\b(instrumental|karaoke|lo-?fi|lofi|ambient)\b/.test(text);

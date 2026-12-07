@@ -373,6 +373,13 @@ export function buildSongProfile(
     ...rawGenreList,
     ...(track.moodTags ?? []),
   ].join(' ');
+  // When a provider supplied a genre, use that as the genre authority instead of
+  // letting a song or album title inject a second, unrelated genre.
+  const genreSearchText = rawGenreList.length > 0
+    ? [...rawGenreList, ...(track.moodTags ?? [])].join(' ')
+    : trackSearchText;
+  // Titles describe lyrics and stories often enough to be a poor mood classifier.
+  const moodSearchText = [...rawGenreList, ...(track.moodTags ?? [])].join(' ');
 
   const detectedGenres = new Set<string>();
   const detectedSubgenres = new Set<string>();
@@ -386,7 +393,7 @@ export function buildSongProfile(
   }
 
   for (const node of MUSICAL_TAXONOMY) {
-    if (node.keywords.some((rx) => rx.test(trackSearchText))) {
+    if (node.keywords.some((rx) => rx.test(genreSearchText))) {
       detectedSubgenres.add(node.id);
       detectedGenres.add(node.parentGenre);
       if (node.regionalScene && !regionalSceneVal) {
@@ -400,7 +407,7 @@ export function buildSongProfile(
   }
 
   for (const entry of BROAD_GENRE_PATTERNS) {
-    if (entry.pattern.test(trackSearchText)) {
+    if (entry.pattern.test(genreSearchText)) {
       detectedGenres.add(entry.genre);
       if (genreSource === 'unavailable') {
         genreSource = 'inferred';
@@ -454,17 +461,17 @@ export function buildSongProfile(
     (track.moodTags ?? []).map((m) => m.trim().toLowerCase()).filter(Boolean)
   );
   const moodHasProvider = moodSet.size > 0;
-  if (/\b(sad|heartbreak|tears|pain|lonely|broken|bewafa|dard|tanhai|judai|melancholy)\b/i.test(trackSearchText)) {
+  if (/\b(sad|heartbreak|tears|pain|lonely|broken|bewafa|dard|tanhai|judai|melancholy)\b/i.test(moodSearchText)) {
     moodSet.add('sad');
     moodSet.add('emotional');
   }
-  if (/\b(love|romantic|ishq|pyar|pyaar|dil|mohabbat|adore)\b/i.test(trackSearchText)) {
+  if (/\b(love|romantic|ishq|pyar|pyaar|dil|mohabbat|adore)\b/i.test(moodSearchText)) {
     moodSet.add('romantic');
   }
-  if (/\b(chill|lofi|lo-?fi|calm|mellow|acoustic|soft|midnight)\b/i.test(trackSearchText)) {
+  if (/\b(chill|lofi|lo-?fi|calm|mellow|acoustic|soft|midnight)\b/i.test(moodSearchText)) {
     moodSet.add('chill');
   }
-  if (/\b(party|dance|club|hype|banger|lit|energetic|workout)\b/i.test(trackSearchText)) {
+  if (/\b(party|dance|club|hype|banger|lit|energetic|workout)\b/i.test(moodSearchText)) {
     moodSet.add('energetic');
   }
   if (energyVal !== null) {
@@ -502,8 +509,8 @@ export function buildSongProfile(
 
   const instSet = new Set<string>();
   if (acousticVal !== null && acousticVal >= 0.55) instSet.add('acoustic');
-  if (/\b(piano|guitar|violin|flute|sitar|tabla|synth|808|orchestral)\b/i.test(trackSearchText)) {
-    const match = trackSearchText.match(/\b(piano|guitar|violin|flute|sitar|tabla|synth|808|orchestral)\b/gi) ?? [];
+  if (/\b(piano|guitar|violin|flute|sitar|tabla|synth|808|orchestral)\b/i.test(moodSearchText)) {
+    const match = moodSearchText.match(/\b(piano|guitar|violin|flute|sitar|tabla|synth|808|orchestral)\b/gi) ?? [];
     match.forEach((m) => instSet.add(m.toLowerCase()));
   }
   const instrumentation: AttributedField<string[]> =
