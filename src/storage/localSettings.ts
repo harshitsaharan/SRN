@@ -1,5 +1,9 @@
 import { EQ_PRESETS } from '../audio/dspPipeline';
 import { AppSettings, FlowTrackStats, SearchHistoryItem, ShelfId, Track } from '../types/music';
+import {
+  createEmptyTasteModel,
+  type UserTasteModel,
+} from '../services/userTasteProfile';
 
 const KEY_SETTINGS = 'srn_settings_v1';
 const KEY_FAVORITES = 'srn_favorites_v1';
@@ -10,6 +14,7 @@ const KEY_SEARCH_HISTORY = 'srn_search_history_v1';
 const KEY_SAVED_ONLINE_TRACKS = 'srn_saved_online_tracks_v1';
 const KEY_PLAYBACK_STATE = 'srn_playback_state_v1';
 const KEY_SMART_SHUFFLE_MIGRATED = 'srn_smart_shuffle_default_v2';
+const KEY_TASTE_MODEL = 'srn_taste_model_v1';
 
 const LEGACY_KEYS: Record<string, string> = {
   [KEY_SETTINGS]: 'auris_settings_v1',
@@ -225,6 +230,34 @@ export function loadPlaybackState(): PersistedPlaybackState | null {
 export function savePlaybackState(state: PersistedPlaybackState): void {
   try {
     localStorage.setItem(KEY_PLAYBACK_STATE, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadTasteModel(): UserTasteModel {
+  const parsed = safeJsonParse<Partial<UserTasteModel> | null>(
+    readStorageItem(KEY_TASTE_MODEL),
+    null
+  );
+  if (!parsed || typeof parsed !== 'object' || parsed.version !== 1) {
+    return createEmptyTasteModel();
+  }
+  return {
+    version: 1,
+    artists: parsed.artists && typeof parsed.artists === 'object' ? parsed.artists : {},
+    genres: parsed.genres && typeof parsed.genres === 'object' ? parsed.genres : {},
+    subgenres: parsed.subgenres && typeof parsed.subgenres === 'object' ? parsed.subgenres : {},
+    moods: parsed.moods && typeof parsed.moods === 'object' ? parsed.moods : {},
+    eras: parsed.eras && typeof parsed.eras === 'object' ? parsed.eras : {},
+    tracks: parsed.tracks && typeof parsed.tracks === 'object' ? parsed.tracks : {},
+    updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
+  };
+}
+
+export function saveTasteModel(model: UserTasteModel): void {
+  try {
+    localStorage.setItem(KEY_TASTE_MODEL, JSON.stringify(model));
   } catch {
     // Ignore storage quota errors
   }

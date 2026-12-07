@@ -1,12 +1,25 @@
 import { CustomFolder, PlaybackEvent, Playlist, Track } from '../types/music';
 import { parseLrc } from '../utils/lrcParser';
+import type { ArtistKnowledgeRecord, SongProfile } from '../services/musicIntelligenceProfile';
 
 const DB_NAME = 'srn_web_audio_db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_TRACKS = 'tracks';
 const STORE_PLAYLISTS = 'playlists';
 const STORE_FOLDERS = 'folders';
 const STORE_PLAYBACK_EVENTS = 'playback_events';
+const STORE_SONG_PROFILES = 'song_profiles';
+const STORE_ARTIST_KNOWLEDGE = 'artist_knowledge';
+const STORE_RECOMMENDATION_CACHE = 'recommendation_cache';
+
+export interface CachedRecommendationEntry {
+  cacheKey: string;
+  seedId: string;
+  mode: 'auto_queue' | 'song_radio';
+  tracks: Track[];
+  expiresAt: number;
+  createdAt: number;
+}
 
 export interface StoredTrackRecord {
   id: string;
@@ -58,6 +71,15 @@ function openDb(): Promise<IDBDatabase> {
         const events = db.createObjectStore(STORE_PLAYBACK_EVENTS, { keyPath: 'id' });
         events.createIndex('by_user_created', ['user_id', 'created_at']);
         events.createIndex('by_user_track', ['user_id', 'track_id']);
+      }
+      if (!db.objectStoreNames.contains(STORE_SONG_PROFILES)) {
+        db.createObjectStore(STORE_SONG_PROFILES, { keyPath: 'canonicalKey' });
+      }
+      if (!db.objectStoreNames.contains(STORE_ARTIST_KNOWLEDGE)) {
+        db.createObjectStore(STORE_ARTIST_KNOWLEDGE, { keyPath: 'artistKey' });
+      }
+      if (!db.objectStoreNames.contains(STORE_RECOMMENDATION_CACHE)) {
+        db.createObjectStore(STORE_RECOMMENDATION_CACHE, { keyPath: 'cacheKey' });
       }
 
       if (event.oldVersion < 2 && db.objectStoreNames.contains(STORE_TRACKS)) {
@@ -372,4 +394,118 @@ export async function loadFolders(): Promise<CustomFolder[]> {
     req.onsuccess = () => resolve((req.result as CustomFolder[]) || []);
     req.onerror = () => reject(req.error);
   });
+}
+
+export async function saveSongProfilesBatch(profiles: SongProfile[]): Promise<void> {
+  if (profiles.length === 0 || typeof indexedDB === 'undefined') return;
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_SONG_PROFILES, 'readwrite');
+      const store = tx.objectStore(STORE_SONG_PROFILES);
+      for (const p of profiles.slice(0, 60)) {
+        if (p?.canonicalKey) store.put(p);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Graceful no-op in non-IDB environments or quota limit
+  }
+}
+
+export async function loadSongProfileByKey(canonicalKey: string): Promise<SongProfile | null> {
+  if (!canonicalKey || typeof indexedDB === 'undefined') return null;
+  try {
+    const db = await openDb();
+    return await new Promise<SongProfile | null>((resolve) => {
+      const tx = db.transaction(STORE_SONG_PROFILES, 'readonly');
+      const req = tx.objectStore(STORE_SONG_PROFILES).get(canonicalKey);
+      req.onsuccess = () => resolve((req.result as SongProfile | undefined) ?? null);
+      req.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function upsertArtistKnowledgeBatch(records: ArtistKnowledgeRecord[]): Promise<void> {
+  if (records.length === 0 || typeof indexedDB === 'undefined') return;
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_ARTIST_KNOWLEDGE, 'readwrite');
+      const store = tx.objectStore(STORE_ARTIST_KNOWLEDGE);
+      for (const rec of records.slice(0, 50)) {
+        if (rec?.artistKey) store.put(rec);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Graceful no-op when IndexedDB is unavailable
+  }
+}
+
+export async function loadAllArtistKnowledge(): Promise<Record<string, ArtistKnowledgeRecord>> {
+  if (typeof indexedDB === 'undefined') return {};
+  try {
+    const db = await openDb();
+    const list = await new Promise<ArtistKnowledgeRecord[]>((resolve) => {
+      const tx = db.transaction(STORE_ARTIST_KNOWLEDGE, 'readonly');
+      const req = tx.objectStore(STORE_ARTIST_KNOWLEDGE).getAll();
+      req.onsuccess = () => resolve((req.result as ArtistKnowledgeRecord[]) || []);
+      req.onerror = () => resolve([]);
+    });
+    const map: Record<string, ArtistKnowledgeRecord> = {};
+    for (const item of list) {
+      if (item?.artistKey) map[item.artistKey] = item;
+    }
+    return map;
+  } catch {
+    return {};
+  }
+}
+
+export async function saveRecommendationCache(entry: CachedRecommendationEntry): Promise<void> {
+  if (!entry?.cacheKey || typeof indexedDB === 'undefined') return;
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_RECOMMENDATION_CACHE, 'readwrite');
+      const store = tx.objectStore(STORE_RECOMMENDATION_CACHE);
+      // Strip transient blob/object URLs and keep serializable metadata only
+      const safeTracks = entry.tracks
+        .filter((t) => !t.audioUrl?.startsWith('blob:'))
+        .slice(0, 40);
+      store.put({ ...entry, tracks: safeTracks });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Ignore storage quota / IDB unavailable
+  }
+}
+
+export async function loadRecommendationCache(
+  cacheKey: string,
+  allowExpiredOffline = false
+): Promise<CachedRecommendationEntry | null> {
+  if (!cacheKey || typeof indexedDB === 'undefined') return null;
+  try {
+    const db = await openDb();
+    const entry = await new Promise<CachedRecommendationEntry | null>((resolve) => {
+      const tx = db.transaction(STORE_RECOMMENDATION_CACHE, 'readonly');
+      const req = tx.objectStore(STORE_RECOMMENDATION_CACHE).get(cacheKey);
+      req.onsuccess = () => resolve((req.result as CachedRecommendationEntry | undefined) ?? null);
+      req.onerror = () => resolve(null);
+    });
+    if (!entry) return null;
+    if (!allowExpiredOffline && entry.expiresAt < Date.now()) {
+      return null;
+    }
+    return entry;
+  } catch {
+    return null;
+  }
 }

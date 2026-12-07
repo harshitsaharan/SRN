@@ -15,6 +15,11 @@ import {
   evaluateMusicalMatch,
   inferTrackVibe,
 } from './universalRecommendationEngine';
+import {
+  buildSongProfile,
+  MUSICAL_TAXONOMY,
+} from './musicIntelligenceProfile';
+import { dedupeCanonicalTracks } from './trackCanonicalizer';
 
 export interface ArtistMatch {
   id: string;
@@ -3351,6 +3356,96 @@ export async function fetchSmartShuffleRecommendations(
   }
 
   return await buildFilteredFromPool(pool, Math.max(limit * 2, 24));
+}
+
+const inFlightSeedDiscoveries = new Map<string, Promise<Track[]>>();
+
+/**
+ * Multi-strategy candidate discovery combining JioSaavn (search, artist radio, related playlists)
+ * and YouTube Music (search + Next Mix radio graph) with request deduplication and graceful fallback.
+ */
+export async function discoverCandidatesForSeed(
+  seedTrack: Track,
+  mode: 'auto_queue' | 'song_radio',
+  excludeIds: Set<string>,
+  excludeTitles: Set<string>,
+  limit = 24,
+  signal?: AbortSignal
+): Promise<Track[]> {
+  if (!seedTrack?.title || signal?.aborted) return [];
+  const flightKey = `${seedTrack.id}::${mode}`;
+  const existingFlight = inFlightSeedDiscoveries.get(flightKey);
+  if (existingFlight) {
+    return existingFlight;
+  }
+
+  const task = (async (): Promise<Track[]> => {
+    const profile = buildSongProfile(seedTrack);
+    const seedTitleLower = seedTrack.title.toLowerCase();
+
+    const primaryPromise = fetchSmartShuffleRecommendations(
+      seedTrack,
+      excludeIds,
+      excludeTitles,
+      Math.max(limit, 24),
+      signal
+    ).catch(() => [] as Track[]);
+
+    // Build dynamic subgenre, adjacent style, and era discovery queries strictly from SongProfile metadata
+    const subgenre = profile.subgenres.value?.[0] ?? '';
+    const broadGenre = profile.genres.value?.[0] ?? '';
+    const era = profile.era.value ?? '';
+    const lang =
+      profile.language.value && !['english', 'unknown'].includes(profile.language.value)
+        ? profile.language.value
+        : '';
+
+    const extraQueries: string[] = [];
+    if (mode === 'song_radio') {
+      const taxNode = subgenre ? MUSICAL_TAXONOMY.find((n) => n.id === subgenre) : undefined;
+      const adjacentSubgenre = taxNode?.adjacentSubgenres[0] ?? '';
+      if (subgenre) {
+        extraQueries.push(`${lang ? `${lang} ` : ''}${subgenre}${era ? ` ${era}` : ''} songs`.trim());
+      }
+      if (adjacentSubgenre) {
+        extraQueries.push(`${lang ? `${lang} ` : ''}${adjacentSubgenre} songs`.trim());
+      } else if (broadGenre && era) {
+        extraQueries.push(`${lang ? `${lang} ` : ''}${broadGenre} ${era} songs`.trim());
+      }
+    }
+
+    const extraBatches =
+      extraQueries.length > 0 && !signal?.aborted
+        ? await Promise.all(
+            extraQueries.slice(0, 2).map(async (q) => {
+              const [saavnRes, globalRes] = await Promise.all([
+                fetchSaavnSongsPage(q, 1, 10, signal)
+                  .then((r) => r.tracks)
+                  .catch(() => [] as Track[]),
+                searchGlobalMusicProviders(q, 8, signal).catch(() => [] as Track[]),
+              ]);
+              return [...saavnRes, ...globalRes];
+            })
+          )
+        : [];
+
+    const primaryTracks = await primaryPromise;
+    if (signal?.aborted) return [];
+
+    const merged = [...primaryTracks, ...extraBatches.flat()].filter(
+      (t) =>
+        !excludeIds.has(t.id) &&
+        !isLowQualityVariant(t, seedTitleLower) &&
+        !isCompilationOrJunkVideo(t.title, t.duration, t.artist, seedTrack.title)
+    );
+
+    return dedupeCanonicalTracks(merged, [seedTrack]).slice(0, Math.max(limit * 2, 32));
+  })().finally(() => {
+    inFlightSeedDiscoveries.delete(flightKey);
+  });
+
+  inFlightSeedDiscoveries.set(flightKey, task);
+  return task;
 }
 
 export async function fetchStationMixFast(

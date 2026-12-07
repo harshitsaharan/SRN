@@ -79,6 +79,7 @@ interface NowPlayingOverlayProps {
   onToggleShuffle: () => void;
   smartShuffleLoading?: boolean;
   smartMatchNotice?: string | null;
+  recommendationMode?: 'auto_queue' | 'song_radio';
   onRefreshSmartShuffle?: () => void;
   onOpenSleepTimer?: () => void;
   sleepTimerActive?: boolean;
@@ -130,6 +131,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
   onToggleShuffle,
   smartShuffleLoading = false,
   smartMatchNotice = null,
+  recommendationMode = 'auto_queue',
   onRefreshSmartShuffle,
   onOpenSleepTimer,
   sleepTimerActive = false,
@@ -420,6 +422,8 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 smartShuffleEnabled={settings.shuffleEnabled && settings.smartShuffleEnabled}
                 smartShuffleLoading={smartShuffleLoading}
                 smartMatchNotice={smartMatchNotice}
+                recommendationMode={recommendationMode}
+                onStartSongRadio={onStartRadio}
                 onRefreshSmartShuffle={onRefreshSmartShuffle}
                 onPlayAtIndex={onPlayAtIndex}
                 onReorderQueue={onReorderQueue}
@@ -824,6 +828,8 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
               smartShuffleEnabled={settings.shuffleEnabled && settings.smartShuffleEnabled}
               smartShuffleLoading={smartShuffleLoading}
               smartMatchNotice={smartMatchNotice}
+              recommendationMode={recommendationMode}
+              onStartSongRadio={onStartRadio}
               onRefreshSmartShuffle={onRefreshSmartShuffle}
               onPlayAtIndex={onPlayAtIndex}
               onReorderQueue={onReorderQueue}
@@ -870,6 +876,18 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             </div>
 
             <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
+              {onStartRadio && !track.isBuiltIn && (
+                <button
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onStartRadio(track);
+                  }}
+                  className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.07] hover:bg-white/15"
+                >
+                  <Radio className="w-4 h-4 text-[var(--ink-primary)]" />
+                  <span>Start Song Radio</span>
+                </button>
+              )}
               {onToggleAutoplaySimilar && !flowActive && (
                 <button
                   onClick={() => onToggleAutoplaySimilar()}

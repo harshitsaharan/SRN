@@ -10,8 +10,23 @@ import {
   evaluateMusicalMatch,
   getRecentRecommendationDiagnostics,
   isAiOrJunkTrack,
+  learnArtistKnowledgeFromTracks,
   rankUniversalRecommendations,
 } from './universalRecommendationEngine.ts';
+import {
+  buildSongProfile,
+  compareMusicalTaxonomy,
+} from './musicIntelligenceProfile.ts';
+import {
+  areCanonicalDuplicates,
+  buildCanonicalIdentity,
+  dedupeCanonicalTracks,
+} from './trackCanonicalizer.ts';
+import {
+  applyTasteInteraction,
+  createEmptyTasteModel,
+  evaluateTasteAlignment,
+} from './userTasteProfile.ts';
 
 function track(
   id: string,
@@ -680,4 +695,234 @@ test('original track filters reject covers and clean/slowed edits while preservi
       'https://i.ytimg.com/vi/NARhyydu5X8/hqdefault.jpg',
     ]
   );
+});
+
+test('SongProfile & taxonomy engine dynamically match Eazy-E "It\'s On" with West Coast Gangsta Rap / G-Funk and keep unknown fields unavailable', () => {
+  const eazySeed = track('seed-its-on', 'Eazy-E', {
+    title: "It's On",
+    album: "It's On (Dr. Dre) 187um Killa",
+    genre: 'Gangsta Rap',
+    genres: ['Gangsta Rap', 'West Coast Hip-Hop', 'Hip-Hop/Rap'],
+    releaseYear: 1993,
+    language: 'english',
+  });
+
+  const profile = buildSongProfile(eazySeed);
+  assert.equal(profile.era.value, '1990s');
+  assert.equal(profile.regionalScene.value, 'west_coast_us');
+  assert.ok(profile.subgenres.value?.includes('gangsta rap'));
+  assert.ok(profile.subgenres.value?.includes('west coast hip-hop'));
+  assert.equal(profile.audioFeatures.tempo.source, 'unavailable');
+  assert.equal(profile.audioFeatures.tempo.value, null);
+
+  const gFunkMatch = track('rec-gfunk', 'Warren G', {
+    title: 'Regulate',
+    genre: 'G-Funk',
+    genres: ['G-Funk', 'West Coast Hip-Hop'],
+    releaseYear: 1994,
+    language: 'english',
+    energy: 0.72,
+    tempo: 95,
+  });
+
+  const ninetiesWest = track('rec-west90s', 'Dr. Dre', {
+    title: 'Nuthin But a G Thang',
+    genre: 'West Coast Hip-Hop',
+    genres: ['West Coast Hip-Hop', 'Gangsta Rap'],
+    releaseYear: 1992,
+    language: 'english',
+  });
+
+  const modernPopClash = track('rec-pop', 'Taylor Swift', {
+    title: 'Cruel Summer',
+    genre: 'Synth-Pop',
+    genres: ['Pop', 'Synth-Pop'],
+    releaseYear: 2019,
+    language: 'english',
+    moodTags: ['happy', 'party'],
+  });
+
+  const taxGFunk = compareMusicalTaxonomy(profile, buildSongProfile(gFunkMatch));
+  assert.equal(taxGFunk.exactSubgenreMatch || taxGFunk.adjacentSubgenreMatch, true);
+
+  const rankedAuto = rankUniversalRecommendations({
+    anchorTrack: eazySeed,
+    currentTrack: eazySeed,
+    candidatePool: [modernPopClash, ninetiesWest, gFunkMatch],
+    recommendationMode: 'auto_queue',
+    strictRelevance: true,
+    limit: 6,
+  });
+  const ids = rankedAuto.map((t) => t.id);
+  assert.ok(ids.includes(ninetiesWest.id), '90s West Coast Gangsta Rap should qualify');
+  assert.ok(ids.includes(gFunkMatch.id), 'Adjacent G-Funk from same era should qualify');
+  assert.ok(!ids.includes(modernPopClash.id), 'Unrelated modern Synth-Pop must be rejected');
+});
+
+test('canonical track deduplication merges cross-provider duplicates safely while keeping distinct versions separate', () => {
+  const saavnOrig = track('saavn-abc', 'Daft Punk', {
+    title: 'Get Lucky (feat. Pharrell Williams)',
+    duration: 248,
+  });
+  const ytOrig = track('yt-xyz', 'Daft Punk', {
+    title: 'Daft Punk - Get Lucky (Official Audio) ft. Pharrell Williams',
+    duration: 251,
+  });
+  // Actually normalized title without 'Daft Punk -' vs with same base: check identical base titles across providers
+  const saavnCleanBase = track('saavn-lucky', 'Daft Punk', {
+    title: 'Instant Crush (feat. Julian Casablancas)',
+    duration: 337,
+  });
+  const appleSameBase = track('apple-song-999', 'Daft Punk', {
+    title: 'Instant Crush (feat. Julian Casablancas) [Official Audio]',
+    duration: 339,
+  });
+  const remixVersion = track('yt-remix-lucky', 'Daft Punk', {
+    title: 'Instant Crush (Club Remix)',
+    duration: 340,
+  });
+  const liveVersion = track('yt-live-lucky', 'Daft Punk', {
+    title: 'Instant Crush (Live at Coachella)',
+    duration: 342,
+  });
+  const acousticVersion = track('yt-acoustic-lucky', 'Daft Punk', {
+    title: 'Instant Crush (Acoustic)',
+    duration: 215,
+  });
+
+  assert.equal(areCanonicalDuplicates(saavnCleanBase, appleSameBase), true);
+  assert.equal(areCanonicalDuplicates(saavnCleanBase, remixVersion), false);
+  assert.equal(areCanonicalDuplicates(saavnCleanBase, liveVersion), false);
+  assert.equal(areCanonicalDuplicates(saavnCleanBase, acousticVersion), false);
+  assert.equal(buildCanonicalIdentity(saavnOrig).version, 'original');
+  assert.equal(buildCanonicalIdentity(ytOrig).version, 'original');
+
+  const deduped = dedupeCanonicalTracks([saavnCleanBase, appleSameBase, remixVersion, liveVersion, acousticVersion]);
+  assert.deepEqual(
+    deduped.map((t) => t.id),
+    [saavnCleanBase.id, remixVersion.id, liveVersion.id, acousticVersion.id]
+  );
+});
+
+test('UserTasteModel never penalizes an entire genre/artist from a single skip and rewards completions, likes, and manual queue adds', () => {
+  let taste = createEmptyTasteModel();
+  const trackOne = track('t-rock-1', 'Tame Impala', {
+    title: 'Let It Happen',
+    genre: 'Alternative Rock',
+    genres: ['Alternative Rock', 'Indie Rock'],
+    releaseYear: 2015,
+    language: 'english',
+  });
+  const trackTwo = track('t-rock-2', 'Foster The People', {
+    title: 'Helena Beat',
+    genre: 'Indie Rock',
+    genres: ['Indie Rock', 'Alternative Rock'],
+    releaseYear: 2011,
+    language: 'english',
+  });
+
+  // Single early skip must not penalize Indie/Alternative Rock or the artist
+  taste = applyTasteInteraction(taste, trackOne, 'skip', {
+    listenedSeconds: 10,
+    durationSeconds: 240,
+    now: 1000,
+  });
+  assert.equal(taste.artists['tame impala']?.affinity ?? 0, 0);
+  assert.equal(taste.subgenres['alternative rock']?.affinity ?? 0, 0);
+
+  // Full completion + like + manual queue add creates strong positive preference
+  taste = applyTasteInteraction(taste, trackTwo, 'play_completed', {
+    listenedSeconds: 200,
+    durationSeconds: 210,
+    now: 2000,
+  });
+  taste = applyTasteInteraction(taste, trackTwo, 'like', { now: 2100 });
+  taste = applyTasteInteraction(taste, trackTwo, 'manual_queue_add', { now: 2200 });
+
+  const alignment = evaluateTasteAlignment(buildSongProfile(trackTwo), taste, undefined, 2500);
+  assert.ok(alignment.score > 0.35);
+  assert.equal(alignment.hasStrongPositiveAffinity, true);
+  assert.equal(alignment.isRepeatedlySkipped, false);
+});
+
+test('universal engine supports diverse genres (Electronic, Classical/Sufi, Jazz, Metal) & separates Auto Queue from Song Radio', () => {
+  const deepHouseSeed = track('seed-house', 'Disclosure', {
+    title: 'Latch',
+    genre: 'Deep House',
+    genres: ['Deep House', 'Electronic'],
+    releaseYear: 2012,
+    energy: 0.74,
+    danceability: 0.78,
+    tempo: 122,
+    language: 'english',
+  });
+
+  const houseMatch = track('cand-house', 'Kaytranada', {
+    title: '10%',
+    genre: 'Deep House',
+    genres: ['Deep House', 'Electronic'],
+    releaseYear: 2019,
+    energy: 0.78,
+    danceability: 0.82,
+    tempo: 118,
+    language: 'english',
+  });
+
+  const sameArtistTrack = track('cand-same-disclosure', 'Disclosure', {
+    title: 'Omen',
+    genre: 'Deep House',
+    genres: ['Deep House', 'Electronic'],
+    releaseYear: 2015,
+    energy: 0.71,
+    danceability: 0.74,
+    tempo: 120,
+    language: 'english',
+  });
+
+  const adjacentSynth = track('cand-synth', 'CHVRCHES', {
+    title: 'The Mother We Share',
+    genre: 'Synth-Pop',
+    genres: ['Synth-Pop', 'Pop'],
+    releaseYear: 2013,
+    energy: 0.76,
+    danceability: 0.68,
+    tempo: 120,
+    language: 'english',
+  });
+
+  const metalClash = track('cand-metal', 'Metallica', {
+    title: 'Master of Puppets',
+    genre: 'Heavy Metal',
+    genres: ['Heavy Metal', 'Metal'],
+    releaseYear: 1986,
+    energy: 0.92,
+    acousticness: 0.01,
+    tempo: 212,
+    language: 'english',
+  });
+
+  const autoQueueRecs = rankUniversalRecommendations({
+    anchorTrack: deepHouseSeed,
+    currentTrack: deepHouseSeed,
+    candidatePool: [metalClash, adjacentSynth, sameArtistTrack, houseMatch],
+    recommendationMode: 'auto_queue',
+    strictRelevance: true,
+    limit: 5,
+  });
+
+  const songRadioRecs = rankUniversalRecommendations({
+    anchorTrack: deepHouseSeed,
+    currentTrack: deepHouseSeed,
+    candidatePool: [metalClash, adjacentSynth, sameArtistTrack, houseMatch],
+    recommendationMode: 'song_radio',
+    strictRelevance: true,
+    limit: 5,
+  });
+
+  assert.ok(!autoQueueRecs.some((t) => t.id === metalClash.id), 'Heavy Metal must not enter Deep House Auto Queue');
+  assert.ok(!songRadioRecs.some((t) => t.id === metalClash.id), 'Heavy Metal must not enter Deep House Song Radio');
+  assert.ok(songRadioRecs.some((t) => t.id === adjacentSynth.id), 'Song Radio should include compatible adjacent Synth-Pop');
+
+  const learned = learnArtistKnowledgeFromTracks([houseMatch, deepHouseSeed]);
+  assert.ok(learned.some((r) => r.artistKey === 'disclosure' && r.subgenres.includes('deep house')));
 });

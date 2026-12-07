@@ -31,7 +31,7 @@ import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { fetchRealLyricsForTrack } from './services/lyricsService';
 import { submitListenBrainz } from './services/listenBrainz';
 import { enrichTracksWithAudioFeatures } from './services/audioFeatureEnrichment';
-import { getRecommendedTracks, recordPlaybackEvent } from './services/playbackIntelligence';
+import { getRecommendedTracks, recordPlaybackEvent, recordTasteFeedback } from './services/playbackIntelligence';
 import { smartShuffle } from './services/recommendationAlgorithms';
 import {
   inferLanguageCode,
@@ -482,6 +482,8 @@ export function App() {
   });
   const [smartShuffleLoading, setSmartShuffleLoading] = useState(false);
   const [smartMatchNotice, setSmartMatchNotice] = useState<string | null>(null);
+  const [recommendationMode, setRecommendationMode] = useState<'auto_queue' | 'song_radio'>('auto_queue');
+  const recommendationModeRef = useRef<'auto_queue' | 'song_radio'>('auto_queue');
   const smartSeedKeyRef = useRef<string | null>(null);
   const sessionAnchorTrackRef = useRef<Track | null>(null);
   const unshuffledQueueRef = useRef<string[] | null>(null);
@@ -1077,6 +1079,7 @@ export function App() {
           : '');
       const vibePhrase = `${langHint ? `${langHint} ` : ''}${vibeLabelByBucket[activeVibe] || 'melodic'} songs`.trim();
 
+      const recMode = recommendationModeRef.current;
       const resRecs = await withTimeout(
         getRecommendedTracks({
           userId: stateRef.current.telemetryUserId,
@@ -1084,6 +1087,7 @@ export function App() {
           currentTrack: seedTrack,
           excludeTrackIds: [...excludeIds],
           excludeTrackTitles: [...excludeTitles],
+          mode: recMode,
           limit: Math.max(18, limit),
           signal,
         }).catch(() => [] as Track[]),
@@ -1142,6 +1146,7 @@ export function App() {
         sessionPlayedTitles: sessionPlayedTitlesRef.current,
         sessionPlayedArtists: sessionPlayedArtistsRef.current,
         failedStreamIds: failedStreamTrackIdsRef.current,
+        recommendationMode: recMode,
         preferDiscovery: true,
         strictRelevance: true,
         limit,
@@ -1369,6 +1374,7 @@ export function App() {
         if (isStale()) return;
         persistCurrentPlaybackState(seekAfterLoad ?? 0);
         recordPlaybackEvent(stateRef.current.telemetryUserId, track.id, 'play_start');
+        recordTasteFeedback(track, 'play_start');
         if (cfg.listenBrainzToken.trim()) {
           void submitListenBrainz(cfg.listenBrainzToken, track, 'playing_now');
         }
@@ -1716,6 +1722,10 @@ export function App() {
           if (sessionProgress.trackId === activeTrack.id && sessionProgress.seconds < 20) {
             recordPlaybackEvent(sessionProgress.userId, activeTrack.id, 'skip_early');
           }
+          recordTasteFeedback(activeTrack, 'skip', {
+            listenedSeconds,
+            durationSeconds: activeTrack.duration,
+          });
         }, 0);
       }
     },
@@ -1824,6 +1834,11 @@ export function App() {
               if (dur > 0 && progress.seconds >= dur * 0.75) {
                 progress.completed = true;
                 recordPlaybackEvent(progress.userId, trackId, 'play_completed');
+                const finishedTrack = stateRef.current.tracksById[trackId];
+                recordTasteFeedback(finishedTrack, 'play_completed', {
+                  listenedSeconds: progress.seconds,
+                  durationSeconds: dur,
+                });
               }
             }
           }
@@ -1959,6 +1974,8 @@ export function App() {
       }
       const track = sanitizeTrack(rawTrack);
       setFlowActive(false);
+      recommendationModeRef.current = 'auto_queue';
+      setRecommendationMode('auto_queue');
       playlistModeRef.current = false;
       unshuffledQueueRef.current = null;
       smartSeedKeyRef.current = null;
@@ -1967,6 +1984,10 @@ export function App() {
 
       const resolvedMode: PlayOnlineMode =
         mode ?? (contextTracks && contextTracks.length > 1 ? 'collection' : 'search');
+      if (resolvedMode !== 'radio') {
+        recommendationModeRef.current = 'auto_queue';
+        setRecommendationMode('auto_queue');
+      }
 
       const batch =
         contextTracks && contextTracks.length > 0
@@ -2039,13 +2060,15 @@ export function App() {
       const track = sanitizeTrack(rawTrack);
       sessionAnchorTrackRef.current = track;
       resetCurrentSessionMemory(track);
+      recommendationModeRef.current = 'song_radio';
+      setRecommendationMode('song_radio');
       updateSettings({
         shuffleEnabled: false,
         smartShuffleEnabled: false,
         autoplaySimilar: true,
       });
       handlePlayOnlineTrack(track, undefined, 'radio');
-      showToast(`Playing radio mix from "${track.title}"`);
+      showToast(`Starting Song Radio from "${track.title}"`);
     },
     [handlePlayOnlineTrack, resetCurrentSessionMemory, showToast, updateSettings]
   );
@@ -2055,6 +2078,8 @@ export function App() {
       const cleanList = rawList.filter((t) => !isAiOrJunkTrack(t)).map(sanitizeTrack);
       if (cleanList.length === 0) return;
       setFlowActive(false);
+      recommendationModeRef.current = 'auto_queue';
+      setRecommendationMode('auto_queue');
       playlistModeRef.current = false;
       unshuffledQueueRef.current = null;
       smartSeedKeyRef.current = null;
@@ -2239,6 +2264,7 @@ export function App() {
       setOnlineTracksMap((prev) => ({ ...prev, [track.id]: track }));
       mergeOnlineIntoStateRef({ [track.id]: track });
       insertManualTrackIntoQueue(track.id, track);
+      recordTasteFeedback(track, 'manual_queue_add');
       showToast(`Added "${track.title}" to Up Next`);
     },
     [insertManualTrackIntoQueue, mergeOnlineIntoStateRef, showToast]
@@ -2269,6 +2295,8 @@ export function App() {
   const handlePlayTrack = useCallback(
     (trackId: string, seekTo?: number) => {
       setFlowActive(false);
+      recommendationModeRef.current = 'auto_queue';
+      setRecommendationMode('auto_queue');
       playlistModeRef.current = false;
       unshuffledQueueRef.current = null;
       const pickedTrack = stateRef.current.tracksById[trackId] ?? null;
@@ -2424,8 +2452,12 @@ export function App() {
     (trackId: string) => {
       persistOnlineTrackMeta(trackId);
       const currentlyLiked = stateRef.current.favoriteIds.includes(trackId);
+      const likedTrack = stateRef.current.tracksById[trackId];
       if (!currentlyLiked) {
         recordPlaybackEvent(stateRef.current.telemetryUserId, trackId, 'like');
+        recordTasteFeedback(likedTrack, 'like');
+      } else {
+        recordTasteFeedback(likedTrack, 'unlike');
       }
       setFavoriteIds((prev) => {
         const exists = prev.includes(trackId);
@@ -5005,6 +5037,7 @@ export function App() {
           onToggleShuffle={handleToggleShuffle}
           smartShuffleLoading={smartShuffleLoading}
           smartMatchNotice={smartMatchNotice}
+          recommendationMode={recommendationMode}
           onRefreshSmartShuffle={handleRefreshSmartShuffle}
           onOpenSleepTimer={handleOpenSleepModal}
           sleepTimerActive={sleepDeadlineMs !== null || sleepAfterTrack}
@@ -5076,8 +5109,10 @@ export function App() {
                 smartShuffleEnabled={settings.shuffleEnabled && settings.smartShuffleEnabled}
                 smartShuffleLoading={smartShuffleLoading}
                 smartMatchNotice={smartMatchNotice}
+                recommendationMode={recommendationMode}
                 autoplaySimilar={settings.autoplaySimilar}
                 onToggleAutoplaySimilar={handleToggleAutoplaySimilar}
+                onStartSongRadio={handleStartSongRadio}
                 onRefreshSmartShuffle={handleRefreshSmartShuffle}
                 onPlayAtIndex={(idx) => void playAtQueueIndex(idx, false)}
                 onReorderQueue={handleReorderQueue}

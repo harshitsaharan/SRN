@@ -1,4 +1,12 @@
 import type { FlowTrackStats, Track } from '../types/music';
+import {
+  buildSongProfile,
+  compareMusicalTaxonomy,
+  type ArtistKnowledgeRecord,
+  type SongProfile,
+} from './musicIntelligenceProfile.ts';
+import { areCanonicalDuplicates, buildCanonicalIdentity } from './trackCanonicalizer.ts';
+import { evaluateTasteAlignment, type UserTasteModel } from './userTasteProfile.ts';
 
 export interface ArtistIdentityProfile {
   displayName: string;
@@ -9,6 +17,8 @@ export interface ArtistIdentityProfile {
   sampleTracks: Track[];
 }
 
+export type RecommendationStrategyMode = 'auto_queue' | 'song_radio';
+
 export interface UniversalRankingContext {
   anchorTrack?: Track | null;
   currentTrack?: Track | null;
@@ -18,6 +28,9 @@ export interface UniversalRankingContext {
   favoriteIds?: readonly string[];
   bannedIds?: readonly string[];
   flowStats?: Record<string, FlowTrackStats>;
+  tasteModel?: UserTasteModel | null;
+  artistKnowledge?: Record<string, ArtistKnowledgeRecord>;
+  recommendationMode?: RecommendationStrategyMode;
   sessionPlayedIds?: ReadonlySet<string>;
   sessionPlayedTitles?: ReadonlySet<string>;
   sessionPlayedArtists?: ReadonlySet<string>;
@@ -463,10 +476,15 @@ export function evaluateMusicalMatch(
   seed: Track,
   candidate: Track,
   weights: Readonly<VibeWeights> = DEFAULT_VIBE_WEIGHTS,
-  minSimilarity = DEFAULT_MIN_SIMILARITY
+  minSimilarity = DEFAULT_MIN_SIMILARITY,
+  artistKnowledge?: Record<string, ArtistKnowledgeRecord>
 ): MusicalMatchEvaluation {
   const seedMeta = readOptionalTrackMeta(seed);
   const candMeta = readOptionalTrackMeta(candidate);
+  const seedArtistKey = normalizeArtistKey(seed.artist ?? '');
+  const candArtistKey = normalizeArtistKey(candidate.artist ?? '');
+  const seedProfile = buildSongProfile(seed, seedArtistKey ? artistKnowledge?.[seedArtistKey] : undefined);
+  const candProfile = buildSongProfile(candidate, candArtistKey ? artistKnowledge?.[candArtistKey] : undefined);
   const seedVibe = inferTrackVibe(seed);
   const candVibe = inferTrackVibe(candidate);
 
@@ -496,12 +514,25 @@ export function evaluateMusicalMatch(
     if (moodSim >= 0.6) matchedCharacteristics.push(`mood:${candVibe}`);
   }
 
-  // 2. Genre / subgenre compatibility
-  if (seedMeta.genres.size > 0 && candMeta.genres.size > 0) {
-    const genreSim = setJaccardOverlap(seedMeta.genres, candMeta.genres);
+  // 2. Hierarchical genre & subgenre taxonomy compatibility
+  const taxonomy = compareMusicalTaxonomy(seedProfile, candProfile);
+  if (taxonomy.hasEvidence || (seedMeta.genres.size > 0 && candMeta.genres.size > 0)) {
+    const legacySim =
+      seedMeta.genres.size > 0 && candMeta.genres.size > 0
+        ? setJaccardOverlap(seedMeta.genres, candMeta.genres)
+        : taxonomy.score;
+    const genreSim = taxonomy.hasEvidence
+      ? Math.max(taxonomy.score, legacySim * 0.75)
+      : legacySim;
     weightedScore += genreSim * weights.genre;
     weightSum += weights.genre;
-    if (genreSim >= 0.4) matchedCharacteristics.push('genre');
+    if (taxonomy.exactSubgenreMatch) {
+      matchedCharacteristics.push('subgenre');
+    } else if (taxonomy.adjacentSubgenreMatch) {
+      matchedCharacteristics.push('style');
+    } else if (genreSim >= 0.4) {
+      matchedCharacteristics.push('genre');
+    }
   }
 
   // 3. Energy level similarity (only when both have real energy values)
@@ -576,7 +607,18 @@ export function evaluateMusicalMatch(
     if (vocalSim >= 0.8) matchedCharacteristics.push('vocal_style');
   }
 
-  // 8. Verified collaborative listener radio graph (e.g. YouTube Music Next Mix RD<videoId>)
+  // 8. Release era & regional scene closeness when both tracks carry reliable values
+  if (seedProfile.releaseYear.value !== null && candProfile.releaseYear.value !== null) {
+    const yearDiff = Math.abs(seedProfile.releaseYear.value - candProfile.releaseYear.value);
+    const eraSim =
+      yearDiff <= 6 ? 0.95 : yearDiff <= 12 ? 0.72 : yearDiff <= 22 ? 0.45 : 0.15;
+    const eraWeight = 0.08;
+    weightedScore += eraSim * eraWeight;
+    weightSum += eraWeight;
+    if (eraSim >= 0.72) matchedCharacteristics.push('era');
+  }
+
+  // 9. Verified collaborative listener radio graph (e.g. YouTube Music Next Mix RD<videoId>)
   // Provides signal when tracks lack ReccoBeats audio features, while still rejected on any audio/vibe/language clash
   if (candidate.recommendationOrigin === 'yt_radio') {
     const collabWeight = 0.24;
@@ -597,17 +639,29 @@ export function evaluateMusicalMatch(
     };
   }
 
-  // When metadata-only (0 audio features and no verified yt_radio graph), bound similarity by verified evidence
-  // so bare zero-genre title keyword matches cannot outrank verified yt_radio or audio-matched tracks
+  // When metadata-only (0 audio features and no verified yt_radio graph), allow high-confidence taxonomy subgenre matches
+  // while bounding weak generic keyword matches so they cannot outrank verified audio/yt_radio matches.
   const rawSim = weightedScore / weightSum;
-  const similarity =
+  let similarity =
     audioMatchCount === 0 && candidate.recommendationOrigin !== 'yt_radio'
-      ? candMeta.genres.size === 0
+      ? candMeta.genres.size === 0 && !taxonomy.exactSubgenreMatch
         ? Math.min(0.56, rawSim * 0.65)
-        : Math.min(0.68, rawSim * 0.78)
+        : taxonomy.exactSubgenreMatch || taxonomy.adjacentSubgenreMatch
+          ? Math.min(0.78, rawSim * 0.88)
+          : Math.min(0.68, rawSim * 0.78)
       : audioMatchCount === 0
         ? Math.min(0.84, rawSim * 0.92)
         : rawSim;
+
+  // When both tracks carry explicit non-overlapping musical taxonomy & no adjacent subgenre link,
+  // prevent coarse mood/energy labels alone from overriding incompatible genres.
+  if (
+    taxonomy.hasEvidence &&
+    taxonomy.score < 0.2 &&
+    candidate.recommendationOrigin !== 'yt_radio'
+  ) {
+    similarity = Math.max(0, similarity - 0.18);
+  }
   if (isClashingVibePair(seedVibe, candVibe)) {
     const penalized = Math.max(0, similarity - 0.45);
     return {
@@ -970,15 +1024,54 @@ export function scoreUniversalCandidate(
   if (ctx.failedStreamIds?.has(candidate.id)) return -9999;
   if (ctx.bannedIds?.includes(candidate.id)) return -9999;
 
+  const mode = ctx.recommendationMode ?? 'auto_queue';
+  const isRadioMode = mode === 'song_radio';
   let score = 40;
   const seed = ctx.currentTrack ?? ctx.anchorTrack ?? null;
   const candTitleKey = normalizeSongTitleKey(candidate.title ?? '');
   const candArtistKey = normalizeArtistKey(candidate.artist ?? '');
+  const candProfile = buildSongProfile(
+    candidate,
+    candArtistKey ? ctx.artistKnowledge?.[candArtistKey] : undefined
+  );
 
   if (seed) {
-    const similarity = computeVibeSimilarityScore(seed, candidate);
-    // Primary driver: musical, audio-feature & vibe similarity (0..1 -> 0..85 pts)
-    score += similarity * 85;
+    const seedArtistKey = normalizeArtistKey(seed.artist ?? '');
+    const seedProfile = buildSongProfile(
+      seed,
+      seedArtistKey ? ctx.artistKnowledge?.[seedArtistKey] : undefined
+    );
+    const evaluation = evaluateMusicalMatch(
+      seed,
+      candidate,
+      DEFAULT_VIBE_WEIGHTS,
+      isRadioMode ? 0.5 : DEFAULT_MIN_SIMILARITY,
+      ctx.artistKnowledge
+    );
+    const similarity = evaluation.tier === 'unknown' ? 0.35 : evaluation.similarity;
+    // Primary driver: Auto Queue leans slightly closer on direct similarity; Song Radio blends musical discovery
+    score += similarity * (isRadioMode ? 76 : 90);
+
+    const taxonomy = compareMusicalTaxonomy(seedProfile, candProfile);
+    if (taxonomy.exactSubgenreMatch) {
+      score += 10;
+    } else if (taxonomy.adjacentSubgenreMatch) {
+      score += isRadioMode ? 10 : 5;
+    }
+
+    if (
+      seedProfile.regionalScene.value &&
+      candProfile.regionalScene.value &&
+      seedProfile.regionalScene.value === candProfile.regionalScene.value
+    ) {
+      score += 6;
+    }
+
+    if (seedProfile.releaseYear.value !== null && candProfile.releaseYear.value !== null) {
+      const yrDiff = Math.abs(seedProfile.releaseYear.value - candProfile.releaseYear.value);
+      if (yrDiff <= 8) score += 6;
+      else if (yrDiff <= 15) score += 2;
+    }
 
     const seedMeta = readOptionalTrackMeta(seed);
     const candMeta = readOptionalTrackMeta(candidate);
@@ -989,10 +1082,11 @@ export function scoreUniversalCandidate(
       score -= strictPenalty(ctx.strictRelevance);
     }
 
-    // Minimal artist affinity so other artists with closer sound/vibe win cleanly
-    const seedArtistKey = normalizeArtistKey(seed.artist ?? '');
+    // In Song Radio, favor discovering compatible related/new artists over same-artist dominance
     if (seedArtistKey && candArtistKey === seedArtistKey) {
-      score += ctx.preferDiscovery ? 2 : 5;
+      score += isRadioMode ? 1 : ctx.preferDiscovery ? 2 : 5;
+    } else if (candArtistKey && isRadioMode && !clashes) {
+      score += 8;
     }
 
     // Gentle language continuity when compatible; reward strong cross-language vibe matches
@@ -1010,9 +1104,16 @@ export function scoreUniversalCandidate(
       score += 14;
     }
 
-    if (ctx.strictRelevance && !isMusicallyCoherent(seed, candidate, true)) {
+    if (ctx.strictRelevance && !evaluation.accepted) {
       score -= 25;
     }
+  }
+
+  const tasteEval = evaluateTasteAlignment(candProfile, ctx.tasteModel, ctx.flowStats);
+  if (tasteEval.score > 0) {
+    score += tasteEval.score * (isRadioMode ? 14 : 18);
+  } else if (tasteEval.isRepeatedlySkipped) {
+    score -= 28;
   }
 
   if (ctx.favoriteIds?.includes(candidate.id)) {
@@ -1020,7 +1121,7 @@ export function scoreUniversalCandidate(
   }
 
   const stats = ctx.flowStats?.[candidate.id];
-  if (stats) {
+  if (stats && !ctx.tasteModel) {
     score += Math.min(18, (stats.plays ?? 0) * 2.5);
     score -= Math.min(45, (stats.skips ?? 0) * 14);
   }
@@ -1037,7 +1138,7 @@ export function scoreUniversalCandidate(
     score -= 60;
   }
   if (candArtistKey && ctx.sessionPlayedArtists?.has(candArtistKey)) {
-    score -= ctx.preferDiscovery ? 10 : 5;
+    score -= isRadioMode ? 14 : ctx.preferDiscovery ? 10 : 5;
   }
 
   if (candidate.audioUrl?.startsWith('http') || candidate.ytVideoId) {
@@ -1051,29 +1152,139 @@ function strictPenalty(strictRelevance?: boolean): number {
   return strictRelevance ? 45 : 28;
 }
 
+function formatRecommendationExplanation(
+  evaluation: MusicalMatchEvaluation,
+  seed: Track,
+  candidate: Track,
+  seedProfile: SongProfile,
+  candProfile: SongProfile,
+  ctx: UniversalRankingContext
+): string {
+  const mode = ctx.recommendationMode ?? 'auto_queue';
+  const tags: string[] = [];
+  if (evaluation.matchedCharacteristics.includes('subgenre')) {
+    const sg = candProfile.subgenres.value?.[0];
+    tags.push(sg ? `Similar subgenre (${sg})` : 'Similar subgenre');
+  } else if (evaluation.matchedCharacteristics.includes('style')) {
+    tags.push('Similar musical style');
+  }
+
+  if (evaluation.audioMatchCount >= 2) {
+    tags.push('Similar audio characteristics');
+  }
+
+  if (evaluation.matchedCharacteristics.some((c) => c.startsWith('mood:'))) {
+    tags.push('Similar mood');
+  }
+
+  if (evaluation.matchedCharacteristics.includes('era') && candProfile.era.value) {
+    tags.push(`Same musical era (${candProfile.era.value})`);
+  }
+
+  const seedArtist = normalizeArtistKey(seed.artist ?? '');
+  const candArtist = normalizeArtistKey(candidate.artist ?? '');
+  if (seedArtist && candArtist && seedArtist !== candArtist) {
+    const tasteEval = evaluateTasteAlignment(candProfile, ctx.tasteModel, ctx.flowStats);
+    if (tasteEval.hasStrongPositiveAffinity) {
+      tags.push('Based on listening history');
+    } else if (
+      candProfile.subgenres.value &&
+      seedProfile.subgenres.value &&
+      mode === 'song_radio'
+    ) {
+      tags.push('Related artist');
+    }
+  }
+
+  if (tags.length === 0) {
+    if (evaluation.matchedCharacteristics.includes('radio_graph')) {
+      tags.push(mode === 'song_radio' ? 'Discover related music' : 'Related track radio');
+    } else if (evaluation.matchedCharacteristics.includes('genre')) {
+      tags.push('Similar musical style');
+    }
+  }
+
+  const pct = Math.round(evaluation.similarity * 100);
+  return tags.length > 0 ? `${tags.slice(0, 2).join(' • ')} (${pct}%)` : `${pct}% vibe match`;
+}
+
+export function learnArtistKnowledgeFromTracks(
+  tracks: readonly Track[],
+  existing: Record<string, ArtistKnowledgeRecord> = {}
+): ArtistKnowledgeRecord[] {
+  const updated = new Map<string, ArtistKnowledgeRecord>();
+  const now = Date.now();
+
+  for (const tr of tracks) {
+    if (!tr || isAiOrJunkTrack(tr)) continue;
+    const key = normalizeArtistKey(tr.artist ?? '');
+    if (!key) continue;
+    const profile = buildSongProfile(tr, existing[key]);
+    const prev = updated.get(key) ?? existing[key];
+    const genreSet = new Set<string>([
+      ...(prev?.genres ?? []),
+      ...(profile.genres.value ?? []),
+    ]);
+    const subSet = new Set<string>([
+      ...(prev?.subgenres ?? []),
+      ...(profile.subgenres.value ?? []),
+    ]);
+    const relatedSet = new Set<string>([
+      ...(prev?.relatedArtists ?? []),
+      ...profile.featuredArtists,
+    ]);
+    const nextSamples = (prev?.sampleCount ?? 0) + 1;
+
+    updated.set(key, {
+      artistKey: key,
+      displayName: prev?.displayName || tr.artist,
+      genres: [...genreSet].slice(0, 8),
+      subgenres: [...subSet].slice(0, 10),
+      regionalScene: prev?.regionalScene || profile.regionalScene.value || undefined,
+      language: prev?.language || profile.language.value || undefined,
+      relatedArtists: [...relatedSet].slice(0, 16),
+      sampleCount: nextSamples,
+      confidence: Math.min(0.92, 0.45 + nextSamples * 0.08),
+      updatedAt: now,
+    });
+  }
+
+  return [...updated.values()];
+}
+
 export function rankUniversalRecommendations(ctx: UniversalRankingContext): Track[] {
   const limit = ctx.limit ?? 12;
+  const mode = ctx.recommendationMode ?? 'auto_queue';
   const seed = ctx.currentTrack ?? ctx.anchorTrack ?? null;
-  const minSimilarity = ctx.minSimilarity ?? DEFAULT_MIN_SIMILARITY;
+  const minSimilarity = ctx.minSimilarity ?? (mode === 'song_radio' ? 0.5 : DEFAULT_MIN_SIMILARITY);
   const seedTitleKey = seed ? normalizeSongTitleKey(seed.title ?? '') : '';
+  const seedArtistKey = seed ? normalizeArtistKey(seed.artist ?? '') : '';
+  const seedProfile = seed
+    ? buildSongProfile(seed, seedArtistKey ? ctx.artistKnowledge?.[seedArtistKey] : undefined)
+    : null;
   const seenIds = new Set<string>();
-  const seenTitles = new Set<string>();
+  const acceptedCanonicalTracks: Track[] = [];
+  const seenCanonicalKeys = new Set<string>();
   const primaryPool: Track[] = [];
   const fallbackPool: Track[] = [];
   const now = Date.now();
 
   for (const item of ctx.candidatePool) {
     if (!item || !item.id || isAiOrJunkTrack(item)) continue;
-    if (seed && item.id === seed.id) continue;
+    if (seed && (item.id === seed.id || areCanonicalDuplicates(seed, item))) continue;
     if (ctx.failedStreamIds?.has(item.id) || ctx.bannedIds?.includes(item.id)) continue;
     if (seenIds.has(item.id)) continue;
 
+    const canonical = buildCanonicalIdentity(item);
     const titleKey = normalizeSongTitleKey(item.title ?? '');
-    if (seedTitleKey && titleKey && titleKey === seedTitleKey) continue;
-    if (titleKey && seenTitles.has(titleKey)) continue;
+    if (seedTitleKey && titleKey && titleKey === seedTitleKey && canonical.version === seedProfile?.version) {
+      continue;
+    }
+    if (seenCanonicalKeys.has(canonical.canonicalKey)) continue;
+    if (acceptedCanonicalTracks.some((ex) => areCanonicalDuplicates(item, ex))) continue;
 
     seenIds.add(item.id);
-    if (titleKey) seenTitles.add(titleKey);
+    seenCanonicalKeys.add(canonical.canonicalKey);
 
     const alreadyPlayed =
       Boolean(ctx.sessionPlayedIds?.has(item.id)) ||
@@ -1102,8 +1313,19 @@ export function rankUniversalRecommendations(ctx: UniversalRankingContext): Trac
       continue;
     }
 
-    if (seed) {
-      const evaluation = evaluateMusicalMatch(seed, item, DEFAULT_VIBE_WEIGHTS, minSimilarity);
+    if (seed && seedProfile) {
+      const candArtistKey = normalizeArtistKey(item.artist ?? '');
+      const candProfile = buildSongProfile(
+        item,
+        candArtistKey ? ctx.artistKnowledge?.[candArtistKey] : undefined
+      );
+      const evaluation = evaluateMusicalMatch(
+        seed,
+        item,
+        DEFAULT_VIBE_WEIGHTS,
+        minSimilarity,
+        ctx.artistKnowledge
+      );
       // Guard session continuity against jarring swings from original user anchor
       const anchorClash =
         ctx.anchorTrack && ctx.anchorTrack.id !== seed.id
@@ -1141,17 +1363,21 @@ export function rankUniversalRecommendations(ctx: UniversalRankingContext): Trac
         continue;
       }
 
-      const reasonSummary =
-        evaluation.matchedCharacteristics.length > 0
-          ? `Matched ${evaluation.matchedCharacteristics.slice(0, 3).join(', ')} (${Math.round(
-              evaluation.similarity * 100
-            )}%)`
-          : `${Math.round(evaluation.similarity * 100)}% vibe match`;
+      acceptedCanonicalTracks.push(item);
+      const reasonSummary = formatRecommendationExplanation(
+        evaluation,
+        seed,
+        item,
+        seedProfile,
+        candProfile,
+        ctx
+      );
       primaryPool.push({
         ...item,
-        smartReason: item.smartReason || reasonSummary,
+        smartReason: reasonSummary || item.smartReason,
       });
     } else {
+      acceptedCanonicalTracks.push(item);
       primaryPool.push(item);
     }
   }
@@ -1165,15 +1391,21 @@ export function rankUniversalRecommendations(ctx: UniversalRankingContext): Trac
       ? primaryPool
       : fallbackPool.sort((a, b) => scoreUniversalCandidate(b, ctx) - scoreUniversalCandidate(a, ctx));
 
-  // Enforce per-artist variety cap so one artist never dominates Vibe Radio
+  // Enforce per-artist variety cap & prevent back-to-back artist streaks
   const diversified: Track[] = [];
   const overflow: Track[] = [];
   const artistCounts = new Map<string, number>();
+  const maxArtistCap = mode === 'song_radio' ? 2 : 2;
 
   for (const item of sourceList) {
     const aKey = normalizeArtistKey(item.artist ?? '') || item.id;
     const count = artistCounts.get(aKey) ?? 0;
-    if (count < 2) {
+    const prevArtistKey =
+      diversified.length > 0
+        ? normalizeArtistKey(diversified[diversified.length - 1].artist ?? '')
+        : '';
+
+    if (count < maxArtistCap && (prevArtistKey !== aKey || overflow.length > 2)) {
       artistCounts.set(aKey, count + 1);
       diversified.push(item);
       if (diversified.length >= limit) break;

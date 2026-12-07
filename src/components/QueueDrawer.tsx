@@ -27,8 +27,10 @@ interface QueuePanelProps {
   smartShuffleEnabled?: boolean;
   smartShuffleLoading?: boolean;
   smartMatchNotice?: string | null;
+  recommendationMode?: 'auto_queue' | 'song_radio';
   autoplaySimilar?: boolean;
   onToggleAutoplaySimilar?: () => void;
+  onStartSongRadio?: (track: Track) => void;
   onRefreshSmartShuffle?: () => void;
   onPlayAtIndex: (idx: number) => void;
   onReorderQueue: (fromIdx: number, toIdx: number) => void;
@@ -49,8 +51,10 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
   smartShuffleEnabled = false,
   smartShuffleLoading = false,
   smartMatchNotice = null,
+  recommendationMode = 'auto_queue',
   autoplaySimilar = true,
   onToggleAutoplaySimilar,
+  onStartSongRadio,
   onRefreshSmartShuffle,
   onPlayAtIndex,
   onReorderQueue,
@@ -125,6 +129,18 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
             >
               <Radio className="w-2.5 h-2.5" />
               FLOW
+            </span>
+          )}
+          {!flowActive && recommendationMode === 'song_radio' && (
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                isLight
+                  ? 'bg-violet-500/15 text-violet-700 border-violet-600/25'
+                  : 'bg-violet-500/20 text-violet-300 border-violet-500/35'
+              }`}
+            >
+              <Radio className="w-2.5 h-2.5" />
+              {smartShuffleLoading ? 'TUNING RADIO...' : 'SONG RADIO'}
             </span>
           )}
           {smartShuffleEnabled && (
@@ -329,19 +345,32 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
                     : `Similar tracks will auto-queue based on “${currentTrack.title}”.`}
                 </div>
               )}
-              {currentTrack &&
-                onRefreshSmartShuffle &&
-                (autoplaySimilar || smartShuffleEnabled || flowActive) && (
-                  <button
-                    type="button"
-                    onClick={onRefreshSmartShuffle}
-                    disabled={smartShuffleLoading}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] transition disabled:opacity-40"
-                  >
-                    <RefreshCw className={`w-3 h-3 ${smartShuffleLoading ? 'animate-spin' : ''}`} />
-                    <span>{smartShuffleLoading ? 'Finding similar...' : 'Queue similar tracks'}</span>
-                  </button>
-                )}
+              {currentTrack && (
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  {onRefreshSmartShuffle &&
+                    (autoplaySimilar || smartShuffleEnabled || flowActive) && (
+                      <button
+                        type="button"
+                        onClick={onRefreshSmartShuffle}
+                        disabled={smartShuffleLoading}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] transition disabled:opacity-40"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${smartShuffleLoading ? 'animate-spin' : ''}`} />
+                        <span>{smartShuffleLoading ? 'Finding similar...' : 'Queue similar tracks'}</span>
+                      </button>
+                    )}
+                  {onStartSongRadio && !currentTrack.isBuiltIn && (
+                    <button
+                      type="button"
+                      onClick={() => onStartSongRadio(currentTrack)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold border border-violet-400/35 bg-violet-500/15 hover:bg-violet-500/25 text-violet-200 transition"
+                    >
+                      <Radio className="w-3 h-3" />
+                      <span>Start Song Radio</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           ) : (
             <div className="space-y-1.5">
@@ -415,7 +444,11 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
                       </div>
                       <div className="text-[11px] opacity-65 truncate">
                         {track.artist}
-                        {track.smartSeedTitle ? ` • Like "${track.smartSeedTitle}"` : ''}
+                        {track.smartReason
+                          ? ` • ${track.smartReason}`
+                          : track.smartSeedTitle
+                            ? ` • Like "${track.smartSeedTitle}"`
+                            : ''}
                       </div>
                     </div>
                     <div className="flex items-center gap-0.5 shrink-0">
