@@ -62,8 +62,9 @@ jobs:
           fi
 
           if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
-            echo "All four Android signing secrets must be configured together." >&2
-            exit 1
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Some Android signing secrets are missing. Only a debug APK will be built; no update APK will be published."
+            exit 0
           fi
 
           KEYSTORE_PATH="$RUNNER_TEMP/srn-release.keystore"
@@ -78,7 +79,7 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon -PversionCode=${{ github.run_number }} -PversionName=1.0.${{ github.run_number }}
+          ./gradlew assembleDebug --no-daemon -PversionCode=${{ github.run_number }}
 
       - name: Upload SRN APK
         uses: actions/upload-artifact@v4
@@ -90,7 +91,7 @@ jobs:
       - name: Build signed Release APK
         if: steps.release-signing.outputs.configured == 'true'
         working-directory: android
-        run: ./gradlew assembleRelease --no-daemon -PversionCode=${{ github.run_number }} -PversionName=1.0.${{ github.run_number }}
+        run: ./gradlew assembleRelease --no-daemon -PversionCode=${{ github.run_number }}
 
       - name: Upload signed Release APK
         if: steps.release-signing.outputs.configured == 'true'
