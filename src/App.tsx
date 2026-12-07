@@ -3277,7 +3277,7 @@ export function App() {
           await navigator.share({
             title: track.title,
             text: shareText,
-            url: track.audioUrl.startsWith('http') ? track.audioUrl : undefined,
+            url: track.audioUrl?.startsWith('http') ? track.audioUrl : undefined,
           });
           return;
         }
@@ -5364,7 +5364,12 @@ export function App() {
         }
         onClose={() => setActionModalTrack(null)}
         onPlayNow={(t) => {
-          if (t.audioUrl.startsWith('http') || t.ytVideoId) {
+          if (
+            !t.isBuiltIn &&
+            (Boolean(t.audioUrl?.startsWith('http')) ||
+              Boolean(t.ytVideoId) ||
+              !stateRef.current.tracksById[t.id])
+          ) {
             handlePlayOnlineTrack(t);
           } else {
             handlePlayTrack(t.id);
@@ -5372,7 +5377,12 @@ export function App() {
         }}
         onPlayNext={handlePlayNextTrack}
         onAddToQueue={(t) => {
-          if (t.audioUrl.startsWith('http') || t.ytVideoId) {
+          if (
+            !t.isBuiltIn &&
+            (Boolean(t.audioUrl?.startsWith('http')) ||
+              Boolean(t.ytVideoId) ||
+              !stateRef.current.tracksById[t.id])
+          ) {
             handleAddOnlineTrackToQueue(t);
           } else {
             handleAddToQueue(t.id);

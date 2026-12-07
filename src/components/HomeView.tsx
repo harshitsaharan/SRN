@@ -36,6 +36,9 @@ import { AppSettings, FlowTrackStats, PlayOnlineMode, Track } from '../types/mus
 import { countLocalArtistPlays } from '../utils/artistMetrics';
 import { formatTime } from '../utils/lrcParser';
 
+const isRemoteCatalogTrack = (t: Track): boolean =>
+  Boolean(t.audioUrl?.startsWith('http')) || Boolean(t.ytVideoId) || (!t.isBuiltIn && !t.audioUrl);
+
 const POPULAR_RADIOS = [
   {
     id: 'arijit-radio',
@@ -1623,7 +1626,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                 <button
                   key={t.id}
                   onClick={() =>
-                    t.audioUrl.startsWith('http') && onPlayOnlineTrack
+                    isRemoteCatalogTrack(t) && onPlayOnlineTrack
                       ? onPlayOnlineTrack(t, displayRecentPool, 'search')
                       : onPlayTrack(t.id)
                   }
@@ -1668,7 +1671,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                     >
                       <button
                         onClick={() =>
-                          t.audioUrl.startsWith('http') && onPlayOnlineTrack
+                          isRemoteCatalogTrack(t) && onPlayOnlineTrack
                             ? onPlayOnlineTrack(t, displayRecentPool, 'search')
                             : onPlayTrack(t.id)
                         }
@@ -1721,7 +1724,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                         onClick={() => {
                           if (onOpenTrackMenu) {
                             onOpenTrackMenu(t);
-                          } else if (t.audioUrl.startsWith('http') && onAddOnlineTrackToQueue) {
+                          } else if (isRemoteCatalogTrack(t) && onAddOnlineTrackToQueue) {
                             onAddOnlineTrackToQueue(t);
                           } else if (isLiked) {
                             onAddToQueue(t.id);
@@ -1778,7 +1781,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                   <div key={track.id} className="flex items-center gap-3 py-2.5">
                     <button
                       onClick={() => {
-                        if ((track.audioUrl.startsWith('http') || track.ytVideoId) && onPlayOnlineTrack) {
+                        if (isRemoteCatalogTrack(track) && onPlayOnlineTrack) {
                           onPlayOnlineTrack(track, recentTracks);
                         } else {
                           onPlayTrack(track.id);
@@ -1807,7 +1810,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                     </span>
                     <button
                       onClick={() => {
-                        if ((track.audioUrl.startsWith('http') || track.ytVideoId) && onAddOnlineTrackToQueue) {
+                        if (isRemoteCatalogTrack(track) && onAddOnlineTrackToQueue) {
                           onAddOnlineTrackToQueue(track);
                         } else {
                           onAddToQueue(track.id);
@@ -1846,7 +1849,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                 <button
                   key={`listen-${track.id}`}
                   onClick={() =>
-                    (track.audioUrl.startsWith('http') || track.ytVideoId) && onPlayOnlineTrack
+                    isRemoteCatalogTrack(track) && onPlayOnlineTrack
                       ? onPlayOnlineTrack(track, displayRecentPool, 'search')
                       : onPlayTrack(track.id)
                   }

@@ -707,7 +707,16 @@ export function evaluateMusicalMatch(
     if (eraSim >= 0.72) matchedCharacteristics.push('era');
   }
 
-  // 9. Radio graph is a weak discovery hint, not a substitute for track metadata or audio evidence.
+  // 9. Same-artist relationship (moderate weight; never overrides vibe, audio, or language clashes)
+  const isSameArtist = Boolean(seedArtistKey && seedArtistKey === candArtistKey);
+  if (isSameArtist) {
+    const artistWeight = 0.18;
+    weightedScore += 0.88 * artistWeight;
+    weightSum += artistWeight;
+    matchedCharacteristics.push('artist');
+  }
+
+  // 10. Radio graph is a weak discovery hint, not a substitute for track metadata or audio evidence.
   if (candidate.recommendationOrigin === 'yt_radio') {
     const collabWeight = 0.08;
     weightedScore += 0.65 * collabWeight;
@@ -731,10 +740,10 @@ export function evaluateMusicalMatch(
   const rawSim = weightedScore / weightSum;
   let similarity =
     audioMatchCount === 0
-      ? candMeta.genres.size === 0 && !taxonomy.exactSubgenreMatch
-        ? Math.min(0.56, rawSim * 0.65)
-        : taxonomy.exactSubgenreMatch || taxonomy.adjacentSubgenreMatch
-          ? Math.min(0.78, rawSim * 0.88)
+      ? isSameArtist || taxonomy.exactSubgenreMatch || taxonomy.adjacentSubgenreMatch
+        ? Math.min(0.78, rawSim * 0.88)
+        : candMeta.genres.size === 0
+          ? Math.min(0.56, rawSim * 0.65)
           : Math.min(0.68, rawSim * 0.78)
       : rawSim;
 
