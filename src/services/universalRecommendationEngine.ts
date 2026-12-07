@@ -1024,7 +1024,8 @@ function getTrackLanguage(track: Track): string {
   }
 
   const artistLang = inferLanguageCode(track.artist ?? '');
-  if (artistLang !== 'en' && artistLang !== 'unknown') {
+  // A surname is not a language: "Raju Punjabi" sings in Haryanvi.
+  if (artistLang !== 'en' && artistLang !== 'unknown' && !track.language) {
     return artistLang;
   }
 

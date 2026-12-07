@@ -370,8 +370,9 @@ export function buildSongProfile(
     .map((g) => g.trim().toLowerCase())
     .filter((g) => Boolean(g) && !IGNORE_PLACEHOLDER_GENRES.has(g) && !(stripPoisonedIndic && MIP_INDIC_RX.test(g)));
 
+  // A radio pick's title says nothing about genre ("Symphony of Destruction" is metal).
   const trackSearchText = [
-    track.title ?? '',
+    track.recommendationOrigin === 'yt_radio' ? '' : (track.title ?? ''),
     track.album ?? '',
     ...rawGenreList,
     ...(track.moodTags ?? []),
