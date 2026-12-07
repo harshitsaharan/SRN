@@ -4,6 +4,7 @@ import { generateProceduralCover, upgradeArtworkUrl } from '../utils/artworkEngi
 import { decryptSaavnMediaUrl } from '../utils/saavnCrypto';
 import {
   cleanYoutubeChannelName,
+  extractCleanSongTitle,
   filterOfficialArtistTracks,
   isCompilationOrJunkVideo,
   isOfficialArtistTrack,
@@ -962,9 +963,10 @@ function makeYtGlobalTrack(params: {
   sourceLabel?: string;
 }): Track {
   const dur = params.duration > 40 ? params.duration : 225;
+  const cleanedTitle = extractCleanSongTitle(params.title, params.artist);
   return {
     id: `yt-${params.videoId}`,
-    title: params.title,
+    title: cleanedTitle,
     artist: params.artist,
     album: 'Global Music Catalog',
     genre: 'Worldwide',
@@ -976,7 +978,7 @@ function makeYtGlobalTrack(params: {
     format: 'Global Stream AAC',
     coverUrl:
       params.thumbnail ||
-      generateProceduralCover(params.title, params.artist, { label: 'GLOBAL' }),
+      generateProceduralCover(cleanedTitle, params.artist, { label: 'GLOBAL' }),
     audioUrl: '',
     ytVideoId: params.videoId,
     rawLrc: '',
@@ -1524,14 +1526,35 @@ async function searchAppleOfficialSongs(
   signal?: AbortSignal
 ): Promise<Track[]> {
   if (!cleanQuery || signal?.aborted) return [];
-  const data = await httpGetJson<AppleSongSearchResponse>(
-    `https://itunes.apple.com/search?term=${encodeURIComponent(cleanQuery)}&entity=song&media=music&limit=${limit}`,
-    4500,
-    signal,
-    undefined,
-    true
-  );
-  const results = Array.isArray(data?.results) ? data.results : [];
+  const encoded = encodeURIComponent(cleanQuery);
+  const [globalData, inData] = await Promise.all([
+    httpGetJson<AppleSongSearchResponse>(
+      `https://itunes.apple.com/search?term=${encoded}&entity=song&media=music&limit=${limit}`,
+      4500,
+      signal,
+      undefined,
+      true
+    ),
+    limit >= 4
+      ? httpGetJson<AppleSongSearchResponse>(
+          `https://itunes.apple.com/search?term=${encoded}&country=IN&entity=song&media=music&limit=${Math.min(limit, 12)}`,
+          4500,
+          signal,
+          undefined,
+          true
+        )
+      : Promise.resolve(null),
+  ]);
+  const rawResults = [
+    ...(Array.isArray(globalData?.results) ? globalData.results : []),
+    ...(Array.isArray(inData?.results) ? inData.results : []),
+  ];
+  const seenTrackIds = new Set<number>();
+  const results = rawResults.filter((item) => {
+    if (!item.trackId || seenTrackIds.has(item.trackId)) return false;
+    seenTrackIds.add(item.trackId);
+    return true;
+  });
   const out: Track[] = [];
   for (const item of results) {
     if (
@@ -1593,21 +1616,47 @@ function needsOfficialHdArtwork(coverUrl?: string): boolean {
   return false;
 }
 
-function isCredibleArtworkMatch(cand: Track, cleanTitle: string, primaryArtist: string): boolean {
+function isCredibleArtworkMatch(
+  cand: Track,
+  cleanTitle: string,
+  artistCredits: string[]
+): boolean {
   if (!cand.coverUrl || needsOfficialHdArtwork(cand.coverUrl)) return false;
   if (isCompilationOrJunkVideo(cand.title, cand.duration, cand.artist, cleanTitle)) return false;
   if (isLowQualityVariant(cand, cleanTitle)) return false;
-  const candTitle = stripTrackVariantKey(cand.title) || normalizeTitleKey(cand.title);
+  const candClean = extractCleanSongTitle(cand.title, cand.artist);
+  const candTitle = stripTrackVariantKey(candClean) || normalizeTitleKey(candClean);
   if (!candTitle || !cleanTitle) return false;
   const titleMatches =
     candTitle === cleanTitle ||
     (candTitle.length >= 4 && cleanTitle.includes(candTitle)) ||
     (cleanTitle.length >= 4 && candTitle.includes(cleanTitle));
   if (!titleMatches) return false;
-  const artistNorm = normalizeTitleKey(primaryArtist);
-  if (!artistNorm || ['artist', 'unknown artist', 'youtube music'].includes(artistNorm)) return true;
+
+  const usableCredits = artistCredits
+    .map((c) => normalizeTitleKey(c))
+    .filter(
+      (c) =>
+        c.length >= 2 &&
+        !['artist', 'unknown artist', 'youtube music', 'global artist'].includes(c)
+    );
+  if (usableCredits.length === 0) return true;
+
   const candArtist = normalizeTitleKey(cand.artist);
-  return candArtist.includes(artistNorm) || artistNorm.includes(candArtist) || isOfficialArtistTrack(cand, primaryArtist);
+  const creditMatches = usableCredits.some(
+    (credit) =>
+      candArtist.includes(credit) ||
+      credit.includes(candArtist) ||
+      isOfficialArtistTrack(cand, credit)
+  );
+  if (creditMatches) return true;
+
+  // If channel/uploader name was a label/beatmaker/reuploader (not the actual performer),
+  // accept an exact title match from Apple Music or JioSaavn official catalog.
+  const onlyLabelLikeCredits = usableCredits.every((c) =>
+    /\b(productions?|records|music|beats?|official|studio|films?|audio|video|tv)\b/i.test(c)
+  );
+  return onlyLabelLikeCredits && candTitle === cleanTitle;
 }
 
 export async function resolveOfficialHdArtwork(
@@ -1620,50 +1669,66 @@ export async function resolveOfficialHdArtwork(
     return upgradedExisting !== track.coverUrl ? { coverUrl: upgradedExisting } : null;
   }
 
-  const primaryArtist = splitArtistCredits(track.artist)[0] || track.artist || '';
-  const cleanTitle = stripTrackVariantKey(track.title) || normalizeTitleKey(track.title);
+  const artistCredits = splitArtistCredits(track.artist || '');
+  const primaryArtist = artistCredits[0] || track.artist || '';
+  const cleanedDisplay = extractCleanSongTitle(track.title, track.artist);
+  const cleanTitle = stripTrackVariantKey(cleanedDisplay) || normalizeTitleKey(cleanedDisplay);
   if (!cleanTitle) return null;
 
-  const cacheKey = `${cleanTitle}::${normalizeTitleKey(primaryArtist)}`;
+  const cacheKey = `${cleanTitle}::${artistCredits.map(normalizeTitleKey).join('|')}`;
   if (officialArtworkCache.has(cacheKey)) {
     return officialArtworkCache.get(cacheKey) ?? null;
   }
 
-  const query = `${cleanTitle} ${
-    ['artist', 'unknown artist', 'youtube music'].includes(primaryArtist.toLowerCase())
-      ? ''
-      : primaryArtist
-  }`.trim();
+  const meaningfulCredits = artistCredits.filter(
+    (c) => !/\b(productions?|beats?|reupload|lyrical|lyrics|tv|3d\s*audio)\b/i.test(c)
+  );
+  const queryArtists = Array.from(
+    new Set([
+      meaningfulCredits[meaningfulCredits.length - 1] || '',
+      primaryArtist,
+      '',
+    ])
+  ).filter((a, idx, arr) => idx === 0 || (a !== arr[0] && Boolean(a)) || a === '');
 
   try {
-    const [appleHits, saavnHits] = await Promise.all([
-      searchAppleOfficialSongs(query, 6, signal).catch(() => [] as Track[]),
-      fetchSaavnSongsPage(query, 1, 4, signal)
-        .then((r) => r.tracks)
-        .catch(() => [] as Track[]),
-    ]);
-    if (signal?.aborted) return null;
+    for (const qArtist of queryArtists.slice(0, 2)) {
+      if (signal?.aborted) return null;
+      const query = `${cleanTitle} ${
+        ['artist', 'unknown artist', 'youtube music', 'global artist'].includes(qArtist.toLowerCase())
+          ? ''
+          : qArtist
+      }`.trim();
 
-    const appleMatch = appleHits.find((cand) => isCredibleArtworkMatch(cand, cleanTitle, primaryArtist));
-    if (appleMatch?.coverUrl) {
-      const resolved = {
-        coverUrl: upgradeArtworkUrl(appleMatch.coverUrl),
-        album: appleMatch.album && appleMatch.album !== 'Single' ? appleMatch.album : undefined,
-      };
-      if (officialArtworkCache.size > 250) officialArtworkCache.clear();
-      officialArtworkCache.set(cacheKey, resolved);
-      return resolved;
-    }
+      const [appleHits, saavnHits] = await Promise.all([
+        searchAppleOfficialSongs(query, 8, signal).catch(() => [] as Track[]),
+        fetchSaavnSongsPage(query, 1, 5, signal)
+          .then((r) => r.tracks)
+          .catch(() => [] as Track[]),
+      ]);
+      if (signal?.aborted) return null;
 
-    const saavnMatch = saavnHits.find((cand) => isCredibleArtworkMatch(cand, cleanTitle, primaryArtist));
-    if (saavnMatch?.coverUrl) {
-      const resolved = {
-        coverUrl: upgradeArtworkUrl(saavnMatch.coverUrl),
-        album: saavnMatch.album || undefined,
-      };
-      if (officialArtworkCache.size > 250) officialArtworkCache.clear();
-      officialArtworkCache.set(cacheKey, resolved);
-      return resolved;
+      const appleMatch = appleHits.find((cand) => isCredibleArtworkMatch(cand, cleanTitle, artistCredits));
+      if (appleMatch?.coverUrl) {
+        const resolved = {
+          coverUrl: upgradeArtworkUrl(appleMatch.coverUrl),
+          album: appleMatch.album && appleMatch.album !== 'Single' ? appleMatch.album : undefined,
+        };
+        if (officialArtworkCache.size > 250) officialArtworkCache.clear();
+        officialArtworkCache.set(cacheKey, resolved);
+        return resolved;
+      }
+
+      const saavnMatch = saavnHits.find((cand) => isCredibleArtworkMatch(cand, cleanTitle, artistCredits));
+      if (saavnMatch?.coverUrl) {
+        const resolved = {
+          coverUrl: upgradeArtworkUrl(saavnMatch.coverUrl),
+          album: saavnMatch.album || undefined,
+        };
+        if (officialArtworkCache.size > 250) officialArtworkCache.clear();
+        officialArtworkCache.set(cacheKey, resolved);
+        return resolved;
+      }
     }
 
     officialArtworkCache.set(cacheKey, null);
@@ -1893,15 +1958,21 @@ export async function searchOnlineCatalogPage(
     return a;
   });
 
+  const appleArtByKey = new Map<string, { coverUrl: string; album: string }>();
   const officialArtByKey = new Map<string, { coverUrl: string; album: string }>();
   for (const official of [...enrichedApple, ...p1.tracks]) {
     if (needsOfficialHdArtwork(official.coverUrl)) continue;
-    const key = `${stripTrackVariantKey(official.title) || normalizeTitleKey(official.title)}::${
+    const cleanOff = extractCleanSongTitle(official.title, official.artist);
+    const key = `${stripTrackVariantKey(cleanOff) || normalizeTitleKey(cleanOff)}::${
       normalizeTitleKey(official.artist).split(' ')[0] || ''
     }`;
+    const upgraded = upgradeArtworkUrl(official.coverUrl);
+    if (upgraded.includes('mzstatic.com') && !appleArtByKey.has(key)) {
+      appleArtByKey.set(key, { coverUrl: upgraded, album: official.album });
+    }
     if (!officialArtByKey.has(key)) {
       officialArtByKey.set(key, {
-        coverUrl: upgradeArtworkUrl(official.coverUrl),
+        coverUrl: upgraded,
         album: official.album,
       });
     }
@@ -1917,7 +1988,8 @@ export async function searchOnlineCatalogPage(
     if (seenIds.has(t.id)) continue;
     if (isCompilationOrJunkVideo(t.title, t.duration, t.artist, cleanQuery)) continue;
     if (isLowQualityVariant(t, queryLower)) continue;
-    const dedupeKey = `${stripTrackVariantKey(t.title) || normalizeTitleKey(t.title)}::${
+    const cleanT = extractCleanSongTitle(t.title, t.artist);
+    const dedupeKey = `${stripTrackVariantKey(cleanT) || normalizeTitleKey(cleanT)}::${
       normalizeTitleKey(t.artist).split(' ')[0] || ''
     }`;
     if (dedupeKey.length > 4 && seenKeys.has(dedupeKey)) continue;
@@ -1929,6 +2001,11 @@ export async function searchOnlineCatalogPage(
           coverUrl: artHit.coverUrl,
           album: t.album && t.album !== 'Global Music Catalog' ? t.album : artHit.album,
         };
+      }
+    } else if (/saavncdn\.com/i.test(t.coverUrl)) {
+      const appleHit = appleArtByKey.get(dedupeKey);
+      if (appleHit) {
+        t = { ...t, coverUrl: appleHit.coverUrl };
       }
     }
     seenIds.add(t.id);
@@ -1971,6 +2048,34 @@ export async function searchOnlineCatalogPage(
     : combined;
   const queryTracks = filteredArtistTracks.length >= 3 ? filteredArtistTracks : combined;
   queryTracks.sort((a, b) => scoreTrackRelevance(b, queryLower) - scoreTrackRelevance(a, queryLower));
+
+  if (startPage === 1 && !signal?.aborted) {
+    const artTargets = queryTracks.slice(0, 6).filter((t) => needsOfficialHdArtwork(t.coverUrl));
+    if (artTargets.length > 0) {
+      const resolvedMap = new Map<string, { coverUrl: string; album?: string }>();
+      await Promise.all(
+        artTargets.map(async (t) => {
+          const hit = await resolveOfficialHdArtwork(t, signal).catch(() => null);
+          if (hit?.coverUrl) resolvedMap.set(t.id, hit);
+        })
+      );
+      if (resolvedMap.size > 0) {
+        for (let i = 0; i < queryTracks.length; i++) {
+          const hit = resolvedMap.get(queryTracks[i].id);
+          if (hit?.coverUrl) {
+            queryTracks[i] = {
+              ...queryTracks[i],
+              coverUrl: hit.coverUrl,
+              album:
+                queryTracks[i].album && queryTracks[i].album !== 'Global Music Catalog'
+                  ? queryTracks[i].album
+                  : hit.album || queryTracks[i].album,
+            };
+          }
+        }
+      }
+    }
+  }
 
   const totalAvailable = Math.max(p1.total, p2.total, queryTracks.length);
   const nextPage = startPage === 1 ? 3 : startPage + 1;
@@ -2417,7 +2522,7 @@ const RADIO_LANGUAGE_PATTERNS: Array<{ lang: string; pattern: RegExp }> = [
 
 function splitArtistCredits(rawArtist: string): string[] {
   return rawArtist
-    .split(/[,&|•]|\bfeat\.?\b|\bft\.?\b|\bx\b/i)
+    .split(/[,&|•/]|\b(?:feat\.?|ft\.?|featuring|with|and|x)\b/i)
     .map((part) =>
       part
         .replace(/\b(Official|VEVO|Music|Topic|Records|Label)\b/gi, '')

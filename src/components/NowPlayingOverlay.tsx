@@ -321,6 +321,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
           alt=""
           fallbackTitle={track.title}
           fallbackArtist={track.artist}
+          fitWideCover={false}
           className="w-full h-full scale-105 opacity-[0.14]"
         />
         <div

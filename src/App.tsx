@@ -20,6 +20,7 @@ import {
   UserCheck,
   WifiOff,
 } from 'lucide-react';
+import { extractCleanSongTitle } from './services/artistTrackFilter';
 import { dspPipeline } from './audio/dspPipeline';
 import type { DownloadJob } from './components/DownloadManagerModal';
 import { HiddenYtAudioEngine, HiddenYtHandle } from './components/HiddenYtAudioEngine';
@@ -205,40 +206,11 @@ function isValidMediaUrl(url?: string): boolean {
 }
 
 function cleanDisplayTitle(rawTitle?: string, artistName?: string): string {
-  const original = (rawTitle || '').trim();
-  if (!original) return 'Untitled Track';
-
-  let cleaned = original
-    .replace(/\(\(.*?\)\)/g, ' ')
-    .replace(/\[.*?\]|\(.*?\)|\{.*?\}/g, ' ')
-    .replace(
-      /\b(official\s*(music\s*)?(video|audio|lyric\s*video)|hd|4k|hq|explicit|clean|audio\s*only|hip\s*hop\s*mix|remix|sped\s*up|slowed(?:\s*\+\s*reverb)?|ai\s*(song|cover|music)?)\b/gi,
-      ' '
-    )
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  const dashMatch = cleaned.match(/^(.+?)\s[-–—|:]\s(.+)$/);
-  if (dashMatch) {
-    const left = dashMatch[1].trim().toLowerCase();
-    const right = dashMatch[2].trim();
-    const artistLower = (artistName || '').trim().toLowerCase();
-    const looksLikeArtistPrefix =
-      Boolean(right) &&
-      (!left ||
-        (artistLower && (artistLower.includes(left) || left.includes(artistLower))) ||
-        left.split(/\s+/).length <= 4);
-
-    if (looksLikeArtistPrefix) {
-      cleaned = right;
-    }
-  }
-
+  const cleaned = extractCleanSongTitle(rawTitle, artistName);
   if (artistName && cleaned.toLowerCase() === artistName.trim().toLowerCase()) {
-    return 'Unknown Track';
+    return (rawTitle || '').trim() || 'Unknown Track';
   }
-
-  return cleaned || original;
+  return cleaned;
 }
 
 function sanitizeTrack(track: Track): Track {
@@ -247,7 +219,7 @@ function sanitizeTrack(track: Track): Track {
     track.artist ||
     'Unknown Artist'
   ).trim();
-  const cleanTitle = cleanDisplayTitle(track.title, primaryArtist);
+  const cleanTitle = cleanDisplayTitle(track.title, track.artist || primaryArtist);
   const cleanAlbum = track.album ? cleanDisplayTitle(track.album, primaryArtist) : track.album;
   const upgradedCover = upgradeArtworkUrl(track.coverUrl);
   const safeCover = isValidMediaUrl(upgradedCover)

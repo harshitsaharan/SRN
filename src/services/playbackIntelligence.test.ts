@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { PlaybackEvent, Track } from '../types/music.ts';
 import { recommendCandidates, scoreVibeSimilarity, smartShuffle } from './recommendationAlgorithms.ts';
-import { filterOfficialArtistTracks, isCompilationOrJunkVideo } from './artistTrackFilter.ts';
+import { extractCleanSongTitle, filterOfficialArtistTracks, isCompilationOrJunkVideo } from './artistTrackFilter.ts';
 import { getArtworkFallbackUrls, upgradeArtworkUrl } from '../utils/artworkEngine.ts';
 import {
   clearRecommendationDiagnostics,
@@ -982,4 +982,46 @@ test('universal engine rejects stock royalty-free tracks literally titled as gen
   assert.ok(!radioRecs.some((t) => t.id === stockInfraction.id), 'Royalty-free Infraction Music track must be rejected');
   assert.ok(!radioRecs.some((t) => t.id === stockDeepHouse.id), 'Literal Deep House stock track must be rejected');
   assert.ok(radioRecs.some((t) => t.id === legitAltTrack.id), 'Legitimate MGMT track must pass Song Radio');
+});
+
+test('extractCleanSongTitle extracts only clean song names from messy multi-pipe/artist/promo YouTube titles idempotently', () => {
+  assert.equal(
+    extractCleanSongTitle('Boom Shaka (Official Music Video) | KR$NA | Dhanda Nyoliwala', 'KRSNA'),
+    'Boom Shaka'
+  );
+  assert.equal(
+    extractCleanSongTitle(
+      'UP TO U | Dhanda Nyoliwala | New Rap Song 2022 | FarArmy Productions',
+      'FarArmy Productions and Dhanda Nyoliwala'
+    ),
+    'UP TO U'
+  );
+  assert.equal(
+    extractCleanSongTitle(
+      'Dhanda Nyoliwala - Russian Bandana (Music Video) | Deepesh Goyal | VYRL Haryanvi',
+      'Dhanda Nyoliwala'
+    ),
+    'Russian Bandana'
+  );
+  assert.equal(
+    extractCleanSongTitle(
+      'Dhanda Nyoliwala - Russian Bandana (Music Video) | Deepesh Goyal | VYRL Haryanvi',
+      'VYRL Haryanvi'
+    ),
+    'Russian Bandana'
+  );
+  assert.equal(
+    extractCleanSongTitle('Eazy-E - Boyz-n-the-Hood', 'Creative Hip-Hop'),
+    'Boyz-n-the-Hood'
+  );
+  assert.equal(
+    extractCleanSongTitle(
+      'Russian Bandana (3D AUDIO) - Dhanda Nyoliwala | Haryanvi Song',
+      '3D Music'
+    ),
+    'Russian Bandana'
+  );
+  assert.equal(extractCleanSongTitle('Tame Impala - Let It Happen (Official Audio)', 'Tame Impala'), 'Let It Happen');
+  assert.equal(extractCleanSongTitle('1-800-273-8255', 'Logic'), '1-800-273-8255');
+  assert.equal(extractCleanSongTitle('Boom Shaka', 'KRSNA'), 'Boom Shaka');
 });
