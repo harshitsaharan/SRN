@@ -1108,12 +1108,14 @@ export function App() {
 
       if (signal?.aborted) return [];
 
+      const anchor = sessionAnchorTrackRef.current ?? seedTrack;
       const viableRecommendationCount = resRecs.filter((candidate) =>
-        hasStrongMusicalEvidence(
+        hasStrongMusicalEvidence(seedTrack, candidate, evaluateMusicalMatch(
           seedTrack,
           candidate,
-          evaluateMusicalMatch(seedTrack, candidate, DEFAULT_VIBE_WEIGHTS, 0.52)
-        )
+          DEFAULT_VIBE_WEIGHTS,
+          0.52
+        )) && isMusicallyCoherent(anchor, candidate, true, 0.52)
       ).length;
       const fallbackStation =
         viableRecommendationCount < 4
@@ -1153,7 +1155,6 @@ export function App() {
           ? [...enrichedTop, ...dedupedPool.slice(enrichedTop.length)]
           : dedupedPool;
 
-      const anchor = sessionAnchorTrackRef.current ?? seedTrack;
       return rankUniversalRecommendations({
         anchorTrack: anchor,
         currentTrack: seedTrack,
