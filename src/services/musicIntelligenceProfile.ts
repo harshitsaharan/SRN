@@ -338,17 +338,34 @@ export function deriveEraFromYear(year?: number | null): string | null {
   return `${decade}s`;
 }
 
+const MIP_WESTERN_ENGLISH_ARTIST_RX =
+  /\b(kanye\s*west|xxxtentacion|travis\s*scott|drake|eminem|kendrick\s*lamar|j\.?\s*cole|lil\s+(?:peep|wayne|uzi|baby|durk|yachty)|juice\s*wrld|post\s*malone|playboi\s*carti|future|metro\s*boomin|21\s*savage|snoop\s*dogg|2pac|tupac|notorious\s*b\.?i\.?g|nicki\s*minaj|cardi\s*b|tyler,?\s*the\s*creator|frank\s*ocean|a\$ap\s*rocky|asap\s*rocky|taylor\s*swift|the\s*weeknd|justin\s*bieber|ariana\s*grande|billie\s*eilish|dua\s*lipa|ed\s*sheeran|coldplay|imagine\s*dragons|bruno\s*mars|sza|doja\s*cat|olivia\s*rodrigo|daft\s*punk|tame\s*impala|mgmt|disclosure|kaytranada|foster\s*the\s*people|eazy-?e|dr\.?\s*dre|warren\s*g|50\s*cent|pop\s*smoke|kid\s*cudi|mac\s*miller|migos|offset|quavo|young\s*thug|gunna|rod\s*wave|polo\s*g|nba\s*youngboy)\b/i;
+
+const MIP_WESTERN_SUBGENRE_RX =
+  /\b(west\s*coast\s*hip[\s-]?hop|east\s*coast\s*hip[\s-]?hop|gangsta\s*rap|g[\s-]?funk|country|bluegrass|americana|grunge|heavy\s*metal|synth[\s-]?pop)\b/i;
+
+const MIP_INDIC_RX =
+  /\b(hindi|bollywood|filmi|punjabi|bhangra|haryanvi|bhojpuri|tamil|telugu|kannada|malayalam|bengali|marathi|gujarati|rajasthani|urdu|desi|zamana|zindagi|mohabbat|ishq|pyar|pyaar|dil|jatt|gabru|pind|yaari|mitran|akhiyan|qismat)\b|[\u0900-\u0D7F]/i;
+
+function isPoisonedIndicForWesternTrack(track: Track): boolean {
+  const titleAlbumArtist = `${track.title ?? ''} ${track.album ?? ''} ${track.artist ?? ''}`;
+  if (MIP_INDIC_RX.test(titleAlbumArtist)) return false;
+  const genreText = `${track.genre ?? ''} ${(track.genres ?? []).join(' ')}`;
+  return MIP_WESTERN_ENGLISH_ARTIST_RX.test(track.artist ?? '') || MIP_WESTERN_SUBGENRE_RX.test(genreText);
+}
+
 export function buildSongProfile(
   track: Track,
   artistKnowledge?: ArtistKnowledgeRecord | null
 ): SongProfile {
   const canonical = buildCanonicalIdentity(track);
+  const stripPoisonedIndic = isPoisonedIndicForWesternTrack(track);
   const rawGenreList = [
     ...(Array.isArray(track.genres) ? track.genres : []),
     track.genre ?? '',
   ]
     .map((g) => g.trim().toLowerCase())
-    .filter((g) => Boolean(g) && !IGNORE_PLACEHOLDER_GENRES.has(g));
+    .filter((g) => Boolean(g) && !IGNORE_PLACEHOLDER_GENRES.has(g) && !(stripPoisonedIndic && MIP_INDIC_RX.test(g)));
 
   const trackSearchText = [
     track.title ?? '',
@@ -393,15 +410,10 @@ export function buildSongProfile(
   }
 
   // Fallback to artist-level knowledge ONLY when track-level genre/subgenre info is missing
-  if (
-    detectedGenres.size === 0 &&
-    detectedSubgenres.size === 0 &&
-    artistKnowledge &&
-    artistKnowledge.genres.length > 0
-  ) {
+  if (detectedGenres.size === 0 && detectedSubgenres.size === 0 && artistKnowledge) {
     for (const g of artistKnowledge.genres) detectedGenres.add(g);
     for (const s of artistKnowledge.subgenres) detectedSubgenres.add(s);
-    if (!regionalSceneVal && artistKnowledge.regionalScene) {
+    if (artistKnowledge.regionalScene && !regionalSceneVal) {
       regionalSceneVal = artistKnowledge.regionalScene;
     }
     genreSource = 'inferred';
@@ -517,7 +529,8 @@ export function buildSongProfile(
     };
   }
 
-  const langStr = (track.language || artistKnowledge?.language || '').trim().toLowerCase();
+  const rawLangStr = (track.language || artistKnowledge?.language || '').trim().toLowerCase();
+  const langStr = stripPoisonedIndic && MIP_INDIC_RX.test(rawLangStr) ? 'english' : rawLangStr;
   const language: AttributedField<string> =
     langStr && langStr !== 'unknown'
       ? {
