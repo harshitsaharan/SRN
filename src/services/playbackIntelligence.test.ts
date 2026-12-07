@@ -926,3 +926,60 @@ test('universal engine supports diverse genres (Electronic, Classical/Sufi, Jazz
   const learned = learnArtistKnowledgeFromTracks([houseMatch, deepHouseSeed]);
   assert.ok(learned.some((r) => r.artistKey === 'disclosure' && r.subgenres.includes('deep house')));
 });
+
+test('universal engine rejects stock royalty-free tracks literally titled as genres (e.g., "Alternative Rock", "Deep House")', () => {
+  const tameSeed = track('seed-tame', 'Tame Impala', {
+    title: 'Let It Happen',
+    genre: 'Alternative Rock',
+    genres: ['Alternative Rock', 'Psychedelic Pop'],
+    releaseYear: 2015,
+    energy: 0.72,
+    tempo: 125,
+    language: 'english',
+  });
+
+  const stockGenreTitle = track('junk-alt-rock', 'MrClaps, Alec Koff', {
+    title: 'Alternative Rock',
+    genre: 'Alternative Rock',
+    genres: ['Alternative Rock'],
+    releaseYear: 2022,
+    language: 'english',
+  });
+
+  const stockInfraction = track('junk-infraction', 'Infraction Music', {
+    title: 'Sport Rock Background',
+    album: 'Workout Gym Rock',
+    genre: 'Alternative Rock',
+    language: 'english',
+  });
+
+  const stockDeepHouse = track('junk-deep-house', 'Tropical House Music', {
+    title: 'Bad Times (Deep House)',
+    genre: 'Deep House',
+    language: 'english',
+  });
+
+  const legitAltTrack = track('legit-mgmt', 'MGMT', {
+    title: 'Little Dark Age',
+    genre: 'Alternative Rock',
+    genres: ['Alternative Rock', 'Synth-Pop'],
+    releaseYear: 2017,
+    energy: 0.75,
+    tempo: 97,
+    language: 'english',
+  });
+
+  const radioRecs = rankUniversalRecommendations({
+    anchorTrack: tameSeed,
+    currentTrack: tameSeed,
+    candidatePool: [stockGenreTitle, stockInfraction, stockDeepHouse, legitAltTrack],
+    recommendationMode: 'song_radio',
+    strictRelevance: true,
+    limit: 5,
+  });
+
+  assert.ok(!radioRecs.some((t) => t.id === stockGenreTitle.id), 'Literal "Alternative Rock" stock track must be rejected');
+  assert.ok(!radioRecs.some((t) => t.id === stockInfraction.id), 'Royalty-free Infraction Music track must be rejected');
+  assert.ok(!radioRecs.some((t) => t.id === stockDeepHouse.id), 'Literal Deep House stock track must be rejected');
+  assert.ok(radioRecs.some((t) => t.id === legitAltTrack.id), 'Legitimate MGMT track must pass Song Radio');
+});

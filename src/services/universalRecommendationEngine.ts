@@ -136,7 +136,71 @@ const AI_ARTIST_NAME_PATTERNS: RegExp[] = [
   /\b(ai\s+music|ai\s+songs|ai\s+covers|ai\s+artist|ai\s+singer|ai\s+records|ai\s+lab|suno\s+ai)\b/i,
   /^ai\s+[-–—:|]/i,
   /[-–—:|]\s*ai$/i,
+  /\b(infraction(\s*music)?|331\s*music|alec\s*koff|audio\s*jungle|epidemic\s*sound|bensound|kevin\s*macleod|no\s*copyright\s*sounds?|copyright[\s-]*free|royalty[\s-]*free|stock\s*music|production\s*music|background\s*music\s*library)\b/i,
 ];
+
+const STOCK_ALBUM_PATTERNS: RegExp[] = [
+  /\b(workout\s+(?:gym\s+)?rock|sport\s+rock|gym\s+workout\s+music|royalty[\s-]*free|copyright[\s-]*free|no\s*copyright|stock\s*music|background\s*music)\b/i,
+];
+
+const GENERIC_GENRE_STOCK_TITLES = new Set<string>([
+  'alternative rock',
+  'indie rock',
+  'classic rock',
+  'hard rock',
+  'soft rock',
+  'punk rock',
+  'progressive rock',
+  'prog rock',
+  'synth pop',
+  'synthpop',
+  'indie pop',
+  'pop music',
+  'rock music',
+  'deep house',
+  'tech house',
+  'tropical house',
+  'future house',
+  'house music',
+  'electronic music',
+  'edm',
+  'heavy metal',
+  'jazz fusion',
+  'smooth jazz',
+  'lo fi',
+  'lofi',
+  'lo fi beats',
+  'lofi beats',
+  'chill beats',
+  'chillout',
+  'hip hop',
+  'hip hop music',
+  'hip hop beats',
+  'boom bap',
+  'g funk',
+  'gangsta rap',
+  'west coast hip hop',
+  'east coast hip hop',
+  'drum and bass',
+  'classical music',
+  'indian classical',
+  'sad piano',
+  'acoustic guitar',
+  'background music',
+  'workout music',
+  'study music',
+  'sleep music',
+  'meditation music',
+  'ambient music',
+  'royalty free music',
+  'no copyright music',
+]);
+
+const GENERIC_GENRE_SUFFIX_PATTERN =
+  /[\(\[]\s*(?:deep house|tech house|tropical house|future house|alternative rock|indie rock|lo[\s-]?fi(?:\s*beats?)?|chillout|royalty[\s-]?free|no\s*copyright)\s*[\)\]]\s*$/i;
+
+const GENERIC_GENRE_FILLER_TITLE_PATTERN =
+  /^(?:deep house|alternative rock|indie rock|synth[\s-]?pop|lo[\s-]?fi|chillout|ambient|techno|trap)\s+(?:resonance|vibes?|sessions?|mix|groove|beats?|instrumental|theme|loop|background)\b/i;
 
 const STYLE_KEYWORDS: readonly string[] = [
   'gangsta',
@@ -870,6 +934,22 @@ export function isAiOrJunkTrack(track?: Track | null): boolean {
 
   const combined = `${title} ${artist} ${album} ${genre}`;
   if (AI_AND_FAKE_PATTERNS.some((rx) => rx.test(combined))) {
+    return true;
+  }
+
+  if (album && STOCK_ALBUM_PATTERNS.some((rx) => rx.test(album))) {
+    return true;
+  }
+
+  const normalizedBareTitle = title
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (GENERIC_GENRE_STOCK_TITLES.has(normalizedBareTitle)) {
+    return true;
+  }
+  if (GENERIC_GENRE_SUFFIX_PATTERN.test(title) || GENERIC_GENRE_FILLER_TITLE_PATTERN.test(title)) {
     return true;
   }
 
