@@ -262,7 +262,7 @@ const PARTY_HYPE_RX =
   /\b(party|club|dance|banger|hype|turn up|lit|anthem|bhangra|dj|bass drop|upbeat|festival|rave|energetic|workout|gym)\b/i;
 
 const DEVOTIONAL_SUFI_RX =
-  /\b(sufi|qawwali|bhajan|aarti|shabad|kirtan|waheguru|mahadev|shiv|krishna|ram|allah|dargah|ghazal|devotional)\b/i;
+  /\b(sufi|qawwali|bhajan|aarti|shabad|kirtan|waheguru|mahadev|shiv tandav|krishna|shri ram|jai ram|allah|dargah|ghazal|devotional)\b/i;
 
 const INSTRUMENTAL_VOCAL_RX =
   /\b(instrumental|beats?|lofi|lo-?fi|ambient|acoustic|unplugged|karaoke)\b/i;
@@ -385,13 +385,25 @@ export function inferTrackVibe(track?: Track | null): VibeBucket {
   if (!track) return 'melodic_general';
   const meta = readOptionalTrackMeta(track);
   const genreText = Array.from(meta.genres).join(' ');
-  const text = `${track.title ?? ''} ${track.artist ?? ''} ${track.album ?? ''} ${
-    track.genre ?? ''
-  } ${genreText} ${meta.moodText}`;
+  // Artist and album names are left out on purpose: "Dil Dhadakne Do" or "Ram-Leela"
+  // describe the film, not how each song on it sounds.
+  const text = `${track.title ?? ''} ${track.genre ?? ''} ${genreText} ${meta.moodText}`;
 
   if (DEVOTIONAL_SUFI_RX.test(text)) return 'devotional_sufi';
-  if (SAD_EMOTIONAL_RX.test(text)) return 'sad';
   if (HIPHOP_URBAN_RX.test(genreText)) return 'hiphop_urban';
+  // Measured sound beats title words: a loud, danceable, upbeat song is a party song
+  // even when its title says "dil" or "love".
+  if (
+    meta.energyValue !== null &&
+    meta.energyValue >= 0.72 &&
+    meta.danceabilityValue !== null &&
+    meta.danceabilityValue >= 0.6 &&
+    (meta.valenceValue === null || meta.valenceValue >= 0.5) &&
+    (meta.acousticnessValue === null || meta.acousticnessValue < 0.45)
+  ) {
+    return 'party_hype';
+  }
+  if (SAD_EMOTIONAL_RX.test(text)) return 'sad';
   if (ROMANTIC_RX.test(text)) return 'romantic';
   if (CHILL_LOFI_RX.test(text)) return 'chill_lofi';
   if (HIPHOP_URBAN_RX.test(text)) return 'hiphop_urban';
@@ -973,9 +985,15 @@ function getTrackLanguage(track: Track): string {
   if (meta.languageHint) {
     return inferLanguageCode(meta.languageHint);
   }
-  return inferLanguageCode(
-    `${track.title ?? ''} ${track.artist ?? ''} ${track.album ?? ''} ${track.genre ?? ''}`
-  );
+  const text = `${track.title ?? ''} ${track.artist ?? ''} ${track.album ?? ''} ${track.genre ?? ''}`;
+  const code = inferLanguageCode(text);
+  if (code !== 'en') return code;
+  // inferLanguageCode falls back to 'en' for any Latin text ("Channa Mereya" included),
+  // so only call a track English when something actually says so.
+  const looksEnglish =
+    WESTERN_ENGLISH_ARTIST_RX.test(track.artist ?? '') ||
+    /\b(english|the|you|your|my|of|and|don't|i'm)\b/i.test(`${track.title ?? ''} ${track.genre ?? ''}`);
+  return looksEnglish ? 'en' : 'unknown';
 }
 
 export function isAiOrJunkTrack(track?: Track | null): boolean {

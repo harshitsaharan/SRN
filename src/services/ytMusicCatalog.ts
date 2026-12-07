@@ -3484,6 +3484,20 @@ export async function fetchSmartShuffleRecommendations(
   return await buildFilteredFromPool(pool, Math.max(limit * 2, 24));
 }
 
+/** Fills in the seed song's language (e.g. for YouTube results, which carry none). */
+export async function resolveSeedLanguage(track: Track, signal?: AbortSignal): Promise<Track> {
+  const known = (track.language || '').trim().toLowerCase();
+  if (known && known !== 'unknown') return track;
+  const hint = inferTrackLanguageHint(track);
+  if (hint) return { ...track, language: hint };
+
+  const artist = splitArtistCredits(track.artist)[0] || track.artist;
+  const title = stripTrackVariantKey(track.title);
+  const found = await fetchSaavnSongsPage(`${title} ${artist}`.trim(), 1, 5, signal).catch(() => null);
+  const match = found?.tracks.find((t) => isCredibleSeedMatch(t, title, normalizeTitleKey(artist)));
+  return match?.language ? { ...track, language: match.language } : track;
+}
+
 const inFlightSeedDiscoveries = new Map<string, Promise<Track[]>>();
 
 /**

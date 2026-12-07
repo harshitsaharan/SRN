@@ -9,6 +9,7 @@ import {
   computeVibeSimilarityScore,
   evaluateMusicalMatch,
   getRecentRecommendationDiagnostics,
+  inferTrackVibe,
   isAiOrJunkTrack,
   learnArtistKnowledgeFromTracks,
   rankUniversalRecommendations,
@@ -1024,4 +1025,23 @@ test('extractCleanSongTitle extracts only clean song names from messy multi-pipe
   assert.equal(extractCleanSongTitle('Tame Impala - Let It Happen (Official Audio)', 'Tame Impala'), 'Let It Happen');
   assert.equal(extractCleanSongTitle('1-800-273-8255', 'Logic'), '1-800-273-8255');
   assert.equal(extractCleanSongTitle('Boom Shaka', 'KRSNA'), 'Boom Shaka');
+});
+
+test('vibe follows the sound, and a missing language is not treated as English', () => {
+  const upbeat = track('Dil Dhadakne Do', 'Singer', {
+    energy: 0.88,
+    danceability: 0.78,
+    valence: 0.8,
+    acousticness: 0.05,
+  });
+  assert.equal(inferTrackVibe(upbeat), 'party_hype');
+  assert.notEqual(inferTrackVibe(track('Banjara', 'Ram Sampath')), 'devotional_sufi');
+
+  const seed = track('Tum Hi Ho', 'Arijit Singh', { language: 'hindi', genres: ['Bollywood'] });
+  const unlabelled = track('Channa Mereya', 'Arijit Singh', {
+    album: '',
+    genre: 'Worldwide',
+    recommendationOrigin: 'yt_radio',
+  });
+  assert.equal(evaluateMusicalMatch(seed, unlabelled).accepted, true);
 });

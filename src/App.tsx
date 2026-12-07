@@ -51,6 +51,7 @@ import {
   resolveOfficialHdArtwork,
   resolveTrackStreamUrl,
   setPreferredAudioQuality,
+  resolveSeedLanguage,
 } from './services/ytMusicCatalog';
 import {
   FollowedArtist,
@@ -1009,7 +1010,11 @@ export function App() {
         2600,
         [activeTrack]
       );
-      const seedTrack = enrichedActive ?? activeTrack;
+      const seedTrack = await withTimeout(
+        resolveSeedLanguage(enrichedActive ?? activeTrack, signal),
+        2500,
+        enrichedActive ?? activeTrack
+      );
       if (signal?.aborted) return [];
 
       const activeVibe = inferTrackVibe(seedTrack);
@@ -1081,7 +1086,10 @@ export function App() {
       if (signal?.aborted) return [];
 
       const rawCandidates: Track[] = [...resRecs, ...fallbackStation];
-      rawCandidates.push(...knownPool);
+      // Saved tracks may still be tagged as "radio" picks of an earlier, unrelated song.
+      rawCandidates.push(
+        ...knownPool.map((t) => ({ ...t, recommendationOrigin: undefined, smartReason: undefined }))
+      );
 
       const dedupedPool: Track[] = [];
       const seenPre = new Set<string>();
@@ -2114,9 +2122,17 @@ export function App() {
     const remainingUpcoming = Math.max(0, queueIds.length - 1 - currentIndex);
     if (!trackChanged && remainingUpcoming > 3) return;
 
+    // Rebuild only for a song the user picked. While auto-picks play, keep the queue and
+    // just top it up, otherwise the vibe drifts a little further with every song.
+    const rebuild = trackChanged && !currentTrack.isSmartPick;
+    if (!rebuild && remainingUpcoming > 3) {
+      lastAutoplayRefreshedIdRef.current = currentTrack.id;
+      return;
+    }
+
     const timer = window.setTimeout(() => {
       lastAutoplayRefreshedIdRef.current = currentTrack.id;
-      void extendSmartQueueForTrack(currentTrack, settings.smartShuffleEnabled, trackChanged);
+      void extendSmartQueueForTrack(currentTrack, settings.smartShuffleEnabled, rebuild);
     }, trackChanged ? 280 : 450);
     return () => window.clearTimeout(timer);
   }, [
