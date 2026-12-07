@@ -909,6 +909,25 @@ export function hasStrongMusicalEvidence(
   ) {
     return true;
   }
+
+  // Reliable broad-genre agreement plus a verified shared language is enough
+  // when audio features are absent. This keeps compatible regional hip-hop
+  // discoverable without letting genre-only guesses through.
+  const seedLanguage = getTrackLanguage(seed);
+  const candidateLanguage = getTrackLanguage(candidate);
+  const reliableGenreMatch =
+    taxonomy.hasEvidence &&
+    taxonomy.score >= 0.6 &&
+    seedProfile.genres.confidence >= 0.8 &&
+    candidateProfile.genres.confidence >= 0.8;
+  if (
+    reliableGenreMatch &&
+    seedLanguage !== 'unknown' &&
+    seedLanguage === candidateLanguage &&
+    evaluation.similarity >= 0.62
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -1581,13 +1600,18 @@ export function rankUniversalRecommendations(ctx: UniversalRankingContext): Trac
           ? isClashingVibePair(inferTrackVibe(ctx.anchorTrack), inferTrackVibe(item)) ||
             isAudioFeatureClash(readOptionalTrackMeta(ctx.anchorTrack), readOptionalTrackMeta(item))
           : false;
+      const directMusicalClash = /(?:vibe_clash|audio_feature_clash|genre_clash)/i.test(
+        evaluation.rejectionReason ?? ''
+      );
 
       const hasIndependentEvidence =
         !ctx.strictRelevance ||
         hasStrongMusicalEvidence(seed, item, evaluation, ctx.artistKnowledge);
-      const accepted = hasIndependentEvidence && !anchorClash;
+      const accepted = hasIndependentEvidence && !anchorClash && !directMusicalClash;
       const reason = anchorClash
         ? 'session_anchor_vibe_clash'
+        : directMusicalClash
+          ? evaluation.rejectionReason
         : !hasIndependentEvidence
           ? 'insufficient_independent_similarity_evidence'
           : evaluation.rejectionReason;
@@ -1656,7 +1680,8 @@ export function rankUniversalRecommendations(ctx: UniversalRankingContext): Trac
   // Enforce per-artist variety cap & prevent back-to-back artist streaks
   const diversified: Track[] = [];
   const artistCounts = new Map<string, number>(seedArtistKey ? [[seedArtistKey, 1]] : []);
-  const maxArtistCap = mode === 'song_radio' ? 2 : 2;
+  const maxArtistCap = 2;
+  const seedArtistCap = maxArtistCap + 1;
 
   for (const item of sourceList) {
     const aKey = normalizeArtistKey(item.artist ?? '') || item.id;
@@ -1666,7 +1691,18 @@ export function rankUniversalRecommendations(ctx: UniversalRankingContext): Trac
         ? normalizeArtistKey(diversified[diversified.length - 1].artist ?? '')
         : '';
 
-    if (count < maxArtistCap && prevArtistKey !== aKey) {
+    const artistCap = aKey === seedArtistKey ? seedArtistCap : maxArtistCap;
+    const hasAvailableDifferentArtist = sourceList.some((candidate) => {
+      const candidateArtistKey = normalizeArtistKey(candidate.artist ?? '') || candidate.id;
+      const candidateCount = artistCounts.get(candidateArtistKey) ?? 0;
+      const candidateCap = candidateArtistKey === seedArtistKey ? seedArtistCap : maxArtistCap;
+      return candidateArtistKey !== aKey && candidateCount < candidateCap;
+    });
+
+    if (
+      count < artistCap &&
+      (prevArtistKey !== aKey || !hasAvailableDifferentArtist)
+    ) {
       artistCounts.set(aKey, count + 1);
       diversified.push(item);
       if (diversified.length >= limit) break;
