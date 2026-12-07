@@ -2137,6 +2137,23 @@ export function App() {
   useEffect(() => {
     if (!currentTrack || currentTrack.isBuiltIn) return;
     if (playlistModeRef.current) return;
+
+    // Revalidate persisted/previously generated Smart Picks against the song now
+    // playing so a stale queue cannot survive a seed change.
+    const liveQueue = stateRef.current.queueIds;
+    const liveIndex = Math.max(0, stateRef.current.currentIndex);
+    const liveHead = liveQueue.slice(0, liveIndex + 1);
+    const liveTail = liveQueue.slice(liveIndex + 1);
+    const cleanTail = liveTail.filter((id) => {
+      const candidate = stateRef.current.tracksById[id];
+      return !candidate?.isSmartPick || isMusicallyCoherent(currentTrack, candidate, true);
+    });
+    if (cleanTail.length !== liveTail.length) {
+      const cleanedQueue = [...liveHead, ...cleanTail];
+      stateRef.current.queueIds = cleanedQueue;
+      setQueueIds(cleanedQueue);
+    }
+
     if (!currentTrack.isSmartPick || !sessionAnchorTrackRef.current) {
       sessionAnchorTrackRef.current = currentTrack;
     }
