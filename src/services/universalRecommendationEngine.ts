@@ -1639,8 +1639,7 @@ export function rankUniversalRecommendations(ctx: UniversalRankingContext): Trac
 
   // Enforce per-artist variety cap & prevent back-to-back artist streaks
   const diversified: Track[] = [];
-  const overflow: Track[] = [];
-  const artistCounts = new Map<string, number>();
+  const artistCounts = new Map<string, number>(seedArtistKey ? [[seedArtistKey, 1]] : []);
   const maxArtistCap = mode === 'song_radio' ? 2 : 2;
 
   for (const item of sourceList) {
@@ -1651,17 +1650,11 @@ export function rankUniversalRecommendations(ctx: UniversalRankingContext): Trac
         ? normalizeArtistKey(diversified[diversified.length - 1].artist ?? '')
         : '';
 
-    if (count < maxArtistCap && (prevArtistKey !== aKey || overflow.length > 2)) {
+    if (count < maxArtistCap && prevArtistKey !== aKey) {
       artistCounts.set(aKey, count + 1);
       diversified.push(item);
       if (diversified.length >= limit) break;
-    } else {
-      overflow.push(item);
     }
-  }
-
-  while (diversified.length < limit && overflow.length > 0) {
-    diversified.push(overflow.shift()!);
   }
 
   return diversified.slice(0, limit);

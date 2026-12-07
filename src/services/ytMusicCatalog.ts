@@ -3214,7 +3214,8 @@ export async function fetchSmartShuffleRecommendations(
     const qualified = strictQualified.map((entry) => entry.track);
 
     const diversified: Track[] = [];
-    const artistCounts = new Map<string, number>();
+    const seedArtistKey = normalizeArtistKey(seedTrack.artist ?? '');
+    const artistCounts = new Map<string, number>(seedArtistKey ? [[seedArtistKey, 1]] : []);
     for (const t of qualified) {
       const pArtist = normalizeArtistKey(splitArtistCredits(t.artist)[0] || t.artist);
       const count = artistCounts.get(pArtist) ?? 0;
