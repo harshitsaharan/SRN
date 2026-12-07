@@ -1206,7 +1206,7 @@ export function App() {
               .map((id) => (map[id]?.title ? normalizeSongTitleKey(map[id].title) : ''))
               .filter(Boolean),
           ]);
-          const recs = await fetchArtistAndRelatedMix(
+          let recs = await fetchArtistAndRelatedMix(
             activeTrack,
             excludeIds,
             excludeTitles,
@@ -1214,6 +1214,22 @@ export function App() {
             ctrl.signal
           );
           if (ctrl.signal.aborted || reqId !== extendRequestIdRef.current) return [];
+
+          // Provider radio endpoints occasionally return an empty first response
+          // while recovering from a timeout. Retry once for this seed, but keep
+          // the retry bounded so autoplay cannot spin forever.
+          if (recs.length === 0) {
+            await new Promise((resolve) => window.setTimeout(resolve, 800));
+            if (ctrl.signal.aborted || reqId !== extendRequestIdRef.current) return [];
+            recs = await fetchArtistAndRelatedMix(
+              activeTrack,
+              excludeIds,
+              excludeTitles,
+              14,
+              ctrl.signal
+            );
+            if (ctrl.signal.aborted || reqId !== extendRequestIdRef.current) return [];
+          }
 
           const latest = stateRef.current;
           const activeNowId =
