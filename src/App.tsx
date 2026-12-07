@@ -34,6 +34,7 @@ import { submitListenBrainz } from './services/listenBrainz';
 import { enrichTracksWithAudioFeatures } from './services/audioFeatureEnrichment';
 import { getRecommendedTracks, recordPlaybackEvent, recordTasteFeedback } from './services/playbackIntelligence';
 import { smartShuffle } from './services/recommendationAlgorithms';
+import { areCanonicalDuplicates } from './services/trackCanonicalizer';
 import {
   inferLanguageCode,
   inferTrackVibe,
@@ -1282,13 +1283,20 @@ export function App() {
           setOnlineTracksMap((prev) => ({ ...prev, ...newMap }));
           mergeOnlineIntoStateRef(newMap);
 
-          const newIds = cleanRecs
-            .filter((r) => {
-              if (failedStreamTrackIdsRef.current.has(r.id)) return false;
-              if (usedInQueue.has(r.id)) return false;
-              return true;
-            })
-            .map((r) => r.id);
+          const queuedRecordings = Array.from(usedInQueue)
+            .map((id) => latest.tracksById[id])
+            .filter((track): track is Track => Boolean(track));
+          const newTracks: Track[] = [];
+          for (const recommendation of cleanRecs) {
+            if (failedStreamTrackIdsRef.current.has(recommendation.id)) continue;
+            if (usedInQueue.has(recommendation.id)) continue;
+            if (queuedRecordings.some((queued) => areCanonicalDuplicates(recommendation, queued))) {
+              continue;
+            }
+            queuedRecordings.push(recommendation);
+            newTracks.push(recommendation);
+          }
+          const newIds = newTracks.map((track) => track.id);
 
           if (newIds.length === 0) {
             if (
