@@ -13,6 +13,8 @@ const blockedTitlePatterns = [
   /\bcover\s+version\b|\b(?:acoustic|piano|guitar|violin|flute|vocal|lofi|lo-?fi|female|male)\s+cover\b|\bcover\s+by\b|[\(\[\-|]\s*[^)\]\n]{0,40}\bcover\b/i,
   /\boriginally\s+performed\s+by\b|\bin\s+the\s+style\s+of\b/i,
   /\b(?:female|male|clean|instrumental)\s+version\b|\(clean\)|\[clean\]|\breprise\b/i,
+  /\b(?:rap|hip[\s-]?hop|trap|drill|boom[\s-]?bap|lo[\s-]?fi|freestyle|type)\s+(?:instrumental|beat|beats)\b|\(\s*[^)\n]{0,35}\binstrumental\b[^)\n]*\)|\[\s*[^\]\n]{0,35}\binstrumental\b[^\]\n]*\]|\b(?:type|free)\s*beat\b|\bfree\s*for\s*profit\b|\bprod\.?\s*by\b/i,
+  /\b(?:nursery\s*rhymes?|abc\s*song|for\s*kids|kids\s*songs?|songs?\s*for\s*(?:kids|children|toddlers|babies)|children'?s\s*(?:song|music|rhymes?)|phonics\s*song|baby\s*shark|wheels\s*on\s*the\s*bus|twinkle\s*twinkle|johny\s*johny|old\s*macdonald|toddler\s*songs?|preschool\s*songs?|kindergarten\s*songs?)\b/i,
   /\b(?:8-?bit|chiptune)\b/i,
   /\bemulation\b/i,
 ];
@@ -39,7 +41,9 @@ const altEditPatterns =
 const fanChannelPatterns = [
   /\btop\s*\d+\b/i,
   /\bjukebox\b/i,
-  /\bsongs?\s*collection\b/i,
+ /[°•●★☆✦✧]/,
+  /\b(?:ticklecake|cocomelon|pinkfong|super\s*simple\s*songs|little\s*baby\s*bum|chuchu\s*tv|chu\s*chu\s*tv|dave\s*and\s*ava|kids\s*tv)\b/i,
+  /^(?!.*\b(?:chill|lo[\s-]?fi|lofi)\b).*\b(?:beats|beatz)\b$/i,
   /\blyrical\s*world\b|\blyric\s*video\b|\b7clouds\b|\bstatus\s*world\b|\bmusic\s*hub\b|\b8d\s*audio\b/i,
   /[°•●★☆✦✧]/,
 ];
