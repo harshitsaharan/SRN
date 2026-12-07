@@ -862,7 +862,7 @@ export function computeVibeSimilarityScore(
   return evaluation.similarity;
 }
 
-/** Strict queues need independent musical evidence; a mood label or radio graph alone is insufficient. */
+/** Strict queues need independent musical evidence; broad genre and mood overlap alone is insufficient. */
 export function hasStrongMusicalEvidence(
   seed: Track,
   candidate: Track,
@@ -894,13 +894,7 @@ export function hasStrongMusicalEvidence(
   ) {
     return true;
   }
-
-  const reliableSharedGenre =
-    taxonomy.score >= 0.42 &&
-    seedProfile.genres.confidence >= 0.7 &&
-    candidateProfile.genres.confidence >= 0.7;
-  const sharedMood = evaluation.matchedCharacteristics.some((item) => item.startsWith('mood:'));
-  return reliableSharedGenre && sharedMood && evaluation.similarity >= 0.62;
+  return false;
 }
 
 export function normalizeArtistKey(artist?: string): string {
