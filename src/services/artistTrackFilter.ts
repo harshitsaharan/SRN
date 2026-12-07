@@ -41,11 +41,11 @@ const altEditPatterns =
 const fanChannelPatterns = [
   /\btop\s*\d+\b/i,
   /\bjukebox\b/i,
- /[°•●★☆✦✧]/,
-  /\b(?:ticklecake|cocomelon|pinkfong|super\s*simple\s*songs|little\s*baby\s*bum|chuchu\s*tv|chu\s*chu\s*tv|dave\s*and\s*ava|kids\s*tv)\b/i,
-  /^(?!.*\b(?:chill|lo[\s-]?fi|lofi)\b).*\b(?:beats|beatz)\b$/i,
+  /\bsongs?\s*collection\b/i,
   /\blyrical\s*world\b|\blyric\s*video\b|\b7clouds\b|\bstatus\s*world\b|\bmusic\s*hub\b|\b8d\s*audio\b/i,
   /[°•●★☆✦✧]/,
+  /\b(?:ticklecake|cocomelon|pinkfong|super\s*simple\s*songs|little\s*baby\s*bum|chuchu\s*tv|chu\s*chu\s*tv|dave\s*and\s*ava|kids\s*tv)\b/i,
+  /^(?!.*\b(?:chill|lo[\s-]?fi|lofi)\b).*\b(?:beats|beatz)\b$/i,
 ];
 
 const OFFICIAL_LABEL_PATTERN =
