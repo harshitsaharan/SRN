@@ -36,6 +36,9 @@ import { getRecommendedTracks, recordPlaybackEvent, recordTasteFeedback } from '
 import { smartShuffle } from './services/recommendationAlgorithms';
 import { areCanonicalDuplicates } from './services/trackCanonicalizer';
 import {
+  DEFAULT_VIBE_WEIGHTS,
+  evaluateMusicalMatch,
+  hasStrongMusicalEvidence,
   inferLanguageCode,
   inferTrackVibe,
   isMusicallyCoherent,
@@ -1105,8 +1108,15 @@ export function App() {
 
       if (signal?.aborted) return [];
 
+      const viableRecommendationCount = resRecs.filter((candidate) =>
+        hasStrongMusicalEvidence(
+          seedTrack,
+          candidate,
+          evaluateMusicalMatch(seedTrack, candidate, DEFAULT_VIBE_WEIGHTS, 0.52)
+        )
+      ).length;
       const fallbackStation =
-        resRecs.length < 4
+        viableRecommendationCount < 4
           ? await withTimeout(
               fetchStationMixFast(vibePhrase, signal).catch(() => [] as Track[]),
               3200,

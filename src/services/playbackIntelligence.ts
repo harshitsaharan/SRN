@@ -200,9 +200,22 @@ export async function getRecommendedTracks({
   const candidateMap = new Map<string, Track>();
   const seenTitles = new Set<string>(excludedTitleSet);
   const cachedFallback = cachedRecEntry?.tracks ?? [];
+  const minThreshold = mode === 'song_radio' ? 0.5 : 0.52;
+  const passesStrictMatch = (candidate: Track): boolean => {
+    if (isAiOrJunkTrack(candidate)) return false;
+    const match = evaluateMusicalMatch(
+      currentTrack,
+      candidate,
+      DEFAULT_VIBE_WEIGHTS,
+      minThreshold,
+      artistKnowledge
+    );
+    return hasStrongMusicalEvidence(currentTrack, candidate, match, artistKnowledge);
+  };
+  const viableDiscoveredCount = discoveredCandidates.filter(passesStrictMatch).length;
 
   const poolSource =
-    discoveredCandidates.length >= Math.min(limit, 8)
+    viableDiscoveredCount >= Math.min(limit, 8)
       ? discoveredCandidates
       : [...discoveredCandidates, ...vibeMixTracks, ...cachedFallback];
 
@@ -215,14 +228,9 @@ export async function getRecommendedTracks({
   }
 
   const candidates = Array.from(candidateMap.values());
-  const minThreshold = mode === 'song_radio' ? 0.5 : 0.52;
 
   // Quality over quantity: reject low-similarity or clashing candidates strictly; never pad with unfiltered tracks
-  const finalPool = candidates.filter((cand) => {
-    if (isAiOrJunkTrack(cand)) return false;
-    const match = evaluateMusicalMatch(currentTrack, cand, DEFAULT_VIBE_WEIGHTS, minThreshold, artistKnowledge);
-    return hasStrongMusicalEvidence(currentTrack, cand, match, artistKnowledge);
-  });
+  const finalPool = candidates.filter(passesStrictMatch);
 
   if (signal?.aborted || finalPool.length === 0) return [];
 
