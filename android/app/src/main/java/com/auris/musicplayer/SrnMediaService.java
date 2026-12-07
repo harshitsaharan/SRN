@@ -11,9 +11,6 @@ import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.Icon;
-import android.media.AudioAttributes;
-import android.media.AudioFocusRequest;
-import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
@@ -46,12 +43,8 @@ public class SrnMediaService extends Service {
 
     private MediaSession mediaSession;
     private NotificationManager notificationManager;
-    private AudioManager audioManager;
-    private AudioFocusRequest audioFocusRequest;
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
-    private boolean hasAudioFocus = false;
-    private boolean pausedByTransientFocusLoss = false;
     private final ExecutorService imageExecutor = Executors.newSingleThreadExecutor();
 
     private String currentTitle = "SRN";
@@ -65,36 +58,10 @@ public class SrnMediaService extends Service {
     private long currentDurationMs = 0L;
     private float currentPlaybackRate = 1.0f;
 
-    private final AudioManager.OnAudioFocusChangeListener audioFocusListener = focusChange -> {
-        if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
-            hasAudioFocus = false;
-            pausedByTransientFocusLoss = false;
-            if (currentPlaying) {
-                keepAliveActive = false;
-                releasePowerLocks();
-                MainActivity.dispatchMediaAction("pause", 0);
-            }
-        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-            pausedByTransientFocusLoss = currentPlaying;
-            if (currentPlaying) {
-                MainActivity.dispatchMediaAction("pause", 0);
-            }
-        } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
-            hasAudioFocus = true;
-            if (pausedByTransientFocusLoss) {
-                pausedByTransientFocusLoss = false;
-                keepAliveActive = true;
-                acquirePowerLocks();
-                MainActivity.dispatchMediaAction("play", 0);
-            }
-        }
-    };
-
     @Override
     public void onCreate() {
         super.onCreate();
         notificationManager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         initPowerLocks();
         createNotificationChannel();
         initMediaSession();
@@ -150,50 +117,6 @@ public class SrnMediaService extends Service {
         } catch (Exception ignored) {}
     }
 
-    @SuppressWarnings("deprecation")
-    private void requestPlaybackAudioFocus() {
-        if (audioManager == null || hasAudioFocus) return;
-        try {
-            int res;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                AudioAttributes attrs = new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build();
-                if (audioFocusRequest == null) {
-                    audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                        .setAudioAttributes(attrs)
-                        .setOnAudioFocusChangeListener(audioFocusListener)
-                        .build();
-                }
-                res = audioManager.requestAudioFocus(audioFocusRequest);
-            } else {
-                res = audioManager.requestAudioFocus(
-                    audioFocusListener,
-                    AudioManager.STREAM_MUSIC,
-                    AudioManager.AUDIOFOCUS_GAIN
-                );
-            }
-            hasAudioFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
-        } catch (Exception ignored) {}
-    }
-
-    @SuppressWarnings("deprecation")
-    private void abandonPlaybackAudioFocus() {
-        if (audioManager == null) return;
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                if (audioFocusRequest != null) {
-                    audioManager.abandonAudioFocusRequest(audioFocusRequest);
-                }
-            } else {
-                audioManager.abandonAudioFocus(audioFocusListener);
-            }
-        } catch (Exception ignored) {}
-        hasAudioFocus = false;
-        pausedByTransientFocusLoss = false;
-    }
-
     private void createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && notificationManager != null) {
             NotificationChannel channel = new NotificationChannel(
@@ -215,7 +138,6 @@ public class SrnMediaService extends Service {
             public void onPlay() {
                 keepAliveActive = true;
                 acquirePowerLocks();
-                requestPlaybackAudioFocus();
                 MainActivity.dispatchMediaAction("play", 0);
             }
 
@@ -265,7 +187,6 @@ public class SrnMediaService extends Service {
             keepAliveActive = willPlay;
             if (willPlay) {
                 acquirePowerLocks();
-                requestPlaybackAudioFocus();
             } else {
                 releasePowerLocks();
             }
@@ -280,7 +201,6 @@ public class SrnMediaService extends Service {
             keepAliveActive = false;
             inForeground = false;
             releasePowerLocks();
-            abandonPlaybackAudioFocus();
             stopForeground(true);
             if (mediaSession != null) mediaSession.setActive(false);
             stopSelf();
@@ -307,7 +227,6 @@ public class SrnMediaService extends Service {
         keepAliveActive = currentPlaying;
         if (currentPlaying) {
             acquirePowerLocks();
-            requestPlaybackAudioFocus();
         } else {
             releasePowerLocks();
         }
@@ -460,7 +379,7 @@ public class SrnMediaService extends Service {
         try {
             // Keep service in foreground across track transitions, buffering, and pauses so
             // Android 12+ never blocks resuming playback behind a locked screen.
-            if (currentPlaying || !inForeground) {
+            if (currentPlaying) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
                 } else {
@@ -482,7 +401,6 @@ public class SrnMediaService extends Service {
         keepAliveActive = false;
         inForeground = false;
         releasePowerLocks();
-        abandonPlaybackAudioFocus();
         stopForeground(true);
         if (mediaSession != null) mediaSession.setActive(false);
         stopSelf();
@@ -494,7 +412,6 @@ public class SrnMediaService extends Service {
         keepAliveActive = false;
         inForeground = false;
         releasePowerLocks();
-        abandonPlaybackAudioFocus();
         imageExecutor.shutdownNow();
         if (mediaSession != null) {
             mediaSession.setActive(false);

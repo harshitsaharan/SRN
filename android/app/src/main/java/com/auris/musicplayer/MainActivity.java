@@ -136,11 +136,7 @@ public class MainActivity extends BridgeActivity {
                 startService(svc);
             }
         } catch (Exception ignored) {
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    startForegroundService(svc);
-                }
-            } catch (Exception ignoredAgain) {}
+            // Avoid ForegroundServiceStartNotAllowedException when backgrounded while paused
         }
     }
 
