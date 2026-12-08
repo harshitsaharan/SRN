@@ -3136,18 +3136,16 @@ export async function fetchSmartShuffleRecommendations(
       if (rawKey) seenVariantTitles.add(rawKey);
       if (variantKey) seenVariantTitles.add(variantKey);
 
-      const isYtRadio = candidate.sourceLabel === 'YouTube Music Radio';
       const candLang =
         candidate.language ||
         inferTrackLanguageHint(candidate) ||
         inferLanguageFromText(`${candidate.title} ${candidate.album} ${candidate.artist}`) ||
-        (isYtRadio && effectiveLanguage ? effectiveLanguage : undefined);
+        undefined;
       const candGenres =
         candidate.genres && candidate.genres.length > 0
           ? candidate.genres
-          : candLang && candLang.toLowerCase() !== 'english'
-            ? [candLang.charAt(0).toUpperCase() + candLang.slice(1)]
-            : undefined;
+          : undefined;
+      const isYtRadio = candidate.sourceLabel === 'YouTube Music Radio';
       const candMoods =
         candidate.moodTags && candidate.moodTags.length > 0
           ? candidate.moodTags

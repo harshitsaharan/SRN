@@ -562,6 +562,22 @@ test('soundtrack tracks inherit artist genre and verified yt_radio matches pass 
     recommendationOrigin: 'yt_radio',
   });
 
+  const unsupportedRadioPick = track('rec-unverified-radio', 'Unknown Artist', {
+    title: 'Unrelated Radio Song',
+    genre: 'Unknown',
+    genres: [],
+    language: 'unknown',
+    recommendationOrigin: 'yt_radio',
+    sourceLabel: 'YouTube Music Radio',
+  });
+
+  const sameArtistWithoutEvidence = track('rec-same-artist-unknown', 'Juice WRLD', {
+    title: 'Unverified Same Artist Song',
+    genre: 'Unknown',
+    genres: [],
+    language: 'unknown',
+  });
+
   const bhangraClash = track('rec-bhangra', 'Daler Mehndi', {
     title: 'Tunak Tunak Tun Party Mix',
     language: 'punjabi',
@@ -572,7 +588,13 @@ test('soundtrack tracks inherit artist genre and verified yt_radio matches pass 
   const ranked = rankUniversalRecommendations({
     anchorTrack: hideSeed,
     currentTrack: hideSeed,
-    candidatePool: [bhangraClash, righteous, sunflower],
+    candidatePool: [
+      bhangraClash,
+      righteous,
+      sunflower,
+      unsupportedRadioPick,
+      sameArtistWithoutEvidence,
+    ],
     strictRelevance: true,
     limit: 6,
   });
@@ -581,6 +603,14 @@ test('soundtrack tracks inherit artist genre and verified yt_radio matches pass 
   assert.ok(ids.includes(righteous.id), 'Righteous should pass');
   assert.ok(ids.includes(sunflower.id), 'Sunflower should pass');
   assert.ok(!ids.includes(bhangraClash.id), 'Bhangra clash must be rejected');
+  assert.ok(
+    !ids.includes(unsupportedRadioPick.id),
+    'YouTube radio alone must not admit a track with no musical evidence'
+  );
+  assert.ok(
+    !ids.includes(sameArtistWithoutEvidence.id),
+    'same artist alone must not admit a track with no musical evidence'
+  );
 });
 
 test('makeYtGlobalTrack album placeholder Global Music Catalog is not rejected as junk while foreign tracks are filtered', () => {
