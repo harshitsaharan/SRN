@@ -1033,6 +1033,19 @@ test('metadata enrichment requires exact normalized track title and artist credi
   assert.equal(metadataTitlesMatch('Robbery (Remix)', 'Robbery (Official Remix Audio)'), true);
 });
 
+test('AI music markers and the user-reported Memiixyz artist are blocked from queue candidates', () => {
+  assert.equal(
+    isAiOrJunkTrack(track('ai-suno', 'Unknown Artist', { title: 'Night Drive', sourceLabel: 'Suno AI generated' })),
+    true
+  );
+  assert.equal(
+    isAiOrJunkTrack(track('ai-mureka', 'Mureka', { title: 'Dafan', format: 'Mureka AI' })),
+    true
+  );
+  assert.equal(isAiOrJunkTrack(track('reported-dafan', 'Memiixyz', { title: 'DAFAN' })), true);
+  assert.equal(isAiOrJunkTrack(track('real-kalam-ink', 'Kalam Ink', { title: 'AFSOOS' })), false);
+});
+
 test('extractCleanSongTitle extracts only clean song names from messy multi-pipe/artist/promo YouTube titles idempotently', () => {
   assert.equal(
     extractCleanSongTitle('Boom Shaka (Official Music Video) | KR$NA | Dhanda Nyoliwala', 'KRSNA'),

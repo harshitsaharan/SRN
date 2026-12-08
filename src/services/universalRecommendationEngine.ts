@@ -121,7 +121,7 @@ export const DEFAULT_VIBE_WEIGHTS: Readonly<VibeWeights> = {
 
 const AI_AND_FAKE_PATTERNS: RegExp[] = [
   /\b(ai\s*(song|songs|music|cover|covers|version|remix|generated|voice|clone|cloning|track|tracks|vocal|vocals|rap|beat|beats)|made\s*with\s*ai|by\s*ai|using\s*ai)\b/i,
-  /\b(suno(\s*ai)?|udio(\s*ai)?|elevenlabs|rvc|jukebox\s*ai|mubert|soundraw|boomy)\b/i,
+  /\b(suno(\s*ai)?|udio(\s*ai)?|mureka|elevenlabs|riffusion|musicgen|stable\s*audio|aiva|rvc|jukebox\s*ai|mubert|soundraw|boomy|beatoven|loudly)\b/i,
   /\b(type\s*beat|free\s*beat|free\s*for\s*profit|beat\s*tape|boom\s*bap\s*beat|hip[\s-]?hop\s*beat|rap\s*beat|trap\s*beat|drill\s*beat|freestyle\s*beat|underground\s+hip[\s-]?hop|(?:rap|hip[\s-]?hop|trap|drill|boom[\s-]?bap|lo[\s-]?fi|freestyle)\s+instrumental|instrumental\s*(?:beat|beats|cover|version|track)|prod\.?\s*by|karaoke|cover\s*version|acoustic\s*cover|piano\s*cover|guitar\s*cover|originally\s+performed\s+by|in\s+the\s+style\s+of|tribute\s*to|made\s+popular\s+by|party\s*tyme)\b|[\(\[]\s*[^)\]\n]{0,45}\b(?:cover|clean|instrumental)\b/i,
   /\b(nursery\s*rhymes?|abc\s*song|for\s*kids|kids\s*songs?|songs?\s*for\s*(?:kids|children|toddlers|babies)|children'?s\s*(?:song|music|rhymes?)|phonics\s*song|baby\s*shark|wheels\s*on\s*the\s*bus|twinkle\s*twinkle|johny\s*johny|old\s*macdonald|toddler\s*songs?|preschool\s*songs?|kindergarten\s*songs?|lullaby\s*for\s*babies)\b/i,
   /\b(compilation|megamix|nonstop|non-stop|best\s*of|top\s*100|top\s*50|1\s*hour|2\s*hour|3\s*hour|hour\s*loop|gaming\s*(hip[\s-]?hop|music|mix)|hip[\s-]?hop\s*exercise)\b/i,
@@ -135,6 +135,7 @@ const AI_TITLE_OR_ARTIST_PATTERNS: RegExp[] = [
 
 const AI_ARTIST_NAME_PATTERNS: RegExp[] = [
   /\b(ai\s+music|ai\s+songs|ai\s+covers|ai\s+artist|ai\s+singer|ai\s+records|ai\s+lab|suno\s+ai)\b/i,
+  /^memiixyz$/i,
   /^ai\s+[-–—:|]/i,
   /[-–—:|]\s*ai$/i,
   /\b(infraction(\s*music)?|331\s*music|alec\s*koff|audio\s*jungle|epidemic\s*sound|bensound|kevin\s*macleod|no\s*copyright\s*sounds?|copyright[\s-]*free|royalty[\s-]*free|stock\s*music|production\s*music|background\s*music\s*library)\b/i,
@@ -1119,7 +1120,7 @@ export function isAiOrJunkTrack(track?: Track | null): boolean {
     return true;
   }
 
-  const combined = `${title} ${artist} ${album} ${genre}`;
+  const combined = `${title} ${artist} ${album} ${genre} ${track.sourceLabel || ''} ${track.format || ''}`;
   if (AI_AND_FAKE_PATTERNS.some((rx) => rx.test(combined))) {
     return true;
   }
