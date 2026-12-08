@@ -61,9 +61,15 @@ async function withReccoSlot<T>(task: () => Promise<T>): Promise<T> {
 
 function cleanTitleForLookup(title: string): string {
   return title
-    .replace(/\(.*?\)|\[.*?\]/g, ' ')
+    .replace(/[\(\[\{]([^\)\]\}]*)[\)\]\}]/g, (_whole: string, inner: string) => {
+      const preservedVersion = inner
+        .replace(/\b(?:official|music\s*video|lyric(?:s|al)?\s*video|full\s*(?:song|video|audio)|audio\s*only|audio|video|visualizer|teaser|trailer|hd|4k|uhd|hq)\b/gi, ' ')
+        .replace(/[\s:,-]+/g, ' ')
+        .trim();
+      return preservedVersion ? ` ${preservedVersion} ` : ' ';
+    })
     .replace(
-      /\b(official\s*(music\s*)?(video|audio|lyric(s)?)|full\s*(song|video|audio)|slowed|reverb|lofi|lo-?fi|remix|unplugged|acoustic|live|karaoke|instrumental|8d)\b/gi,
+      /\b(official\s*(music\s*)?(video|audio|lyric\s*video)|music\s*video|lyric(?:s|al)?\s*video|full\s*(song|video|audio)|audio\s*only|visualizer|teaser|trailer|hd|4k|uhd|hq)\b/gi,
       ' '
     )
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
@@ -91,24 +97,35 @@ function normalizeMatchToken(value: string): string {
     .trim();
 }
 
-function artistMatchesCredit(expectedArtist: string, candidateArtists: string[]): boolean {
-  const expected = normalizeMatchToken(expectedArtist);
-  if (!expected || expected === 'artist' || expected === 'local library') return true;
-  const expectedWords = expected.split(' ').filter((w) => w.length >= 2);
-  if (expectedWords.length === 0) return true;
+function splitMetadataArtistCredits(artist: string): string[] {
+  return artist
+    .split(/\s*(?:,|;|&|\||\bfeat(?:uring)?\.?\b|\bft\.?\b)\s*/i)
+    .map((part) =>
+      normalizeMatchToken(
+        part
+          .replace(/\s*-\s*topic$/i, '')
+          .replace(/\b(?:official|vevo|topic|music\s*channel|records)\b/gi, ' ')
+          .replace(/\$/g, 's')
+          .replace(/!/g, 'i')
+      )
+    )
+    .filter(Boolean);
+}
 
-  for (const rawCand of candidateArtists) {
-    const cand = normalizeMatchToken(rawCand);
-    if (!cand) continue;
-    if (cand === expected || cand.includes(expected) || expected.includes(cand)) {
-      return true;
-    }
-    const overlapCount = expectedWords.filter((w) => cand.includes(w)).length;
-    if (overlapCount >= Math.min(2, expectedWords.length)) {
-      return true;
-    }
+export function artistMatchesCredit(expectedArtist: string, candidateArtists: string[]): boolean {
+  const expected = splitMetadataArtistCredits(expectedArtist)[0] || '';
+  if (!expected || ['artist', 'unknown artist', 'local library', 'youtube music', 'global artist'].includes(expected)) {
+    return false;
   }
-  return false;
+  return candidateArtists.some((rawCandidate) =>
+    splitMetadataArtistCredits(rawCandidate).some((candidate) => candidate === expected)
+  );
+}
+
+export function metadataTitlesMatch(expectedTitle: string, candidateTitle: string): boolean {
+  const expected = normalizeMatchToken(cleanTitleForLookup(expectedTitle));
+  const candidate = normalizeMatchToken(cleanTitleForLookup(candidateTitle));
+  return Boolean(expected && candidate && expected === candidate);
 }
 
 async function fetchJsonSafe<T = unknown>(url: string, timeoutMs = 4600): Promise<T | null> {
@@ -229,33 +246,29 @@ async function lookupReccoBeatsId(
   const items = Array.isArray(data?.content) ? data.content : [];
   if (items.length === 0) return null;
 
-  const titleNorm = normalizeMatchToken(cleanTitle);
   const artistVerified = items.find((item) => {
     const names = (item.artists || []).map((a) => a.name || '').filter(Boolean);
     if (!artistMatchesCredit(primaryArtist, names)) return false;
-    const itemTitle = normalizeMatchToken(item.trackTitle || '');
-    return Boolean(itemTitle && (itemTitle.includes(titleNorm) || titleNorm.includes(itemTitle)));
+    return metadataTitlesMatch(cleanTitle, item.trackTitle || '');
   });
-
-  if (artistVerified?.id) return artistVerified.id;
-
-  // Accept looser title match with verified artist credit (handles subtitles on Hindi/Punjabi tracks)
-  const looserArtistHit = items.find((item) => {
-    const names = (item.artists || []).map((a) => a.name || '').filter(Boolean);
-    return artistMatchesCredit(primaryArtist, names);
-  });
-
-  return looserArtistHit?.id ?? null;
+  return artistVerified?.id ?? null;
 }
 
 async function lookupItunesGenres(cleanTitle: string, primaryArtist: string): Promise<string[]> {
   if (!cleanTitle || !primaryArtist) return [];
   const term = `${cleanTitle} ${primaryArtist}`.slice(0, 80);
-  const trackData = await fetchJsonSafe<{ results?: { primaryGenreName?: string }[] }>(
-    `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&media=music&limit=2`,
+  const trackData = await fetchJsonSafe<{
+    results?: { primaryGenreName?: string; trackName?: string; artistName?: string }[];
+  }>(
+    `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&media=music&limit=10`,
     2200
   );
-  const gTrack = String(trackData?.results?.[0]?.primaryGenreName || '').trim();
+  const verifiedTrack = trackData?.results?.find(
+    (result) =>
+      metadataTitlesMatch(cleanTitle, result.trackName || '') &&
+      artistMatchesCredit(primaryArtist, result.artistName ? [result.artistName] : [])
+  );
+  const gTrack = String(verifiedTrack?.primaryGenreName || '').trim();
   const genres: string[] = [];
   if (gTrack && !GENERIC_GENRES.has(gTrack.toLowerCase())) {
     genres.push(gTrack);
@@ -266,11 +279,16 @@ async function lookupItunesGenres(cleanTitle: string, primaryArtist: string): Pr
     genres.length === 0 ||
     /^(soundtrack|film|bollywood|indian\s*pop|pop|original\s*score)$/i.test(genres[0]);
   if (needsArtistGenre && primaryArtist.length >= 2) {
-    const artistData = await fetchJsonSafe<{ results?: { primaryGenreName?: string }[] }>(
+    const artistData = await fetchJsonSafe<{
+      results?: { primaryGenreName?: string; artistName?: string }[];
+    }>(
       `https://itunes.apple.com/search?term=${encodeURIComponent(primaryArtist)}&entity=musicArtist&limit=1`,
       2200
     );
-    const gArtist = String(artistData?.results?.[0]?.primaryGenreName || '').trim();
+    const verifiedArtist = artistData?.results?.find((artist) =>
+      artistMatchesCredit(primaryArtist, artist.artistName ? [artist.artistName] : [])
+    );
+    const gArtist = String(verifiedArtist?.primaryGenreName || '').trim();
     if (gArtist && !GENERIC_GENRES.has(gArtist.toLowerCase()) && !genres.includes(gArtist)) {
       genres.push(gArtist);
     }

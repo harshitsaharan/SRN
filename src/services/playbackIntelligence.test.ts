@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { PlaybackEvent, Track } from '../types/music.ts';
 import { recommendCandidates, scoreVibeSimilarity, smartShuffle } from './recommendationAlgorithms.ts';
+import { artistMatchesCredit, metadataTitlesMatch } from './audioFeatureEnrichment.ts';
 import { extractCleanSongTitle, filterOfficialArtistTracks, isCompilationOrJunkVideo } from './artistTrackFilter.ts';
 import { getArtworkFallbackUrls, upgradeArtworkUrl } from '../utils/artworkEngine.ts';
 import {
@@ -1013,6 +1014,23 @@ test('universal engine rejects stock royalty-free tracks literally titled as gen
   assert.ok(!radioRecs.some((t) => t.id === stockInfraction.id), 'Royalty-free Infraction Music track must be rejected');
   assert.ok(!radioRecs.some((t) => t.id === stockDeepHouse.id), 'Literal Deep House stock track must be rejected');
   assert.ok(radioRecs.some((t) => t.id === legitAltTrack.id), 'Legitimate MGMT track must pass Song Radio');
+});
+
+test('metadata enrichment requires exact normalized track title and artist credits', () => {
+  assert.equal(artistMatchesCredit('Juice WRLD', ['Juice WRLD']), true);
+  assert.equal(artistMatchesCredit('KR$NA', ['KRSNA']), true);
+  assert.equal(artistMatchesCredit('Shubh', ['Shubh - Topic']), true);
+  assert.equal(artistMatchesCredit('The Kid Laroi', ['The Kid']), false);
+  assert.equal(artistMatchesCredit('Lyrical Lemonade', ['Juice WRLD']), false);
+  assert.equal(artistMatchesCredit('Unknown Artist', ['Any Artist']), false);
+
+  assert.equal(metadataTitlesMatch('Robbery (Official Audio)', 'Robbery'), true);
+  assert.equal(metadataTitlesMatch('LV', 'LV'), true);
+  assert.equal(metadataTitlesMatch('Robbery', 'Robber'), false);
+  assert.equal(metadataTitlesMatch('LV', 'Love Yourself'), false);
+  assert.equal(metadataTitlesMatch('Robbery (Remix)', 'Robbery'), false);
+  assert.equal(metadataTitlesMatch('Robbery (Acoustic)', 'Robbery'), false);
+  assert.equal(metadataTitlesMatch('Robbery (Remix)', 'Robbery (Official Remix Audio)'), true);
 });
 
 test('extractCleanSongTitle extracts only clean song names from messy multi-pipe/artist/promo YouTube titles idempotently', () => {
