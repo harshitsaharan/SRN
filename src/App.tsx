@@ -1024,16 +1024,19 @@ export function App() {
       limit = 16,
       signal?: AbortSignal
     ): Promise<Track[]> => {
-      const [enrichedActive] = await withTimeout(
-        enrichTracksWithAudioFeatures([activeTrack], 1, signal).catch(() => [activeTrack]),
-        2600,
-        [activeTrack]
-      );
-      const seedTrack = await withTimeout(
-        resolveSeedLanguage(enrichedActive ?? activeTrack, signal),
-        2500,
-        enrichedActive ?? activeTrack
-      );
+      const [enrichedResult, languageResult] = await Promise.all([
+        withTimeout(
+          enrichTracksWithAudioFeatures([activeTrack], 1, signal).catch(() => [activeTrack]),
+          2600,
+          [activeTrack]
+        ),
+        withTimeout(resolveSeedLanguage(activeTrack, signal), 2500, activeTrack),
+      ]);
+      const enrichedActive = enrichedResult[0] ?? activeTrack;
+      const seedTrack = sanitizeTrack({
+        ...enrichedActive,
+        language: enrichedActive.language || languageResult.language || undefined,
+      });
       if (signal?.aborted) return [];
 
       const activeVibe = inferTrackVibe(seedTrack);
@@ -1091,7 +1094,7 @@ export function App() {
         .trim();
 
       const recMode = recommendationModeRef.current;
-      const resRecs = await withTimeout(
+      const recsPromise = withTimeout(
         getRecommendedTracks({
           userId: stateRef.current.telemetryUserId,
           currentTrackId: seedTrack.id,
@@ -1105,6 +1108,17 @@ export function App() {
         9000,
         [] as Track[]
       );
+      // Start the final station fallback alongside discovery so a slow
+      // recommendation response does not add another 3.2 seconds to refill.
+      const fallbackStationPromise = withTimeout(
+        fetchStationMixFast(vibePhrase, signal).catch(() => [] as Track[]),
+        3200,
+        [] as Track[]
+      );
+      const [resRecs, stationCandidates] = await Promise.all([
+        recsPromise,
+        fallbackStationPromise,
+      ]);
 
       if (signal?.aborted) return [];
 
@@ -1117,14 +1131,7 @@ export function App() {
           0.52
         )) && isMusicallyCoherent(anchor, candidate, true, 0.52)
       ).length;
-      const fallbackStation =
-        viableRecommendationCount < 4
-          ? await withTimeout(
-              fetchStationMixFast(vibePhrase, signal).catch(() => [] as Track[]),
-              3200,
-              [] as Track[]
-            )
-          : ([] as Track[]);
+      const fallbackStation = viableRecommendationCount < 4 ? stationCandidates : [];
 
       if (signal?.aborted) return [];
 

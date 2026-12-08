@@ -655,11 +655,13 @@ export class SrnDspPipeline {
     this.masterGain.gain.value = this.muted ? 0 : this.volume;
 
     this.compressor = ctx.createDynamicsCompressor();
-    this.compressor.threshold.value = -4;
-    this.compressor.knee.value = 0;
-    this.compressor.ratio.value = 20;
+    // Keep this as a transparent peak guard, not an always-on loudness
+    // compressor. The previous -4 dB / 20:1 curve reduced punch and clarity.
+    this.compressor.threshold.value = -1.2;
+    this.compressor.knee.value = 3;
+    this.compressor.ratio.value = 6;
     this.compressor.attack.value = 0.003;
-    this.compressor.release.value = 0.12;
+    this.compressor.release.value = 0.16;
 
     spatialSum.connect(crystalShelf);
     crystalShelf.connect(this.analyser);
@@ -1020,11 +1022,17 @@ export class SrnDspPipeline {
   }
 
   public cancelCrossfade() {
+    const wasCrossfading = this.isCrossfadingState;
     if (this.crossfadeTimerId !== null) {
       window.clearTimeout(this.crossfadeTimerId);
       this.crossfadeTimerId = null;
     }
-    if (this.ctx) {
+    // Automation can be cancelled halfway through a fade. Settle the deck
+    // that is actually playing to unity first so the next load/fade never
+    // inherits a half-volume gain or a partially swept filter.
+    if (wasCrossfading && this.ctx) {
+      this.settleCrossfadeForBackground();
+    } else if (this.ctx) {
       const now = this.ctx.currentTime;
       this.deckGainA?.gain.cancelScheduledValues(now);
       this.deckGainB?.gain.cancelScheduledValues(now);
