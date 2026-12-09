@@ -1016,9 +1016,8 @@ export function App() {
       preferDiscovery: true,
       strictRelevance: false,
       limit: Math.max(20, candidates.length),
-    }).map((t) => t.id);
+ }).map((t: Track) => t.id);
   }, []);
-
   const fetchArtistAndRelatedMix = useCallback(
     async (
       activeTrack: Track,
@@ -1210,7 +1209,6 @@ export function App() {
     },
     []
   );
-
   const extendSmartQueueForTrack = useCallback(
     (
       activeTrack: Track,
@@ -2973,11 +2971,7 @@ export function App() {
     });
   }, []);
 
-  const handleTogglePlay = useCallback(async () => {
-    if (!currentTrack) {
-      if (queueIds.length > 0) await playAtQueueIndex(0);
-      return;
-    }
+
     if (usingHiddenYtRef.current && currentTrack.ytVideoId && !currentTrack.audioUrl) {
       if (isPlaying) {
         hiddenYtRef.current?.pause();
