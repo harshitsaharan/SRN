@@ -155,10 +155,16 @@ export const MUSICAL_TAXONOMY: readonly SubgenreNode[] = [
     regionalScene: 'punjabi_scene',
   },
   {
+    id: 'alternative',
+    parentGenre: 'alternative',
+    adjacentSubgenres: ['emo rap', 'trap metal', 'alternative rock', 'indie rock', 'sad pop'],
+    keywords: [/\balternative\b(?!\s*rock\b)/i],
+  },
+  {
     id: 'alternative rock',
     parentGenre: 'rock',
-    adjacentSubgenres: ['indie rock', 'grunge', 'progressive rock', 'post-punk'],
-    keywords: [/\balternative(?:\s*rock)?\b/i, /\balt[\s-]?rock\b/i],
+    adjacentSubgenres: ['indie rock', 'grunge', 'progressive rock', 'post-punk', 'alternative'],
+    keywords: [/\balternative\s*rock\b/i, /\balt[\s-]?rock\b/i],
   },
   {
     id: 'progressive rock',
@@ -686,6 +692,24 @@ export function compareMusicalTaxonomy(
       adjacentSubgenreMatch: false,
       matchedSubgenres: [],
       matchedGenres,
+    };
+  }
+
+  // Apple Music / iTunes "Alternative" catch-all (excluding explicit "Alternative Rock") bridges
+  // hybrid alt-rap, emo-rap, alt-R&B, and indie scenes when audio/vibe signals don't clash.
+  const hasHybridAlternative = seedSub.has('alternative') || candSub.has('alternative');
+  const otherGenres = seedSub.has('alternative') ? candGen : seedGen;
+  if (
+    hasHybridAlternative &&
+    ['hip-hop', 'rock', 'r&b', 'pop', 'indie', 'alternative'].some((g) => otherGenres.has(g))
+  ) {
+    return {
+      score: 0.64,
+      hasEvidence: true,
+      exactSubgenreMatch: false,
+      adjacentSubgenreMatch: true,
+      matchedSubgenres: [],
+      matchedGenres: ['alternative'],
     };
   }
 

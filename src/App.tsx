@@ -1074,11 +1074,15 @@ export function App() {
             genre &&
             !/^(online stream|worldwide|global stream|official global catalog|youtube music|jiosaavn|album|music|unknown|pop|rock|electronic)$/i.test(genre)
         );
+      const rawVibeWords =
+        activeVibe === 'melodic_general' && genreHint
+          ? 'hits'
+          : vibeLabelByBucket[activeVibe] || 'melodic';
       const vibePhrase = [
         langHint,
         genreHint,
-        vibeLabelByBucket[activeVibe] || 'melodic',
-        'songs',
+        rawVibeWords,
+        activeVibe === 'melodic_general' && genreHint ? '' : 'songs',
       ]
         .filter(Boolean)
         .join(' ')

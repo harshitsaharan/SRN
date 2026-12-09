@@ -3617,7 +3617,15 @@ export async function discoverCandidatesForSeed(
           leadArtist ? searchAppleOfficialSongs(leadArtist, 12, signal).catch(() => [] as Track[]) : Promise.resolve([] as Track[]),
           ...autoQueries.slice(0, 2).map((q) => searchGlobalMusicProviders(q, 10, signal).catch(() => [] as Track[])),
         ]);
-        extraBatches.push(appleExtras, ...ytExtras);
+        const flatYt = ytExtras.flat();
+        const enrichedYt =
+          flatYt.length > 0
+            ? await Promise.race([
+                enrichTracksWithAudioFeatures(flatYt.slice(0, 10), 8, signal).catch(() => flatYt),
+                new Promise<Track[]>((resolve) => setTimeout(() => resolve(flatYt), 2000)),
+              ])
+            : flatYt;
+        extraBatches.push(appleExtras, enrichedYt);
       }
     }
 

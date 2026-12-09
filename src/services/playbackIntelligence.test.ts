@@ -1440,3 +1440,51 @@ test('Jasiah "FDD" rejects unverified YT Radio pop hits (Ed Sheeran, Justin Bieb
     );
   }
 });
+
+test('hybrid Alternative seed ("JASIAH - IMAGINATION") without ReccoBeats still queues same-artist and trap/hip-hop peers instead of empty', () => {
+  const imaginationSeed = track('apple-song-imagination', 'JASIAH', {
+    title: 'IMAGINATION',
+    album: '3',
+    genre: 'Alternative',
+    genres: ['Alternative'],
+    language: '',
+    sourceLabel: 'Official Global Catalog',
+  });
+
+  const jasiahFdd = track('apple-song-fdd', 'Jasiah', {
+    title: 'FDD',
+    album: 'Jasiah I Am',
+    genre: 'Hip-Hop/Rap',
+    genres: ['Hip-Hop/Rap'],
+    language: '',
+    sourceLabel: 'Official Global Catalog',
+  });
+
+  const denzelPeer = track('apple-song-denzel', 'Denzel Curry', {
+    title: 'CLOUT COBAIN',
+    genre: 'Hip-Hop/Rap',
+    genres: ['Hip-Hop/Rap'],
+    language: '',
+    sourceLabel: 'Official Global Catalog',
+  });
+
+  const hindiClash = track('saavn-hindi-imagination-clash', 'Arijit Singh', {
+    title: 'Kesariya',
+    genre: 'Hindi',
+    genres: ['Hindi'],
+    language: 'hindi',
+  });
+
+  const ranked = rankUniversalRecommendations({
+    anchorTrack: imaginationSeed,
+    currentTrack: imaginationSeed,
+    candidatePool: [hindiClash, jasiahFdd, denzelPeer],
+    strictRelevance: true,
+    limit: 6,
+  });
+
+  const ids = ranked.map((t) => t.id);
+  assert.ok(ids.includes(jasiahFdd.id), 'Same-artist Hip-Hop/Rap track should qualify for Alternative seed');
+  assert.ok(ids.includes(denzelPeer.id), 'Hip-Hop/Rap peer should qualify for hybrid Alternative seed');
+  assert.ok(!ids.includes(hindiClash.id), 'Unrelated Hindi track must stay blocked');
+});

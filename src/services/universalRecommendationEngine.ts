@@ -767,6 +767,7 @@ export function evaluateMusicalMatch(
   // When both tracks carry explicit non-overlapping musical taxonomy & no adjacent subgenre link,
   // prevent coarse mood/energy labels alone from overriding incompatible genres.
   if (
+    !isSameArtist &&
     taxonomy.hasEvidence &&
     taxonomy.score < 0.2
   ) {
@@ -799,8 +800,13 @@ export function evaluateMusicalMatch(
   }
 
   // A verified radio graph or matching energy must not override an explicit,
-  // high-confidence genre clash.
+  // high-confidence genre clash (unless hybrid same-artist catalog or verified non-extreme audio match).
+  const hasHardCrossGenreClash =
+    seedProfile.genres.value?.some((g) => /^(metal|classical|country)$/.test(g)) ||
+    candProfile.genres.value?.some((g) => /^(metal|classical|country)$/.test(g));
   if (
+    !isSameArtist &&
+    (hasHardCrossGenreClash || !(audioMatchCount >= 2 && similarity >= 0.62)) &&
     taxonomy.hasEvidence &&
     taxonomy.score <= 0.08 &&
     seedProfile.genres.confidence >= 0.8 &&
@@ -1120,19 +1126,29 @@ function getTrackLanguage(track: Track): string {
   const code = inferLanguageCode(text);
   if (code !== 'en') return code;
   // inferLanguageCode falls back to 'en' for any Latin text ("Channa Mereya" included),
-  // so only call a track English when something actually says so.
+  // so call a Latin track with zero Indic/foreign markers English when a real Western catalog
+  // signal (artist credit, catalog genre tag, Apple catalog ID, or English phrasing) is present.
   const combinedText = `${track.title ?? ''} ${track.artist ?? ''} ${track.album ?? ''} ${track.genre ?? ''} ${(track.genres ?? []).join(' ')}`;
   const isAppleGlobalCatalogTrack =
     track.id.startsWith('apple-song-') ||
     /\b(apple\s*music|official\s*global\s*catalog)\b/i.test(track.sourceLabel ?? '');
   const hasRealCatalogGenre =
-    Boolean(track.genre && !/^(online stream|worldwide|global stream|music|unknown|single|album)$/i.test(track.genre.trim())) ||
-    (track.genres ?? []).some((g) => !/^(online stream|worldwide|global stream|music|unknown|single|album)$/i.test(g.trim()));
+    Boolean(
+      track.genre &&
+        !/^(online stream|worldwide|global stream|music|unknown|single|album|youtube music|youtube music radio)$/i.test(
+          track.genre.trim()
+        )
+    ) ||
+    (track.genres ?? []).some(
+      (g) =>
+        !/^(online stream|worldwide|global stream|music|unknown|single|album|youtube music|youtube music radio)$/i.test(
+          g.trim()
+        )
+    );
+  const hasNoIndicOrForeignMarker = !INDIC_GENRE_OR_LANG_RX.test(combinedText);
   const looksEnglish =
     WESTERN_ENGLISH_ARTIST_RX.test(track.artist ?? '') ||
-    (isAppleGlobalCatalogTrack && hasRealCatalogGenre && !INDIC_GENRE_OR_LANG_RX.test(combinedText)) ||
-    (!INDIC_GENRE_OR_LANG_RX.test(combinedText) &&
-      WESTERN_SUBGENRE_MARKER_RX.test(combinedText)) ||
+    (hasNoIndicOrForeignMarker && (isAppleGlobalCatalogTrack || hasRealCatalogGenre)) ||
     /\b(english|the|you|your|my|me|we|us|is|are|was|were|be|of|for|with|from|into|out|in|on|at|to|and|or|but|don'?t|can'?t|won'?t|i'?m|it'?s|that'?s|wish|robbery|goosebumps|blood|pain|life|world|time|dead|fall)\b/i.test(
       `${track.title ?? ''} ${track.genre ?? ''}`
     );
