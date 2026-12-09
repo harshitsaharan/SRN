@@ -3,11 +3,11 @@ import {
   buildSongProfile,
   compareMusicalTaxonomy,
   type ArtistKnowledgeRecord,
-} from './musicIntelligenceProfile.ts';
+} from './musicIntelligenceProfile';
 import {
   splitArtistCreditsList,
   stripTrailingCollaborationSuffix,
-} from '../utils/artistCredits.ts';
+} from '../utils/artistCredits';
 
 export interface ArtistIdentityProfile {
   displayName: string;
