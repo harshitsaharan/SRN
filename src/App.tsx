@@ -2044,7 +2044,7 @@ export function App() {
     });
   }, []);
 
-  const handleTogglePlay = useCallback(async () => {
+    const handleTogglePlay = useCallback(async () => {
     if (!currentTrack) {
       if (queueIds.length > 0) await playAtQueueIndex(0);
       return;
@@ -2066,7 +2066,8 @@ export function App() {
       persistCurrentPlaybackState();
     } else {
       if (!dspPipeline.hasActiveSource()) {
-        const resumeAt = stateRef.current.currentTime > 0.5 ? stateRef.current.currentTime : undefined;
+        const resumeAt =
+          stateRef.current.currentTime > 0.5 ? stateRef.current.currentTime : undefined;
         await playAtQueueIndex(currentIndex >= 0 ? currentIndex : 0, false, resumeAt);
       } else {
         await dspPipeline.play();
