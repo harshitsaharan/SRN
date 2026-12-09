@@ -1,5 +1,10 @@
 import type { PlaybackEvent, Track } from '../types/music';
 import { splitArtistCreditsList } from '../utils/artistCredits.ts';
+import {
+  hasWesternLanguageContradiction,
+  INDIC_GENRE_OR_LANG_RX,
+  inferLanguageCode,
+} from './universalRecommendationEngine.ts';
 
 type RandomSource = () => number;
 
@@ -116,7 +121,28 @@ function inferLanguageFromString(text: string): string {
   return '';
 }
 
+const CODE_TO_FULL_LANGUAGE: Record<string, string> = {
+  hi: 'hindi',
+  pa: 'punjabi',
+  ur: 'urdu',
+  bgc: 'haryanvi',
+  ta: 'tamil',
+  te: 'telugu',
+  kn: 'kannada',
+  ml: 'malayalam',
+  bn: 'bengali',
+  ko: 'korean',
+  es: 'spanish',
+  ja: 'japanese',
+  ar: 'arabic',
+  fr: 'french',
+  pt: 'portuguese',
+};
+
 function normalizedLanguage(track: Track): string {
+  if (hasWesternLanguageContradiction(track)) {
+    return 'english';
+  }
   const raw = normalize(track.language);
   if (raw && raw !== 'unknown' && raw !== 'instrumental') {
     return raw === 'kpop' ? 'korean' : raw;
@@ -134,6 +160,10 @@ function normalizedLanguage(track: Track): string {
   for (const token of tokens) {
     const inferred = inferLanguageFromString(token);
     if (inferred) return inferred === 'k-pop' ? 'korean' : inferred;
+  }
+  const artistCode = inferLanguageCode(`${track.title ?? ''} ${track.artist ?? ''} ${track.album ?? ''}`);
+  if (artistCode !== 'en' && artistCode !== 'unknown') {
+    return CODE_TO_FULL_LANGUAGE[artistCode] || artistCode;
   }
   return '';
 }
@@ -225,6 +255,7 @@ function stringSet(track: Track, field: 'genres' | 'moodTags'): Set<string> {
   if (field === 'moodTags') {
     return inferMoodsFromTrack(track);
   }
+  const westernContradiction = hasWesternLanguageContradiction(track);
   const values = track.genres ?? (track.genre ? [track.genre] : []);
   const genericGenres = new Set([
     'online stream',
@@ -236,7 +267,12 @@ function stringSet(track: Track, field: 'genres' | 'moodTags'): Set<string> {
   return new Set(
     values
       .map(normalize)
-      .filter((value) => Boolean(value) && !genericGenres.has(value))
+      .filter(
+        (value) =>
+          Boolean(value) &&
+          !genericGenres.has(value) &&
+          !(westernContradiction && INDIC_GENRE_OR_LANG_RX.test(value))
+      )
   );
 }
 
