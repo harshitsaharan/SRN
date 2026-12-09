@@ -1,4 +1,5 @@
 import type { PlaybackEvent, Track } from '../types/music';
+import { splitArtistCreditsList } from '../utils/artistCredits.ts';
 
 type RandomSource = () => number;
 
@@ -31,8 +32,12 @@ export interface VibeProfile {
 const normalize = (value?: string) => (value ?? '').trim().toLocaleLowerCase();
 
 const primaryArtistName = (artist?: string) =>
-  (artist ?? '')
-    .split(/[,&|•]|\bfeat\.?\b|\bft\.?\b|\bx\b/i)[0]
+  (
+    splitArtistCreditsList(artist, {
+      includePipe: true,
+      includeBullet: true,
+    })[0] ?? ''
+  )
     .replace(/\b(official|vevo|topic|music|records|label)\b/gi, '')
     .replace(/\s+/g, ' ')
     .trim();

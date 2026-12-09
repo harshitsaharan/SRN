@@ -1,4 +1,5 @@
 import type { Track } from '../types/music';
+import { splitArtistCreditsList } from '../utils/artistCredits.ts';
 
 const blockedTitlePatterns = [
   /\breactions?\b/i,
@@ -77,8 +78,13 @@ function normalizeMatchToken(value: string): string {
 
 function splitArtistTokens(artistName?: string): string[] {
   if (!artistName) return [];
-  const rawParts = artistName
-    .split(/[,&|•/]|\b(?:feat\.?|ft\.?|featuring|with|and|x)\b/i)
+  const rawParts = splitArtistCreditsList(artistName, {
+    includePipe: true,
+    includeBullet: true,
+    includeSlash: true,
+    includeWith: true,
+    includeAnd: true,
+  })
     .map((p) => normalizeMatchToken(p.replace(/\b(?:official|vevo|music|topic|media|channel|tv|records)\b/gi, ' ')))
     .filter((p) => p.length >= 2);
   const whole = normalizeMatchToken(artistName);
@@ -257,8 +263,10 @@ function hasPrimaryArtistCredit(track: Track, queriedArtist: string): boolean {
   const expected = normalizeArtist(queriedArtist);
   if (!expected) return false;
 
-  const credits = track.artist
-    .split(/\s*(?:,|;|&|\bfeat(?:uring)?\.?\b|\bft\.?\b|\bwith\b|\bx\b)\s*/i)
+  const credits = splitArtistCreditsList(track.artist, {
+    includeSemicolon: true,
+    includeWith: true,
+  })
     .map(normalizeArtist)
     .filter(Boolean);
 
@@ -269,8 +277,9 @@ function hasPrimaryArtistCredit(track: Track, queriedArtist: string): boolean {
   // Only allow label prefix credit when artist field is a label and title explicitly starts with the artist
   if (OFFICIAL_LABEL_PATTERN.test(track.artist) && !credits.length) {
     const titlePrefix = track.title.split(/\s[-–—|:]\s/)[0] || '';
-    const prefixCredits = titlePrefix
-      .split(/\s*(?:,|;|&|\bfeat(?:uring)?\.?\b|\bft\.?\b|\bx\b)\s*/i)
+    const prefixCredits = splitArtistCreditsList(titlePrefix, {
+      includeSemicolon: true,
+    })
       .map(normalizeArtist)
       .filter(Boolean);
     if (prefixCredits.some((credit) => matchesArtistName(credit, expected))) {

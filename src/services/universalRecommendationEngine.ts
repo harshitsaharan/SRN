@@ -7,6 +7,10 @@ import {
 } from './musicIntelligenceProfile.ts';
 import { areCanonicalDuplicates, buildCanonicalIdentity } from './trackCanonicalizer.ts';
 import { evaluateTasteAlignment, type UserTasteModel } from './userTasteProfile.ts';
+import {
+  splitArtistCreditsList,
+  stripTrailingCollaborationSuffix,
+} from '../utils/artistCredits.ts';
 
 export interface ArtistIdentityProfile {
   displayName: string;
@@ -940,9 +944,7 @@ export function hasStrongMusicalEvidence(
 
 export function normalizeArtistKey(artist?: string): string {
   const safe = typeof artist === 'string' ? artist : '';
-  return safe
-    .toLowerCase()
-    .replace(/\b(feat\.?|ft\.?|featuring|with|x|vs\.?|and|&)\b.*$/i, '')
+  return stripTrailingCollaborationSuffix(safe.toLowerCase())
     .replace(/\(.*?\)|\[.*?\]/g, ' ')
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
@@ -1178,10 +1180,12 @@ function extractTrackStyleTokens(track: Track): string[] {
 
 function extractFeaturedCollaborators(rawArtist: string, primaryKey: string): string[] {
   if (!rawArtist) return [];
-  const parts = rawArtist
-    .split(/\b(?:feat\.?|ft\.?|featuring|with|x|vs\.?|and|&)\b|[,/]/i)
-    .map((p) => p.trim())
-    .filter(Boolean);
+  const parts = splitArtistCreditsList(rawArtist, {
+    includeSlash: true,
+    includeWith: true,
+    includeAnd: true,
+    includeVs: true,
+  });
 
   const collabKeys: string[] = [];
   for (const part of parts) {

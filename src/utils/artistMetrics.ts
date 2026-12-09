@@ -1,4 +1,5 @@
 import { FlowTrackStats, Track } from '../types/music';
+import { splitArtistCreditsList } from './artistCredits.ts';
 
 const STOP_WORDS = new Set([
   'the',
@@ -48,8 +49,15 @@ function normalizeArtistName(name: string): string {
 }
 
 export function extractCreditedArtists(rawArtist: string): string[] {
-  return rawArtist
-    .split(/[,/&|•;+]|\b(?:feat(?:uring)?|ft|with|x|vs)\.?\b/i)
+  return splitArtistCreditsList(rawArtist, {
+    includeSlash: true,
+    includePipe: true,
+    includeBullet: true,
+    includeSemicolon: true,
+    includePlus: true,
+    includeWith: true,
+    includeVs: true,
+  })
     .map(normalizeArtistName)
     .filter(Boolean);
 }

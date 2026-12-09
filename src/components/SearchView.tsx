@@ -34,6 +34,7 @@ import { ArtistAvatar, isUsableAvatarUrl } from './ArtistAvatar';
 import { ArtistProfilePanel } from './ArtistProfilePanel';
 import { FollowedArtist, isArtistFollowed } from '../storage/followedArtists';
 import { AppSettings, FlowTrackStats, PlayOnlineMode, Playlist, SearchHistoryItem, Track } from '../types/music';
+import { splitArtistCreditsList } from '../utils/artistCredits';
 import { countLocalArtistPlays } from '../utils/artistMetrics';
 import { formatTime } from '../utils/lrcParser';
 
@@ -87,8 +88,9 @@ function isBlockedSearchTrack(track: Track): boolean {
 function matchesArtistStrictly(track: Track, targetArtistName: string): boolean {
   const target = normalizeText(targetArtistName);
   if (!target) return true;
-  const artistParts = (track.artist || '')
-    .split(/,|&|\bfeat\.?\b|\bft\.?\b|\bx\b|\bwith\b/i)
+  const artistParts = splitArtistCreditsList(track.artist || '', {
+    includeWith: true,
+  })
     .map((part) => normalizeText(part))
     .filter(Boolean);
 

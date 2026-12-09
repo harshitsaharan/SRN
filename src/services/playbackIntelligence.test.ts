@@ -13,6 +13,7 @@ import {
   inferTrackVibe,
   isAiOrJunkTrack,
   learnArtistKnowledgeFromTracks,
+  normalizeArtistKey,
   rankUniversalRecommendations,
 } from './universalRecommendationEngine.ts';
 import {
@@ -23,7 +24,9 @@ import {
   areCanonicalDuplicates,
   buildCanonicalIdentity,
   dedupeCanonicalTracks,
+  splitArtistCredits,
 } from './trackCanonicalizer.ts';
+import { splitArtistCreditsList } from '../utils/artistCredits.ts';
 import {
   applyTasteInteraction,
   createEmptyTasteModel,
@@ -1109,4 +1112,80 @@ test('vibe follows the sound, and a missing language is not treated as English',
     recommendationOrigin: 'yt_radio',
   });
   assert.equal(evaluateMusicalMatch(seed, unlabelled).accepted, true);
+});
+
+test('explicit A x B collaborations split while preserving artist names containing X', () => {
+  assert.deepEqual(splitArtistCreditsList('X Ambassadors', { includeWith: true }), [
+    'X Ambassadors',
+  ]);
+  assert.deepEqual(splitArtistCreditsList('Lil Nas X', { includeWith: true }), ['Lil Nas X']);
+  assert.deepEqual(
+    splitArtistCreditsList('Lil Nas X feat. Billy Ray Cyrus', { includeWith: true }),
+    ['Lil Nas X', 'Billy Ray Cyrus']
+  );
+  assert.deepEqual(
+    splitArtistCreditsList('Drake feat. X Ambassadors', { includeWith: true }),
+    ['Drake', 'X Ambassadors']
+  );
+  assert.deepEqual(
+    splitArtistCreditsList('Drake x Future', { includeWith: true }),
+    ['Drake', 'Future']
+  );
+  assert.deepEqual(
+    splitArtistCreditsList('X Ambassadors x Tom Morello', { includeWith: true }),
+    ['X Ambassadors', 'Tom Morello']
+  );
+  assert.deepEqual(
+    splitArtistCreditsList('Tom Morello x X Ambassadors', { includeWith: true }),
+    ['Tom Morello', 'X Ambassadors']
+  );
+
+  assert.equal(normalizeArtistKey('X Ambassadors'), 'x ambassadors');
+  assert.equal(normalizeArtistKey('X Ambassadors x Tom Morello'), 'x ambassadors');
+  assert.equal(normalizeArtistKey('Drake x Future'), 'drake');
+  assert.equal(normalizeArtistKey('Lil Nas X'), 'lil nas x');
+  assert.equal(normalizeArtistKey('Lil Nas X feat. Billy Ray Cyrus'), 'lil nas x');
+
+  assert.deepEqual(splitArtistCredits('X Ambassadors'), {
+    primary: 'x ambassadors',
+    featured: [],
+  });
+  assert.deepEqual(splitArtistCredits('Drake x Future'), {
+    primary: 'drake',
+    featured: ['future'],
+  });
+  assert.deepEqual(splitArtistCredits('X Ambassadors x Tom Morello'), {
+    primary: 'x ambassadors',
+    featured: ['tom morello'],
+  });
+
+  const xAmbTrack = track('renegades-saavn', 'X Ambassadors', {
+    title: 'Renegades',
+    duration: 195,
+  });
+  const ambassadorsFake = track('ambassadors-other', 'The Ambassadors', {
+    title: 'Renegades',
+    duration: 195,
+  });
+  assert.equal(buildCanonicalIdentity(xAmbTrack).primaryArtist, 'x ambassadors');
+  assert.equal(areCanonicalDuplicates(xAmbTrack, ambassadorsFake), false);
+  assert.equal(
+    areCanonicalDuplicates(
+      track('collab-x', 'Drake x Future', { title: 'Jumpman', duration: 205 }),
+      track('collab-comma', 'Drake, Future', { title: 'Jumpman', duration: 205 })
+    ),
+    true
+  );
+
+  const filtered = filterOfficialArtistTracks(
+    [
+      track('xa-hit', 'X Ambassadors', { title: 'Unsteady', duration: 193 }),
+      track('unrelated-amb', 'Ambassadors Choir', { title: 'Unsteady', duration: 193 }),
+    ],
+    'X Ambassadors'
+  );
+  assert.deepEqual(
+    filtered.map((item) => item.id),
+    ['xa-hit']
+  );
 });

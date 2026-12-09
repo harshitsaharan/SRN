@@ -1,4 +1,5 @@
 import type { Track } from '../types/music';
+import { splitArtistCreditsList } from '../utils/artistCredits.ts';
 
 export type TrackVersionKind =
   | 'original'
@@ -63,8 +64,10 @@ export function splitArtistCredits(rawArtist?: string): {
       .replace(/\s+/g, ' ')
       .trim();
 
-  const parts = safe
-    .split(/\s*(?:,|;|&|\bfeat(?:uring)?\.?\b|\bft\.?\b|\bwith\b|\bx\b)\s*/i)
+  const parts = splitArtistCreditsList(safe, {
+    includeSemicolon: true,
+    includeWith: true,
+  })
     .map(cleanPart)
     .filter(Boolean);
 

@@ -1,6 +1,7 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { AudioQualityTier, DataNetworkMode, Track } from '../types/music';
 import { generateProceduralCover, upgradeArtworkUrl } from '../utils/artworkEngine';
+import { splitArtistCreditsList } from '../utils/artistCredits';
 import { decryptSaavnMediaUrl } from '../utils/saavnCrypto';
 import {
   cleanYoutubeChannelName,
@@ -2540,8 +2541,13 @@ const RADIO_LANGUAGE_PATTERNS: Array<{ lang: string; pattern: RegExp }> = [
 ];
 
 function splitArtistCredits(rawArtist: string): string[] {
-  return rawArtist
-    .split(/[,&|•/]|\b(?:feat\.?|ft\.?|featuring|with|and|x)\b/i)
+  return splitArtistCreditsList(rawArtist, {
+    includePipe: true,
+    includeBullet: true,
+    includeSlash: true,
+    includeWith: true,
+    includeAnd: true,
+  })
     .map((part) =>
       part
         .replace(/\b(Official|VEVO|Music|Topic|Records|Label)\b/gi, '')
