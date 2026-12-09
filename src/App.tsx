@@ -463,6 +463,7 @@ export function App() {
   const extendRequestIdRef = useRef<number>(0);
   const smartExtendAbortRef = useRef<AbortController | null>(null);
   const lastAutoplayRefreshedIdRef = useRef<string | null>(null);
+  const lastAutoRefillStateRef = useRef<{ trackId: string; remainingAtAttempt: number } | null>(null);
   const scrobbledTrackRef = useRef<string | null>(null);
   const completionProgressRef = useRef<{
     trackId: string;
@@ -1010,7 +1011,8 @@ export function App() {
       excludeIds: Set<string>,
       excludeTitles: Set<string>,
       limit = 16,
-      signal?: AbortSignal
+      signal?: AbortSignal,
+      existingUpcomingTracks: readonly Track[] = []
     ): Promise<Track[]> => {
       const [enrichedResult, languageResult] = await Promise.all([
         withTimeout(
@@ -1052,18 +1054,20 @@ export function App() {
       );
 
       const langCode = inferLanguageCode(
-        `${seedTrack.title} ${seedTrack.album} ${seedTrack.language || ''}`
+        `${seedTrack.title} ${seedTrack.artist} ${seedTrack.album} ${seedTrack.language || ''}`
       );
       const langNameByCode: Record<string, string> = {
         hi: 'hindi',
         pa: 'punjabi',
         ur: 'urdu',
+        en: 'english',
       };
       const langHint =
-        langNameByCode[langCode] ||
-        (seedTrack.language && !['unknown', 'english'].includes(seedTrack.language.toLowerCase())
+        (seedTrack.language && !['unknown'].includes(seedTrack.language.toLowerCase())
           ? seedTrack.language.toLowerCase()
-          : '');
+          : '') ||
+        langNameByCode[langCode] ||
+        '';
       const genreHint = [...(seedTrack.genres ?? []), seedTrack.genre]
         .map((genre) => genre.trim())
         .find(
@@ -1124,10 +1128,13 @@ export function App() {
       if (signal?.aborted) return [];
 
       const rawCandidates: Track[] = [...resRecs, ...fallbackStation];
-      // Saved tracks may still be tagged as "radio" picks of an earlier, unrelated song.
-      rawCandidates.push(
-        ...knownPool.map((t) => ({ ...t, recommendationOrigin: undefined, smartReason: undefined }))
-      );
+      // Only fall back to local/saved library tracks when network discovery produced nothing,
+      // so cached songs from unrelated previous sessions never leak into an active seed queue.
+      if (rawCandidates.length === 0) {
+        rawCandidates.push(
+          ...knownPool.map((t) => ({ ...t, recommendationOrigin: undefined, smartReason: undefined }))
+        );
+      }
 
       const dedupedPool: Track[] = [];
       const seenPre = new Set<string>();
@@ -1154,6 +1161,7 @@ export function App() {
         anchorTrack: anchor,
         currentTrack: seedTrack,
         candidatePool: sanitizedPool,
+        existingUpcomingTracks,
         historyTracks: [...knownPool, ...sanitizedPool],
         recentIds: recent,
         favoriteIds: favs,
@@ -1222,12 +1230,16 @@ export function App() {
               .map((id) => (map[id]?.title ? normalizeSongTitleKey(map[id].title) : ''))
               .filter(Boolean),
           ]);
+          const existingUpcomingTracks = curManualTail
+            .map((id) => map[id])
+            .filter((track): track is Track => Boolean(track));
           let recs = await fetchArtistAndRelatedMix(
             activeTrack,
             excludeIds,
             excludeTitles,
             14,
-            ctrl.signal
+            ctrl.signal,
+            existingUpcomingTracks
           ).catch(() => [] as Track[]);
           if (ctrl.signal.aborted || reqId !== extendRequestIdRef.current) return [];
 
@@ -1242,7 +1254,8 @@ export function App() {
               excludeIds,
               excludeTitles,
               14,
-              ctrl.signal
+              ctrl.signal,
+              existingUpcomingTracks
             ).catch(() => [] as Track[]);
             if (ctrl.signal.aborted || reqId !== extendRequestIdRef.current) return [];
           }
@@ -1292,7 +1305,19 @@ export function App() {
           const queuedRecordings = Array.from(usedInQueue)
             .map((id) => latest.tracksById[id])
             .filter((track): track is Track => Boolean(track));
-          const newTracks: Track[] = [];
+          const upcomingArtistCounts = new Map<string, number>();
+          const seedArtistKey = normalizeArtistKey(activeTrack.artist ?? '');
+          if (seedArtistKey) upcomingArtistCounts.set(seedArtistKey, 1);
+          for (const tailId of latestKeepTail) {
+            const k = normalizeArtistKey(latest.tracksById[tailId]?.artist ?? '');
+            if (k) upcomingArtistCounts.set(k, (upcomingArtistCounts.get(k) ?? 0) + 1);
+          }
+          let lastUpcomingArtist =
+            (latestKeepTail.length > 0
+              ? normalizeArtistKey(latest.tracksById[latestKeepTail[latestKeepTail.length - 1]]?.artist ?? '')
+              : '') || seedArtistKey;
+
+          const dedupedRecs: Track[] = [];
           for (const recommendation of cleanRecs) {
             if (failedStreamTrackIdsRef.current.has(recommendation.id)) continue;
             if (usedInQueue.has(recommendation.id)) continue;
@@ -1300,7 +1325,28 @@ export function App() {
               continue;
             }
             queuedRecordings.push(recommendation);
-            newTracks.push(recommendation);
+            dedupedRecs.push(recommendation);
+          }
+
+          const newTracks: Track[] = [];
+          const pendingPool = [...dedupedRecs];
+          while (pendingPool.length > 0 && newTracks.length < 14) {
+            let pickIdx = pendingPool.findIndex((cand) => {
+              const aKey = normalizeArtistKey(cand.artist ?? '') || cand.id;
+              return (upcomingArtistCounts.get(aKey) ?? 0) < 2 && aKey !== lastUpcomingArtist;
+            });
+            if (pickIdx === -1) {
+              pickIdx = pendingPool.findIndex((cand) => {
+                const aKey = normalizeArtistKey(cand.artist ?? '') || cand.id;
+                return (upcomingArtistCounts.get(aKey) ?? 0) < 2;
+              });
+            }
+            if (pickIdx === -1) break;
+            const [picked] = pendingPool.splice(pickIdx, 1);
+            const aKey = normalizeArtistKey(picked.artist ?? '') || picked.id;
+            upcomingArtistCounts.set(aKey, (upcomingArtistCounts.get(aKey) ?? 0) + 1);
+            lastUpcomingArtist = aKey;
+            newTracks.push(picked);
           }
           const newIds = newTracks.map((track) => track.id);
 
@@ -2206,6 +2252,18 @@ export function App() {
     const remainingUpcoming = Math.max(0, queueIds.length - 1 - currentIndex);
     if (!trackChanged && remainingUpcoming > 3) return;
 
+    // Prevent an immediate back-to-back auto-refill loop on the exact same seed
+    // when strict filtering already produced a small (1-3 track) queue.
+    const lastAttempt = lastAutoRefillStateRef.current;
+    if (
+      !trackChanged &&
+      lastAttempt &&
+      lastAttempt.trackId === currentTrack.id &&
+      remainingUpcoming >= lastAttempt.remainingAtAttempt
+    ) {
+      return;
+    }
+
     // Rebuild only for a song the user picked. While auto-picks play, keep the queue and
     // just top it up, otherwise the vibe drifts a little further with every song.
     const rebuild = trackChanged && !currentTrack.isSmartPick;
@@ -2216,6 +2274,10 @@ export function App() {
 
     const timer = window.setTimeout(() => {
       lastAutoplayRefreshedIdRef.current = currentTrack.id;
+      lastAutoRefillStateRef.current = {
+        trackId: currentTrack.id,
+        remainingAtAttempt: remainingUpcoming,
+      };
       void extendSmartQueueForTrack(currentTrack, settings.smartShuffleEnabled, rebuild);
     }, trackChanged ? 280 : 450);
     return () => window.clearTimeout(timer);
@@ -3968,6 +4030,7 @@ export function App() {
     const idx = stateRef.current.currentIndex;
     const id = stateRef.current.queueIds[idx];
     const t = id ? stateRef.current.tracksById[id] : undefined;
+    lastAutoRefillStateRef.current = null;
     if (t) void extendSmartQueueForTrack(t, true, true);
   }, [extendSmartQueueForTrack]);
   const handleToggleAutoplaySimilar = useCallback(() => {

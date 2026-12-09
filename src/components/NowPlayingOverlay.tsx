@@ -153,6 +153,14 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
   const [lyricCardOpen, setLyricCardOpen] = useState(false);
   const [artSwipeOffsetX, setArtSwipeOffsetX] = useState(0);
   const [downloading, setDownloading] = useState(false);
+  const upcomingQueueCount = useMemo(() => {
+    const start = Math.max(0, currentIndex + 1);
+    let count = 0;
+    for (let i = start; i < queueIds.length; i++) {
+      if (tracksById[queueIds[i]]) count++;
+    }
+    return count;
+  }, [currentIndex, queueIds, tracksById]);
   const [heartBurstKey, setHeartBurstKey] = useState(0);
   const lastArtTapRef = useRef<number>(0);
   const artSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -396,7 +404,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 mobileSubPane === 'queue' ? 'bg-white text-black' : 'bg-white/10 text-white/75'
               }`}
             >
-              Up Next Queue ({queueIds.length})
+              Up Next Queue ({upcomingQueueCount})
             </button>
           </div>
           <div className="flex-1 min-h-0 rounded-3xl bg-white/[0.06] border border-white/12 p-4">

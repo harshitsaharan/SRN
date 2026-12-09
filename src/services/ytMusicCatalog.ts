@@ -2584,14 +2584,14 @@ function inferTrackLanguageHint(track: Track): string {
   } ${track.artist || ''}`;
   const lowerText = text.toLowerCase();
   if (
-    /\b(punjabi|bhangra|jatt|gabru|pind|mutiyar|yaari|mitran|sohneya|akhiyan|patiala|chandigarh|kudi|mundey|sanu|tenu|karda|kardi|naal|qismat)\b/.test(
+    /\b(punjabi|bhangra|jatt|gabru|pind|mutiyar|yaari|mitran|sohneya|akhiyan|patiala|chandigarh|kudi|mundey|sanu|tenu|karda|kardi|naal|qismat|pendu|patlo|sardari|wakhra|gallan|nachde|gaddi)\b/.test(
       lowerText
     )
   ) {
     return 'punjabi';
   }
   if (
-    /\b(zamana|zindagi|mohabbat|ishq|pyar|pyaar|dil|duniya|tanhai|bewafa|khwab|yaad|safar|humdum|humdard|deewana|diwana|maahi|rabba|khuda|sanam|jaan|jaana|tera|mera|teri|meri|humko|tumko|ho\s+gaya|ho\s+gayi|nahi|kyu|karke|kehna|dhundhta|zimedari|ishqiya|fariyad|chahta|hoon|khamosh)\b/.test(
+    /\b(zamana|zindagi|mohabbat|ishq|pyar|pyaar|dil|duniya|tanhai|bewafa|khwab|yaad|yaadein|safar|humdum|humdard|deewana|diwana|maahi|rabba|khuda|sanam|jaan|jaana|tera|mera|teri|meri|humko|tumko|ho\s+gaya|ho\s+gayi|nahi|kyu|karke|kehna|dhundhta|zimedari|ishqiya|fariyad|chahta|hoon|khamosh|khamoshi|alvida|dooriyan|dooriyaan|kali\s+raat|raat|awara|dhokha|barsaat|sukoon|junoon|rooh|ehsaas|arzoo|maula|duaa|sajna|naina|aankhon|chandni|kismat|kahani|saath)\b/.test(
       lowerText
     )
   ) {
@@ -2905,8 +2905,15 @@ function scoreShuffleVibeMatch(params: {
       score += 12;
     } else if (!candLang) {
       score += 5;
+    } else if (
+      effectiveLanguage === 'english' &&
+      /^(hindi|punjabi|haryanvi|bhojpuri|tamil|telugu|kannada|malayalam|marathi|gujarati|bengali|urdu)$/i.test(
+        candLang
+      )
+    ) {
+      return -999;
     } else {
-      score -= 3;
+      score -= 18;
     }
   }
 
@@ -3222,13 +3229,25 @@ export async function fetchSmartShuffleRecommendations(
     const diversified: Track[] = [];
     const seedArtistKey = normalizeArtistKey(seedTrack.artist ?? '');
     const artistCounts = new Map<string, number>(seedArtistKey ? [[seedArtistKey, 1]] : []);
-    for (const t of qualified) {
-      const pArtist = normalizeArtistKey(splitArtistCredits(t.artist)[0] || t.artist);
-      const count = artistCounts.get(pArtist) ?? 0;
-      if (count < 2) {
-        artistCounts.set(pArtist, count + 1);
-        diversified.push(t);
+    let lastArtist = seedArtistKey;
+    const remaining = [...qualified];
+    while (remaining.length > 0 && diversified.length < targetLimit) {
+      let pickIdx = remaining.findIndex((t) => {
+        const pArtist = normalizeArtistKey(splitArtistCredits(t.artist)[0] || t.artist);
+        return (artistCounts.get(pArtist) ?? 0) < 2 && pArtist !== lastArtist;
+      });
+      if (pickIdx === -1) {
+        pickIdx = remaining.findIndex((t) => {
+          const pArtist = normalizeArtistKey(splitArtistCredits(t.artist)[0] || t.artist);
+          return (artistCounts.get(pArtist) ?? 0) < 2;
+        });
       }
+      if (pickIdx === -1) break;
+      const [t] = remaining.splice(pickIdx, 1);
+      const pArtist = normalizeArtistKey(splitArtistCredits(t.artist)[0] || t.artist);
+      artistCounts.set(pArtist, (artistCounts.get(pArtist) ?? 0) + 1);
+      lastArtist = pArtist;
+      diversified.push(t);
     }
 
     const finalCandidates = diversified.slice(0, targetLimit);
@@ -3386,6 +3405,8 @@ export async function fetchSmartShuffleRecommendations(
     if (effectiveLanguage === 'hindi' || effectiveLanguage === 'punjabi') {
       sceneQueries.push(`${effectiveLanguage} rap`);
       sceneQueries.push(`desi hip hop`);
+    } else if (effectiveLanguage === 'english') {
+      sceneQueries.push(`${resolvedArtist || cleanTitleQuery} hip hop`);
     } else {
       sceneQueries.push(`${resolvedArtist || cleanTitleQuery} rap`);
       sceneQueries.push(`hip hop hits`);
@@ -3440,17 +3461,21 @@ export async function fetchSmartShuffleRecommendations(
       !isCompilationOrJunkVideo(t.title, t.duration, t.artist, seedTrack.title)
   );
 
-  const needsGlobalPool = pool.length < 16 || (artistCtx?.topSongs.length ?? 0) === 0;
+  const needsGlobalPool =
+    pool.length < 16 ||
+    (artistCtx?.topSongs.length ?? 0) === 0 ||
+    effectiveLanguage === 'english';
   if (needsGlobalPool && !signal?.aborted) {
     const seedGenreHint =
       seedTrack.genre &&
       !['Online Stream', 'Worldwide', 'Unknown', 'Album'].includes(seedTrack.genre)
         ? seedTrack.genre
         : '';
+    const vibeLangPrefix = effectiveLanguage === 'english' ? 'english ' : '';
     const vibeQuery = effectiveMoods[0]
-      ? `${effectiveMoods[0]} ${seedGenreHint || ''} songs`.replace(/\s+/g, ' ').trim()
+      ? `${vibeLangPrefix}${effectiveMoods[0]} ${seedGenreHint || ''} songs`.replace(/\s+/g, ' ').trim()
       : seedGenreHint
-        ? `${seedGenreHint} similar songs`.trim()
+        ? `${vibeLangPrefix}${seedGenreHint} similar songs`.trim()
         : `${resolvedArtist || cleanTitleQuery || seedTrack.title} similar vibe`.trim();
     const artistRadioQuery = effectiveMoods.includes('k-pop')
       ? `${resolvedArtist} k-pop hits`
@@ -3491,9 +3516,33 @@ export async function resolveSeedLanguage(track: Track, signal?: AbortSignal): P
 
   const artist = splitArtistCredits(track.artist)[0] || track.artist;
   const title = stripTrackVariantKey(track.title);
+  const artistNorm = normalizeTitleKey(artist);
   const found = await fetchSaavnSongsPage(`${title} ${artist}`.trim(), 1, 5, signal).catch(() => null);
-  const match = found?.tracks.find((t) => isCredibleSeedMatch(t, title, normalizeTitleKey(artist)));
-  return match?.language ? { ...track, language: match.language } : track;
+  const match = found?.tracks.find((t) => isCredibleSeedMatch(t, title, artistNorm));
+  if (match?.language) return { ...track, language: match.language };
+
+  // Fallback for punctuation/numeric titles (e.g. "!", "777") or missing track hits:
+  // inspect dominant language across matching-artist catalog tracks on JioSaavn.
+  if (artistNorm) {
+    const artistPool =
+      found?.tracks.some((t) => normalizeTitleKey(t.artist).includes(artistNorm))
+        ? found.tracks
+        : (await fetchSaavnSongsPage(artist, 1, 6, signal).catch(() => null))?.tracks ?? [];
+    const matchingArtistLangs = artistPool
+      .filter((t) => {
+        const candArtist = normalizeTitleKey(t.artist);
+        return candArtist === artistNorm || candArtist.includes(artistNorm);
+      })
+      .map((t) => (t.language || '').trim().toLowerCase())
+      .filter((lang) => Boolean(lang && lang !== 'unknown'));
+    if (matchingArtistLangs.length > 0) {
+      const counts = new Map<string, number>();
+      for (const l of matchingArtistLangs) counts.set(l, (counts.get(l) ?? 0) + 1);
+      const top = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+      if (top) return { ...track, language: top };
+    }
+  }
+  return track;
 }
 
 const inFlightSeedDiscoveries = new Map<string, Promise<Track[]>>();
@@ -3642,7 +3691,15 @@ export async function fetchStationMixFast(
   ]);
   if (signal?.aborted) return [];
 
-  let pool: Track[] = [...saavn.tracks, ...global];
+  const expectsEnglish = queryLower.startsWith('english ');
+  const filteredSaavn = expectsEnglish
+    ? saavn.tracks.filter((track) => {
+        const lang = (track.language || inferTrackLanguageHint(track) || '').trim().toLowerCase();
+        return !lang || lang === 'english';
+      })
+    : saavn.tracks;
+
+  let pool: Track[] = [...filteredSaavn, ...global];
   if (pool.length < 6 && !signal?.aborted) {
     const audius = await searchAudiusCatalog(cleanQuery, 10, signal);
     pool = [...pool, ...audius];

@@ -27,6 +27,7 @@ export interface UniversalRankingContext {
   anchorTrack?: Track | null;
   currentTrack?: Track | null;
   candidatePool: readonly Track[];
+  existingUpcomingTracks?: readonly Track[];
   historyTracks?: readonly Track[];
   recentIds?: readonly string[];
   favoriteIds?: readonly string[];
@@ -721,10 +722,17 @@ export function evaluateMusicalMatch(
     matchedCharacteristics.push('artist');
   }
 
-  // 10. Radio graph is a weak discovery hint, not a substitute for track metadata or audio evidence.
+  // 10. Radio graph signal: require verified compatible language before trusting provider radio graph alone
+  const earlySeedLang = getTrackLanguage(seed);
+  const earlyCandLang = getTrackLanguage(candidate);
+  const compatibleRadioLanguage =
+    earlySeedLang !== 'unknown' &&
+    earlyCandLang !== 'unknown' &&
+    (earlySeedLang === earlyCandLang || areRelatedIndicLanguages(earlySeedLang, earlyCandLang));
   if (candidate.recommendationOrigin === 'yt_radio') {
-    const collabWeight = 0.08;
-    weightedScore += 0.65 * collabWeight;
+    const collabWeight = compatibleRadioLanguage ? 0.22 : 0.08;
+    const collabScore = compatibleRadioLanguage ? 0.88 : 0.65;
+    weightedScore += collabScore * collabWeight;
     weightSum += collabWeight;
     matchedCharacteristics.push('radio_graph');
   }
@@ -743,13 +751,17 @@ export function evaluateMusicalMatch(
 
   // Metadata-only matches remain bounded even when a radio graph supplied the candidate.
   const rawSim = weightedScore / weightSum;
+  const isVerifiedRadioLanguage =
+    candidate.recommendationOrigin === 'yt_radio' && compatibleRadioLanguage;
   let similarity =
     audioMatchCount === 0
-      ? isSameArtist || taxonomy.exactSubgenreMatch || taxonomy.adjacentSubgenreMatch
-        ? Math.min(0.78, rawSim * 0.88)
-        : candMeta.genres.size === 0
-          ? Math.min(0.56, rawSim * 0.65)
-          : Math.min(0.68, rawSim * 0.78)
+      ? isVerifiedRadioLanguage
+        ? Math.min(0.76, rawSim * 0.92)
+        : isSameArtist || taxonomy.exactSubgenreMatch || taxonomy.adjacentSubgenreMatch
+          ? Math.min(0.78, rawSim * 0.88)
+          : candMeta.genres.size === 0
+            ? Math.min(0.56, rawSim * 0.65)
+            : Math.min(0.68, rawSim * 0.78)
       : rawSim;
 
   // When both tracks carry explicit non-overlapping musical taxonomy & no adjacent subgenre link,
@@ -808,6 +820,7 @@ export function evaluateMusicalMatch(
   const clampedSim = Math.max(0, Math.min(1, similarity));
   const seedLang = getTrackLanguage(seed);
   const candLang = getTrackLanguage(candidate);
+  const isSameArtistCollab = Boolean(seedArtistKey && seedArtistKey === candArtistKey);
   const languageDiffers =
     seedLang !== 'unknown' &&
     candLang !== 'unknown' &&
@@ -815,11 +828,12 @@ export function evaluateMusicalMatch(
     !areRelatedIndicLanguages(seedLang, candLang);
 
   if (languageDiffers) {
-    // Cross-language discovery allowed ONLY when verified audio features or strong mood match back it up
-    const hasVerifiedCrossSignal =
-      (audioMatchCount >= 2 && clampedSim >= 0.64) ||
-      (audioMatchCount === 0 && clampedSim >= 0.74 && seedVibe === candVibe && seedVibe !== 'melodic_general');
-    if (!hasVerifiedCrossSignal) {
+    // Allow cross-language matches across distinct language ecosystems ONLY for genuine
+    // instrumentals or explicit shared-artist collaborations. Related Indic languages
+    // (hi/pa/ur) are handled via areRelatedIndicLanguages().
+    const bothInstrumental =
+      seedMeta.isInstrumentalHint === true && candMeta.isInstrumentalHint === true;
+    if (!bothInstrumental && !isSameArtistCollab) {
       return {
         similarity: clampedSim,
         evidenceWeight: weightSum,
@@ -890,11 +904,27 @@ export function hasStrongMusicalEvidence(
   // can enter strict queues; otherwise unrelated/metadata-empty tracks were
   // accepted and displayed as 0% vibe matches.
   if (knownClash) return false;
+  if (/^language_mismatch/i.test(evaluation.rejectionReason ?? '')) return false;
   if (
     evaluation.accepted &&
     (providerRadio || sameArtist) &&
     evaluation.similarity >= 0.62 &&
     evaluation.evidenceWeight >= 0.25
+  ) {
+    return true;
+  }
+  const seedLang = getTrackLanguage(seed);
+  const candLang = getTrackLanguage(candidate);
+  const compatibleKnownLanguage =
+    seedLang !== 'unknown' &&
+    candLang !== 'unknown' &&
+    (seedLang === candLang || areRelatedIndicLanguages(seedLang, candLang));
+  if (
+    evaluation.accepted &&
+    providerRadio &&
+    compatibleKnownLanguage &&
+    evaluation.similarity >= 0.55 &&
+    evaluation.evidenceWeight >= 0.2
   ) {
     return true;
   }
@@ -983,14 +1013,14 @@ export function inferLanguageCode(text?: string): string {
 
   const lower = safe.toLowerCase();
   if (
-    /\b(bhangra|punjabi|waheguru|shabad|jatt|gabru|pind|mutiyar|yaari|mitran|sohneya|akhiyan|patiala|chandigarh|lahore|kudi|mundey|sanu|tenu|karda|kardi|naal|qismat)\b/.test(
+    /\b(bhangra|punjabi|waheguru|shabad|jatt|gabru|pind|mutiyar|yaari|mitran|sohneya|akhiyan|patiala|chandigarh|lahore|kudi|mundey|sanu|tenu|karda|kardi|naal|qismat|pendu|patlo|sardari|wakhra|gallan|nachde|gaddi)\b/.test(
       lower
     )
   ) {
     return 'pa';
   }
   if (
-    /\b(bollywood|hindi|bhajan|aarti|zamana|zindagi|mohabbat|ishq|pyar|pyaar|dil|duniya|tanhai|bewafa|khwab|yaad|safar|humdum|humdard|deewana|diwana|maahi|rabba|khuda|sanam|jaan|jaana|tera|mera|teri|meri|humko|tumko|ho\s+gaya|ho\s+gayi|nahi|kyu|karke|kehna|dhundhta|zimedari|ishqiya|fariyad|chahta|hoon|khamosh)\b/.test(
+    /\b(bollywood|hindi|bhajan|aarti|zamana|zindagi|mohabbat|ishq|pyar|pyaar|dil|duniya|tanhai|bewafa|khwab|yaad|yaadein|safar|humdum|humdard|deewana|diwana|maahi|rabba|khuda|sanam|jaan|jaana|tera|mera|teri|meri|humko|tumko|ho\s+gaya|ho\s+gayi|nahi|kyu|karke|kehna|dhundhta|zimedari|ishqiya|fariyad|chahta|hoon|khamosh|khamoshi|alvida|dooriyan|dooriyaan|kali\s+raat|raat|awara|dhokha|barsaat|sukoon|junoon|rooh|ehsaas|arzoo|maula|duaa|sajna|naina|aankhon|chandni|kismat|kahani|saath)\b/.test(
       lower
     )
   ) {
@@ -1021,7 +1051,7 @@ export function inferLanguageCode(text?: string): string {
 }
 
 const WESTERN_ENGLISH_ARTIST_RX =
-  /\b(kanye\s*west|xxxtentacion|travis\s*scott|drake|eminem|kendrick\s*lamar|j\.?\s*cole|lil\s+(?:peep|wayne|uzi|baby|durk|yachty)|juice\s*wrld|post\s*malone|playboi\s*carti|future|metro\s*boomin|21\s*savage|snoop\s*dogg|2pac|tupac|notorious\s*b\.?i\.?g|nicki\s*minaj|cardi\s*b|tyler,?\s*the\s*creator|frank\s*ocean|a\$ap\s*rocky|asap\s*rocky|taylor\s*swift|the\s*weeknd|justin\s*bieber|ariana\s*grande|billie\s*eilish|dua\s*lipa|ed\s*sheeran|coldplay|imagine\s*dragons|bruno\s*mars|sza|doja\s*cat|olivia\s*rodrigo|daft\s*punk|tame\s*impala|mgmt|disclosure|kaytranada|foster\s*the\s*people|eazy-?e|dr\.?\s*dre|warren\s*g|50\s*cent|pop\s*smoke|kid\s*cudi|mac\s*miller|migos|offset|quavo|young\s*thug|gunna|rod\s*wave|polo\s*g|nba\s*youngboy)\b/i;
+  /\b(kanye\s*west|xxxtentacion|travis\s*scott|trippie\s*redd|lyrical\s*lemonade|drake|eminem|kendrick\s*lamar|j\.?\s*cole|lil\s+(?:peep|wayne|uzi|baby|durk|yachty|tecca)|juice\s*wrld|post\s*malone|playboi\s*carti|future|metro\s*boomin|21\s*savage|snoop\s*dogg|2pac|tupac|notorious\s*b\.?i\.?g|nicki\s*minaj|cardi\s*b|tyler,?\s*the\s*creator|frank\s*ocean|a\$ap\s*rocky|asap\s*rocky|taylor\s*swift|the\s*weeknd|justin\s*bieber|ariana\s*grande|billie\s*eilish|dua\s*lipa|ed\s*sheeran|coldplay|imagine\s*dragons|bruno\s*mars|sza|doja\s*cat|olivia\s*rodrigo|daft\s*punk|tame\s*impala|mgmt|disclosure|kaytranada|foster\s*the\s*people|eazy-?e|dr\.?\s*dre|warren\s*g|50\s*cent|pop\s*smoke|kid\s*cudi|mac\s*miller|migos|offset|quavo|young\s*thug|gunna|rod\s*wave|polo\s*g|nba\s*youngboy|ski\s*mask|yeat|ken\s*carson|destroy\s*lonely|kid\s*laroi|iann\s*dior|denzel\s*curry|jack\s*harlow|central\s*cee|linkin\s*park|radiohead|nirvana|arctic\s*monkeys|chase\s+atlantic)\b/i;
 
 const WESTERN_SUBGENRE_MARKER_RX =
   /\b(west\s*coast\s*hip[\s-]?hop|east\s*coast\s*hip[\s-]?hop|gangsta\s*rap|g[\s-]?funk|country|bluegrass|americana|grunge|heavy\s*metal|synth[\s-]?pop)\b/i;
@@ -1096,9 +1126,14 @@ function getTrackLanguage(track: Track): string {
   if (code !== 'en') return code;
   // inferLanguageCode falls back to 'en' for any Latin text ("Channa Mereya" included),
   // so only call a track English when something actually says so.
+  const combinedText = `${track.title ?? ''} ${track.artist ?? ''} ${track.album ?? ''} ${track.genre ?? ''} ${(track.genres ?? []).join(' ')}`;
   const looksEnglish =
     WESTERN_ENGLISH_ARTIST_RX.test(track.artist ?? '') ||
-    /\b(english|the|you|your|my|of|and|don't|i'm)\b/i.test(`${track.title ?? ''} ${track.genre ?? ''}`);
+    (!INDIC_GENRE_OR_LANG_RX.test(combinedText) &&
+      WESTERN_SUBGENRE_MARKER_RX.test(combinedText)) ||
+    /\b(english|the|you|your|my|me|we|us|is|are|was|were|be|of|for|with|from|into|out|in|on|at|to|and|or|but|don'?t|can'?t|won'?t|i'?m|it'?s|that'?s|wish|robbery|goosebumps|blood|pain|life|world|time|dead|fall)\b/i.test(
+      `${track.title ?? ''} ${track.genre ?? ''}`
+    );
   return looksEnglish ? 'en' : 'unknown';
 }
 
@@ -1688,36 +1723,45 @@ export function rankUniversalRecommendations(ctx: UniversalRankingContext): Trac
       ? primaryPool
       : fallbackPool.sort((a, b) => scoreUniversalCandidate(b, ctx) - scoreUniversalCandidate(a, ctx));
 
-  // Enforce per-artist variety cap & prevent back-to-back artist streaks
+  // Enforce per-artist variety cap, honor already-queued upcoming artists, and prevent back-to-back artist streaks
   const diversified: Track[] = [];
   const artistCounts = new Map<string, number>(seedArtistKey ? [[seedArtistKey, 1]] : []);
-  const maxArtistCap = 2;
-  const seedArtistCap = maxArtistCap + 1;
-
-  for (const item of sourceList) {
-    const aKey = normalizeArtistKey(item.artist ?? '') || item.id;
-    const count = artistCounts.get(aKey) ?? 0;
-    const prevArtistKey =
-      diversified.length > 0
-        ? normalizeArtistKey(diversified[diversified.length - 1].artist ?? '')
-        : '';
-
-    const artistCap = aKey === seedArtistKey ? seedArtistCap : maxArtistCap;
-    const hasAvailableDifferentArtist = sourceList.some((candidate) => {
-      const candidateArtistKey = normalizeArtistKey(candidate.artist ?? '') || candidate.id;
-      const candidateCount = artistCounts.get(candidateArtistKey) ?? 0;
-      const candidateCap = candidateArtistKey === seedArtistKey ? seedArtistCap : maxArtistCap;
-      return candidateArtistKey !== aKey && candidateCount < candidateCap;
-    });
-
-    if (
-      count < artistCap &&
-      (prevArtistKey !== aKey || !hasAvailableDifferentArtist)
-    ) {
-      artistCounts.set(aKey, count + 1);
-      diversified.push(item);
-      if (diversified.length >= limit) break;
+  let lastPickedArtistKey = seedArtistKey;
+  for (const existingTrack of ctx.existingUpcomingTracks ?? []) {
+    const existingArtistKey = normalizeArtistKey(existingTrack.artist ?? '');
+    if (existingArtistKey) {
+      artistCounts.set(existingArtistKey, (artistCounts.get(existingArtistKey) ?? 0) + 1);
+      lastPickedArtistKey = existingArtistKey;
     }
+  }
+  const hasDifferentArtistCandidate = sourceList.some((item) => {
+    const k = normalizeArtistKey(item.artist ?? '') || item.id;
+    return Boolean(k && k !== seedArtistKey);
+  });
+  const maxArtistCap = 2;
+  const seedArtistCap = hasDifferentArtistCandidate ? maxArtistCap : maxArtistCap + 1;
+  const remaining = [...sourceList];
+
+  while (remaining.length > 0 && diversified.length < limit) {
+    let pickIdx = remaining.findIndex((item) => {
+      const aKey = normalizeArtistKey(item.artist ?? '') || item.id;
+      const cap = aKey === seedArtistKey ? seedArtistCap : maxArtistCap;
+      return (artistCounts.get(aKey) ?? 0) < cap && aKey !== lastPickedArtistKey;
+    });
+    if (pickIdx === -1) {
+      pickIdx = remaining.findIndex((item) => {
+        const aKey = normalizeArtistKey(item.artist ?? '') || item.id;
+        const cap = aKey === seedArtistKey ? seedArtistCap : maxArtistCap;
+        return (artistCounts.get(aKey) ?? 0) < cap;
+      });
+    }
+    if (pickIdx === -1) break;
+
+    const [picked] = remaining.splice(pickIdx, 1);
+    const pickedArtistKey = normalizeArtistKey(picked.artist ?? '') || picked.id;
+    artistCounts.set(pickedArtistKey, (artistCounts.get(pickedArtistKey) ?? 0) + 1);
+    lastPickedArtistKey = pickedArtistKey;
+    diversified.push(picked);
   }
 
   return diversified.slice(0, limit);

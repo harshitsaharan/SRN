@@ -1189,3 +1189,118 @@ test('explicit A x B collaborations split while preserving artist names containi
     ['xa-hit']
   );
 });
+
+test('keeps English trap seed free of Hindi/Punjabi tracks even with matching ReccoBeats features, and prevents same-artist streaks', () => {
+  const exclamationSeed = track('trippie-exclamation', 'Trippie Redd', {
+    title: '!',
+    album: '!',
+    genre: 'Hip-Hop/Rap',
+    genres: ['Hip-Hop/Rap'],
+    language: '',
+    energy: 0.68,
+    tempo: 132,
+    valence: 0.41,
+  });
+
+  const travisMatch = track('travis-goosebumps', 'Travis Scott', {
+    title: 'goosebumps',
+    genre: 'Hip-Hop/Rap',
+    genres: ['Hip-Hop/Rap'],
+    language: 'english',
+    energy: 0.72,
+    tempo: 130,
+    valence: 0.43,
+  });
+
+  const juiceMatch = track('juice-robbery', 'Juice WRLD', {
+    title: 'Robbery',
+    genre: 'Hip-Hop/Rap',
+    genres: ['Hip-Hop/Rap'],
+    language: 'english',
+    energy: 0.69,
+    tempo: 130,
+    valence: 0.42,
+  });
+
+  const shubhPunjabi = track('shubh-supreme', 'SHUBH', {
+    title: 'Supreme',
+    genre: 'Hip-Hop/Rap',
+    genres: ['Hip-Hop/Rap'],
+    language: 'punjabi',
+    energy: 0.71,
+    tempo: 131,
+    valence: 0.44,
+  });
+
+  const kalamAlvida = track('kalam-alvida', 'Kalam Ink', {
+    title: 'Alvida',
+    genre: 'Hip-Hop/Rap',
+    genres: ['Hip-Hop/Rap'],
+    language: '',
+    energy: 0.67,
+    tempo: 130,
+    valence: 0.4,
+  });
+
+  const aniketDooriyaan = track('aniket-dooriyaan', 'Aniket Raturi', {
+    title: 'Dooriyaan',
+    genre: 'Hip-Hop/Rap',
+    genres: ['Hip-Hop/Rap'],
+    language: '',
+    energy: 0.66,
+    tempo: 130,
+    valence: 0.41,
+  });
+
+  const englishRanked = rankUniversalRecommendations({
+    anchorTrack: exclamationSeed,
+    currentTrack: exclamationSeed,
+    candidatePool: [shubhPunjabi, kalamAlvida, aniketDooriyaan, travisMatch, juiceMatch],
+    strictRelevance: true,
+    limit: 8,
+  });
+  const engIds = englishRanked.map((t) => t.id);
+  assert.ok(engIds.includes(travisMatch.id), 'English Travis Scott match should be kept');
+  assert.ok(engIds.includes(juiceMatch.id), 'English Juice WRLD match should be kept');
+  assert.ok(!engIds.includes(shubhPunjabi.id), 'Punjabi track must not leak into English trap queue');
+  assert.ok(!engIds.includes(kalamAlvida.id), 'Hindi track Alvida must not leak into English trap queue');
+  assert.ok(!engIds.includes(aniketDooriyaan.id), 'Hindi track Dooriyaan must not leak into English trap queue');
+
+  // Screenshot 3 regression: seed artist (Kalam Ink) + yt_radio Hindi rap artists must never produce 4 same-artist tracks
+  const kalamSeed = track('kalam-fame-talks', 'KALAM INK', {
+    title: 'Fame Talks',
+    album: 'Kold World',
+    genre: 'Hindi',
+    genres: ['Hindi', 'Hip-Hop'],
+    language: 'hindi',
+  });
+  const ki1 = track('ki-1', 'KALAM INK', { title: 'Industry Talks', language: 'hindi', genres: ['Hindi', 'Hip-Hop'] });
+  const ki2 = track('ki-2', 'Kalam Ink', { title: 'YES WE CAN', language: 'hindi', genres: ['Hindi', 'Hip-Hop'] });
+  const ki3 = track('ki-3', 'Kalam Ink', { title: 'TERI YAAD', language: 'hindi', genres: ['Hindi', 'Hip-Hop'], recommendationOrigin: 'yt_radio' });
+  const ki4 = track('ki-4', 'Kalam Ink', { title: 'KALI RAAT', language: 'hindi', genres: ['Hindi', 'Hip-Hop'] });
+  const krsnaAlt = track('krsna-alt', 'KR$NA', { title: 'No Cap', language: 'hindi', genre: 'Hindi', genres: ['Hindi'], recommendationOrigin: 'yt_radio' });
+  const seedheAlt = track('seedhe-alt', 'Seedhe Maut', { title: 'Nanchaku', language: 'hindi', genre: 'Hindi', genres: ['Hindi'], recommendationOrigin: 'yt_radio' });
+
+  const hindiRanked = rankUniversalRecommendations({
+    anchorTrack: kalamSeed,
+    currentTrack: kalamSeed,
+    candidatePool: [ki1, ki2, ki3, ki4, krsnaAlt, seedheAlt],
+    strictRelevance: true,
+    limit: 6,
+  });
+  const kalamCount = hindiRanked.filter((t) => t.artist.toLowerCase().includes('kalam')).length;
+  assert.ok(kalamCount <= 1, `Seed artist Kalam Ink must be capped to at most 1 upcoming pick, got ${kalamCount}`);
+  assert.ok(hindiRanked.some((t) => t.id === krsnaAlt.id), 'Related Hindi rap artist KR$NA yt_radio pick should pass');
+  assert.ok(hindiRanked.some((t) => t.id === seedheAlt.id), 'Related Hindi rap artist Seedhe Maut yt_radio pick should pass');
+
+  // If 1 Kalam Ink track is already queued upcoming, top-up must NOT add another Kalam Ink track
+  const topUp = rankUniversalRecommendations({
+    anchorTrack: kalamSeed,
+    currentTrack: kalamSeed,
+    existingUpcomingTracks: [ki1],
+    candidatePool: [ki2, ki3, krsnaAlt],
+    strictRelevance: true,
+    limit: 4,
+  });
+  assert.ok(!topUp.some((t) => t.artist.toLowerCase().includes('kalam')), 'Top-up must respect already-queued Kalam Ink count');
+});

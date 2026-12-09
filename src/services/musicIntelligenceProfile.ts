@@ -294,7 +294,7 @@ const BROAD_GENRE_PATTERNS: Array<{ genre: string; pattern: RegExp }> = [
   { genre: 'reggae', pattern: /\b(reggae|dancehall|ska)\b/i },
   { genre: 'blues', pattern: /\bblues\b/i },
   { genre: 'soul', pattern: /\b(soul|funk|motown)\b/i },
-  { genre: 'regional indian', pattern: /\b(bollywood|filmi|punjabi|bhangra|haryanvi|bhojpuri|tamil|telugu|sufi|ghazal)\b/i },
+  { genre: 'regional indian', pattern: /\b(bollywood|filmi|hindi|punjabi|bhangra|haryanvi|bhojpuri|tamil|telugu|sufi|ghazal)\b/i },
   { genre: 'soundtrack', pattern: /\b(soundtrack|ost|score)\b/i },
 ];
 
