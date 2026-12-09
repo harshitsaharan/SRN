@@ -1327,7 +1327,7 @@ test('Apple/YouTube Radio Hip-Hop tracks without ReccoBeats populate queue for K
     title: 'Praise God',
     album: 'Global Music Catalog',
     genre: 'Worldwide',
-    genres: [],
+    genres: ['Hip-Hop/Rap'],
     language: '',
     recommendationOrigin: 'yt_radio',
   });
@@ -1351,6 +1351,92 @@ test('Apple/YouTube Radio Hip-Hop tracks without ReccoBeats populate queue for K
 
   const ids = ranked.map((t) => t.id);
   assert.ok(ids.includes(appleMoon.id), 'Apple Music Hip-Hop/Rap track should qualify without ReccoBeats');
-  assert.ok(ids.includes(ytPraiseGod.id), 'YouTube Radio Western track should qualify without ReccoBeats');
+  assert.ok(ids.includes(ytPraiseGod.id), 'Enriched YouTube Radio Hip-Hop track should qualify');
   assert.ok(!ids.includes(hindiLeak.id), 'Hindi track must remain rejected for Kanye West True Love');
+});
+
+test('Jasiah "FDD" rejects unverified YT Radio pop hits (Ed Sheeran, Justin Bieber, DJ Snake) and favors matching-era rap', () => {
+  const fddSeed = track('apple-song-jasiah-fdd', 'Jasiah', {
+    title: 'FDD',
+    album: 'Jasiah I Am',
+    genre: 'Hip-Hop/Rap',
+    genres: ['Hip-Hop/Rap'],
+    releaseYear: 2019,
+    energy: 0.86,
+    tempo: 148,
+    sourceLabel: 'Official Global Catalog',
+  });
+
+  const shapeOfYou = track('yt-shape-of-you', 'Ed Sheeran', {
+    title: 'Shape of You',
+    album: 'Global Music Catalog',
+    genre: 'Worldwide',
+    genres: [],
+    recommendationOrigin: 'yt_radio',
+  });
+
+  const intentions = track('yt-intentions', 'Justin Bieber', {
+    title: 'Intentions',
+    genre: 'Pop',
+    genres: ['Pop', 'R&B/Soul'],
+    recommendationOrigin: 'yt_radio',
+  });
+
+  const letMeLoveYou = track('yt-let-me-love-you', 'DJ Snake', {
+    title: 'Let Me Love You',
+    genre: 'Dance',
+    genres: ['Dance', 'Electronic'],
+    recommendationOrigin: 'yt_radio',
+  });
+
+  const fiftyOld = track('yt-in-da-club', '50 Cent', {
+    title: 'In Da Club',
+    genre: 'Hip-Hop/Rap',
+    genres: ['Hip-Hop/Rap'],
+    releaseYear: 2003,
+    tempo: 90,
+    energy: 0.71,
+    recommendationOrigin: 'yt_radio',
+  });
+
+  const denzelMatch = track('apple-denzel', 'Denzel Curry', {
+    title: 'ULT',
+    genre: 'Hip-Hop/Rap',
+    genres: ['Hip-Hop/Rap'],
+    releaseYear: 2016,
+    energy: 0.84,
+    tempo: 145,
+    sourceLabel: 'Official Global Catalog',
+  });
+
+  const skiMatch = track('apple-ski', 'Ski Mask the Slump God', {
+    title: 'Foot Fungus',
+    genre: 'Hip-Hop/Rap',
+    genres: ['Hip-Hop/Rap'],
+    releaseYear: 2018,
+    energy: 0.78,
+    tempo: 138,
+    sourceLabel: 'Official Global Catalog',
+  });
+
+  const ranked = rankUniversalRecommendations({
+    anchorTrack: fddSeed,
+    currentTrack: fddSeed,
+    candidatePool: [shapeOfYou, intentions, letMeLoveYou, fiftyOld, denzelMatch, skiMatch],
+    strictRelevance: true,
+    limit: 6,
+  });
+
+  const ids = ranked.map((t) => t.id);
+  assert.ok(!ids.includes(shapeOfYou.id), 'Unenriched YT Radio Ed Sheeran Pop must be rejected');
+  assert.ok(!ids.includes(intentions.id), 'Justin Bieber Pop must be rejected for Jasiah FDD');
+  assert.ok(!ids.includes(letMeLoveYou.id), 'DJ Snake Dance/Electronic must be rejected for Jasiah FDD');
+  assert.ok(ids.includes(denzelMatch.id), 'Modern energetic rap peer Denzel Curry should qualify');
+  assert.ok(ids.includes(skiMatch.id), 'Modern energetic rap peer Ski Mask should qualify');
+  if (ids.includes(fiftyOld.id)) {
+    assert.ok(
+      ids.indexOf(denzelMatch.id) < ids.indexOf(fiftyOld.id),
+      'Same-era high-energy trap must outrank 2003 90 BPM G-Funk'
+    );
+  }
 });

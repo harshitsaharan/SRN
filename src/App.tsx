@@ -1146,10 +1146,14 @@ export function App() {
         dedupedPool.push(sanitizeTrack(tr));
       }
 
-      const toEnrich = resRecs.length >= 2 ? [] : dedupedPool.slice(0, 6);
+      const toEnrich = resRecs.length >= 2 ? [] : dedupedPool.slice(0, 8);
       const enrichedTop =
         toEnrich.length > 0
-          ? await enrichTracksWithAudioFeatures(toEnrich, 4, signal).catch(() => toEnrich)
+          ? await withTimeout(
+              enrichTracksWithAudioFeatures(toEnrich, 6, signal).catch(() => toEnrich),
+              2200,
+              toEnrich
+            )
           : ([] as Track[]);
       const sanitizedPool =
         enrichedTop.length > 0
@@ -1232,14 +1236,18 @@ export function App() {
           const existingUpcomingTracks = curManualTail
             .map((id) => map[id])
             .filter((track): track is Track => Boolean(track));
-          let recs = await fetchArtistAndRelatedMix(
-            activeTrack,
-            excludeIds,
-            excludeTitles,
-            14,
-            ctrl.signal,
-            existingUpcomingTracks
-          ).catch(() => [] as Track[]);
+          const recs = await withTimeout(
+            fetchArtistAndRelatedMix(
+              activeTrack,
+              excludeIds,
+              excludeTitles,
+              14,
+              ctrl.signal,
+              existingUpcomingTracks
+            ).catch(() => [] as Track[]),
+            8500,
+            [] as Track[]
+          );
           if (ctrl.signal.aborted || reqId !== extendRequestIdRef.current) return [];
 
           const latest = stateRef.current;

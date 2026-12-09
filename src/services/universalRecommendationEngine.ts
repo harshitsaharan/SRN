@@ -706,8 +706,8 @@ export function evaluateMusicalMatch(
   if (seedProfile.releaseYear.value !== null && candProfile.releaseYear.value !== null) {
     const yearDiff = Math.abs(seedProfile.releaseYear.value - candProfile.releaseYear.value);
     const eraSim =
-      yearDiff <= 6 ? 0.95 : yearDiff <= 12 ? 0.72 : yearDiff <= 22 ? 0.45 : 0.15;
-    const eraWeight = 0.08;
+      yearDiff <= 6 ? 0.95 : yearDiff <= 12 ? 0.72 : yearDiff <= 16 ? 0.42 : 0.1;
+    const eraWeight = yearDiff >= 16 ? 0.14 : 0.08;
     weightedScore += eraSim * eraWeight;
     weightSum += eraWeight;
     if (eraSim >= 0.72) matchedCharacteristics.push('era');
@@ -722,26 +722,16 @@ export function evaluateMusicalMatch(
     matchedCharacteristics.push('artist');
   }
 
-  // 10. Radio graph signal: require verified compatible language (or real non-Unknown YouTube Radio
-  // candidate without language/script contradiction) before trusting provider radio graph.
+  // 10. Radio graph is a secondary hint only — never overrides missing musical metadata
   const earlySeedLang = getTrackLanguage(seed);
   const earlyCandLang = getTrackLanguage(candidate);
-  const hasRealRadioMetadata =
-    candidate.recommendationOrigin === 'yt_radio' &&
-    Boolean(candArtistKey && !/^(unknown\s*artist|artist|various\s*artists)$/i.test(candArtistKey)) &&
-    !/^unknown$/i.test((candidate.genre ?? '').trim());
   const compatibleRadioLanguage =
     earlySeedLang !== 'unknown' &&
-    ((earlyCandLang !== 'unknown' &&
-      (earlySeedLang === earlyCandLang || areRelatedIndicLanguages(earlySeedLang, earlyCandLang))) ||
-      (earlyCandLang === 'unknown' &&
-        hasRealRadioMetadata &&
-        (earlySeedLang === 'en'
-          ? !INDIC_GENRE_OR_LANG_RX.test(`${candidate.title ?? ''} ${candidate.artist ?? ''} ${candidate.genre ?? ''}`)
-          : !WESTERN_ENGLISH_ARTIST_RX.test(candidate.artist ?? ''))));
+    earlyCandLang !== 'unknown' &&
+    (earlySeedLang === earlyCandLang || areRelatedIndicLanguages(earlySeedLang, earlyCandLang));
   if (candidate.recommendationOrigin === 'yt_radio') {
-    const collabWeight = compatibleRadioLanguage ? 0.22 : 0.08;
-    const collabScore = compatibleRadioLanguage ? 0.88 : 0.65;
+    const collabWeight = compatibleRadioLanguage ? 0.11 : 0.06;
+    const collabScore = compatibleRadioLanguage ? 0.74 : 0.55;
     weightedScore += collabScore * collabWeight;
     weightSum += collabWeight;
     matchedCharacteristics.push('radio_graph');
@@ -761,16 +751,16 @@ export function evaluateMusicalMatch(
 
   // Metadata-only matches remain bounded even when a radio graph supplied the candidate.
   const rawSim = weightedScore / weightSum;
-  const isVerifiedRadioLanguage =
-    candidate.recommendationOrigin === 'yt_radio' && compatibleRadioLanguage;
+  const hasMetadataOrGenreMatch =
+    taxonomy.score >= 0.42 || candMeta.genres.size > 0;
   let similarity =
     audioMatchCount === 0
-      ? isVerifiedRadioLanguage
-        ? Math.min(0.76, rawSim * 0.92)
-        : isSameArtist || taxonomy.exactSubgenreMatch || taxonomy.adjacentSubgenreMatch
-          ? Math.min(0.78, rawSim * 0.88)
+      ? isSameArtist || taxonomy.exactSubgenreMatch || taxonomy.adjacentSubgenreMatch
+        ? Math.min(0.78, rawSim * 0.88)
+        : candidate.recommendationOrigin === 'yt_radio' && compatibleRadioLanguage && hasMetadataOrGenreMatch
+          ? Math.min(0.72, rawSim * 0.89)
           : candMeta.genres.size === 0
-            ? Math.min(0.56, rawSim * 0.65)
+            ? Math.min(0.5, rawSim * 0.62)
             : Math.min(0.68, rawSim * 0.78)
       : rawSim;
 
@@ -915,39 +905,15 @@ export function hasStrongMusicalEvidence(
   // accepted and displayed as 0% vibe matches.
   if (knownClash) return false;
   if (/^language_mismatch/i.test(evaluation.rejectionReason ?? '')) return false;
+  if (!evaluation.accepted) return false;
+
   if (
-    evaluation.accepted &&
-    (providerRadio || sameArtist) &&
+    sameArtist &&
     evaluation.similarity >= 0.62 &&
     evaluation.evidenceWeight >= 0.25
   ) {
     return true;
   }
-  const seedLang = getTrackLanguage(seed);
-  const candLang = getTrackLanguage(candidate);
-  const hasRealRadioArtist =
-    providerRadio &&
-    Boolean(candidateArtistKey && !/^(unknown\s*artist|artist|various\s*artists)$/i.test(candidateArtistKey)) &&
-    !/^unknown$/i.test((candidate.genre ?? '').trim());
-  const compatibleKnownLanguage =
-    seedLang !== 'unknown' &&
-    ((candLang !== 'unknown' &&
-      (seedLang === candLang || areRelatedIndicLanguages(seedLang, candLang))) ||
-      (candLang === 'unknown' &&
-        hasRealRadioArtist &&
-        (seedLang === 'en'
-          ? !INDIC_GENRE_OR_LANG_RX.test(`${candidate.title ?? ''} ${candidate.artist ?? ''} ${candidate.genre ?? ''}`)
-          : !WESTERN_ENGLISH_ARTIST_RX.test(candidate.artist ?? ''))));
-  if (
-    evaluation.accepted &&
-    providerRadio &&
-    compatibleKnownLanguage &&
-    evaluation.similarity >= 0.55 &&
-    evaluation.evidenceWeight >= 0.2
-  ) {
-    return true;
-  }
-  if (!evaluation.accepted) return false;
 
   if (evaluation.audioMatchCount >= 2 && evaluation.similarity >= 0.62) return true;
 
@@ -970,21 +936,31 @@ export function hasStrongMusicalEvidence(
     return true;
   }
 
-  // Reliable broad-genre agreement plus a verified shared language is enough
-  // when audio features are absent. This keeps compatible regional hip-hop
-  // discoverable without letting genre-only guesses through.
   const seedLanguage = getTrackLanguage(seed);
   const candidateLanguage = getTrackLanguage(candidate);
+  const compatibleLanguage =
+    seedLanguage !== 'unknown' &&
+    candidateLanguage !== 'unknown' &&
+    (seedLanguage === candidateLanguage || areRelatedIndicLanguages(seedLanguage, candidateLanguage));
+
+  // A YouTube Radio candidate by a different artist MUST still carry verified genre/subgenre or mood evidence
+  // (never let generic un-enriched "Worldwide" Top-40 Pop tracks sneak into niche Hip-Hop/Trap queues).
   const reliableGenreMatch =
     taxonomy.hasEvidence &&
     taxonomy.score >= 0.5 &&
-    seedProfile.genres.confidence >= 0.8 &&
-    candidateProfile.genres.confidence >= 0.8;
+    seedProfile.genres.confidence >= 0.75 &&
+    candidateProfile.genres.confidence >= 0.75;
+  if (reliableGenreMatch && compatibleLanguage && evaluation.similarity >= 0.54) {
+    return true;
+  }
+
+  const sharedMood = evaluation.matchedCharacteristics.some((item) => item.startsWith('mood:'));
   if (
-    reliableGenreMatch &&
-    seedLanguage !== 'unknown' &&
-    (seedLanguage === candidateLanguage || areRelatedIndicLanguages(seedLanguage, candidateLanguage)) &&
-    evaluation.similarity >= 0.56
+    providerRadio &&
+    compatibleLanguage &&
+    sharedMood &&
+    evaluation.similarity >= 0.58 &&
+    evaluation.evidenceWeight >= 0.25
   ) {
     return true;
   }
@@ -1410,8 +1386,9 @@ export function scoreUniversalCandidate(
 
     if (seedProfile.releaseYear.value !== null && candProfile.releaseYear.value !== null) {
       const yrDiff = Math.abs(seedProfile.releaseYear.value - candProfile.releaseYear.value);
-      if (yrDiff <= 8) score += 6;
-      else if (yrDiff <= 15) score += 2;
+      if (yrDiff <= 6) score += 10;
+      else if (yrDiff <= 12) score += 3;
+      else if (yrDiff >= 16) score -= 18;
     }
 
     const seedMeta = readOptionalTrackMeta(seed);
@@ -1442,7 +1419,7 @@ export function scoreUniversalCandidate(
     }
 
     if (candidate.recommendationOrigin === 'yt_radio') {
-      score += 14;
+      score += 5;
     }
 
     if (ctx.strictRelevance && !evaluation.accepted) {

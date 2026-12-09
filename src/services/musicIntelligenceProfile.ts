@@ -131,8 +131,14 @@ export const MUSICAL_TAXONOMY: readonly SubgenreNode[] = [
   {
     id: 'emo rap',
     parentGenre: 'hip-hop',
-    adjacentSubgenres: ['melodic rap', 'trap', 'alternative rock', 'sad pop'],
+    adjacentSubgenres: ['melodic rap', 'trap', 'trap metal', 'alternative rock', 'sad pop'],
     keywords: [/\bemo\s*rap\b/i, /\bsoundcloud\s*rap\b/i, /\balternative\s*rap\b/i],
+  },
+  {
+    id: 'trap metal',
+    parentGenre: 'hip-hop',
+    adjacentSubgenres: ['emo rap', 'trap', 'hardcore hip-hop', 'drill'],
+    keywords: [/\b(trap\s*metal|rage\s*rap|punk\s*rap|dark\s*trap)\b/i],
   },
   {
     id: 'desi hip-hop',

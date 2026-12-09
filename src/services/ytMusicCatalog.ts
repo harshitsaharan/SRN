@@ -3179,16 +3179,17 @@ export async function fetchSmartShuffleRecommendations(
       });
     }
 
+    const enrichSlice = unique.slice(0, Math.min(14, unique.length));
     const enrichedCandidates =
-      unique.length > 0
+      enrichSlice.length > 0
         ? await Promise.race([
-            enrichTracksWithAudioFeatures(unique.slice(0, Math.min(6, unique.length)), 4, signal).catch(
-              () => unique
+            enrichTracksWithAudioFeatures(enrichSlice, 12, signal).catch(
+              () => enrichSlice
             ),
-            new Promise<Track[]>((resolve) => setTimeout(() => resolve(unique), 1600)),
+            new Promise<Track[]>((resolve) => setTimeout(() => resolve(enrichSlice), 2400)),
           ])
-        : unique;
-    const remainder = unique.slice(enrichedCandidates.length);
+        : enrichSlice;
+    const remainder = unique.slice(enrichSlice.length);
     const rankingPool = [...enrichedCandidates, ...remainder];
 
     // Strict quality gate: never pad with clashing, unknown, or rejected tracks
@@ -3287,7 +3288,7 @@ export async function fetchSmartShuffleRecommendations(
     }
   }
 
-  const [artistCtxInitial, exactSeedSearch, seedYtLookup] = await Promise.all([
+  const [artistCtxInitial, exactSeedSearch, seedYtLookup, appleArtistSongs] = await Promise.all([
     hasValidArtist ? fetchArtistRadioContext(primaryArtist, signal) : Promise.resolve(null),
     !initialLanguage && seedTrack.title
       ? fetchSaavnSongsPage(
@@ -3303,6 +3304,9 @@ export async function fetchSmartShuffleRecommendations(
       ? searchGlobalMusicProviders(`${cleanTitleQuery || seedTrack.title} ${primaryArtist}`.trim(), 3, signal).catch(
           () => [] as Track[]
         )
+      : Promise.resolve([] as Track[]),
+    hasValidArtist
+      ? searchAppleOfficialSongs(primaryArtist, 14, signal).catch(() => [] as Track[])
       : Promise.resolve([] as Track[]),
   ]);
   if (signal?.aborted) return [];
@@ -3390,15 +3394,15 @@ export async function fetchSmartShuffleRecommendations(
   }
 
   const relatedArtistsSet = new Set<string>(featuredArtists);
-  for (const song of artistCtx?.topSongs ?? []) {
+  for (const song of [...(artistCtx?.topSongs ?? []), ...appleArtistSongs]) {
     for (const credit of splitArtistCredits(song.artist)) {
       if (normalizeTitleKey(credit) !== normalizeTitleKey(primaryArtist)) {
         relatedArtistsSet.add(credit);
       }
     }
-    if (relatedArtistsSet.size >= 3) break;
+    if (relatedArtistsSet.size >= 4) break;
   }
-  const coArtists = [...relatedArtistsSet].slice(0, 2);
+  const coArtists = [...relatedArtistsSet].slice(0, 3);
 
   const sceneQueries: string[] = [];
   if (seedVibeBucket === 'hiphop_urban') {
@@ -3453,6 +3457,7 @@ export async function fetchSmartShuffleRecommendations(
     ...(queryBatches[1] ?? []),
     ...(playlistBatches[1] ?? []),
     ...(artistCtx?.topSongs.slice(0, 10) ?? []),
+    ...appleArtistSongs.slice(0, 6),
     ...(queryBatches[2] ?? []),
   ].filter(
     (t) =>
@@ -3472,24 +3477,29 @@ export async function fetchSmartShuffleRecommendations(
         ? seedTrack.genre
         : '';
     const vibeLangPrefix = effectiveLanguage === 'english' ? 'english ' : '';
-    const vibeQuery = effectiveMoods[0]
-      ? `${vibeLangPrefix}${effectiveMoods[0]} ${seedGenreHint || ''} songs`.replace(/\s+/g, ' ').trim()
-      : seedGenreHint
-        ? `${vibeLangPrefix}${seedGenreHint} similar songs`.trim()
-        : `${resolvedArtist || cleanTitleQuery || seedTrack.title} similar vibe`.trim();
+    const peerQueries = coArtists.slice(0, 2).map((peer) => searchAppleOfficialSongs(peer, 8, signal));
+    const vibeQuery =
+      coArtists[0]
+        ? `${coArtists[0]} ${seedGenreHint || effectiveMoods[0] || ''}`.trim()
+        : effectiveMoods[0]
+          ? `${vibeLangPrefix}${effectiveMoods[0]} ${seedGenreHint || ''} songs`.replace(/\s+/g, ' ').trim()
+          : seedGenreHint
+            ? `${vibeLangPrefix}${seedGenreHint} similar songs`.trim()
+            : `${resolvedArtist || cleanTitleQuery || seedTrack.title} similar vibe`.trim();
     const artistRadioQuery = effectiveMoods.includes('k-pop')
       ? `${resolvedArtist} k-pop hits`
       : `${resolvedArtist || cleanTitleQuery || seedTrack.title} ${
-          effectiveMoods[0] || effectiveLanguage || ''
+          coArtists[0] || effectiveMoods[0] || effectiveLanguage || ''
         }`.trim();
 
-    const [globalVibeRes, globalArtistRes] = await Promise.all([
-      searchGlobalMusicProviders(vibeQuery, Math.max(14, limit), signal),
+    const [globalVibeRes, globalArtistRes, ...peerAppleResults] = await Promise.all([
+      searchGlobalMusicProviders(vibeQuery, Math.max(12, limit), signal),
       artistRadioQuery && artistRadioQuery !== vibeQuery
         ? searchGlobalMusicProviders(artistRadioQuery, 12, signal)
         : Promise.resolve([] as Track[]),
+      ...peerQueries,
     ]);
-    pool = [...pool, ...globalVibeRes, ...globalArtistRes];
+    pool = [...pool, ...peerAppleResults.flat(), ...globalVibeRes, ...globalArtistRes];
 
     if (pool.length < 10 && !signal?.aborted) {
       const audius = await searchAudiusCatalog(vibeQuery, 12, signal);
@@ -3561,7 +3571,7 @@ export async function discoverCandidatesForSeed(
 ): Promise<Track[]> {
   if (!seedTrack?.title || signal?.aborted) return [];
   const flightKey = `${seedTrack.id}::${mode}`;
-  const existingFlight = inFlightSeedDiscoveries.get(flightKey);
+  const existingFlight = !signal ? inFlightSeedDiscoveries.get(flightKey) : undefined;
   if (existingFlight) {
     return existingFlight;
   }
@@ -3597,16 +3607,17 @@ export async function discoverCandidatesForSeed(
       const leadArtist = splitArtistCredits(seedTrack.artist)[0] || seedTrack.artist;
       const autoQueries: string[] = [];
       if (leadArtist && leadArtist.toLowerCase() !== 'local library') {
-        autoQueries.push(`${leadArtist} similar songs`.trim());
+        autoQueries.push(`${leadArtist} similar artists`.trim());
       }
       if (subgenre || broadGenre) {
-        autoQueries.push(`${lang ? `${lang} ` : ''}${subgenre || broadGenre} official audio`.trim());
+        autoQueries.push(`${lang ? `${lang} ` : ''}${subgenre || broadGenre}${era ? ` ${era}` : ''}`.trim());
       }
       if (autoQueries.length > 0) {
-        const autoExtras = await Promise.all(
-          autoQueries.slice(0, 2).map((q) => searchGlobalMusicProviders(q, 12, signal).catch(() => [] as Track[]))
-        );
-        extraBatches.push(...autoExtras);
+        const [appleExtras, ...ytExtras] = await Promise.all([
+          leadArtist ? searchAppleOfficialSongs(leadArtist, 12, signal).catch(() => [] as Track[]) : Promise.resolve([] as Track[]),
+          ...autoQueries.slice(0, 2).map((q) => searchGlobalMusicProviders(q, 10, signal).catch(() => [] as Track[])),
+        ]);
+        extraBatches.push(appleExtras, ...ytExtras);
       }
     }
 
