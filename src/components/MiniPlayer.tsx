@@ -166,12 +166,19 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
           </button>
         </div>
 
-        {/* Subtle bottom micro-progress line */}
+        {/* Subtle bottom micro-progress / buffering line */}
         <div className="absolute bottom-0 inset-x-5 h-[2px] bg-white/10 rounded-full overflow-hidden">
-          <div
-            className="h-full transition-[width] duration-300 ease-linear"
-            style={{ width: `${progressPct}%`, background: 'var(--ink-primary)' }}
-          />
+          {isBuffering ? (
+            <div
+              className="h-full w-1/3 rounded-full animate-pulse"
+              style={{ background: 'var(--ink-primary)' }}
+            />
+          ) : (
+            <div
+              className="h-full transition-[width] duration-300 ease-linear"
+              style={{ width: `${progressPct}%`, background: 'var(--ink-primary)' }}
+            />
+          )}
         </div>
       </div>
     </div>

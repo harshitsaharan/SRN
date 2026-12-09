@@ -722,13 +722,23 @@ export function evaluateMusicalMatch(
     matchedCharacteristics.push('artist');
   }
 
-  // 10. Radio graph signal: require verified compatible language before trusting provider radio graph alone
+  // 10. Radio graph signal: require verified compatible language (or real non-Unknown YouTube Radio
+  // candidate without language/script contradiction) before trusting provider radio graph.
   const earlySeedLang = getTrackLanguage(seed);
   const earlyCandLang = getTrackLanguage(candidate);
+  const hasRealRadioMetadata =
+    candidate.recommendationOrigin === 'yt_radio' &&
+    Boolean(candArtistKey && !/^(unknown\s*artist|artist|various\s*artists)$/i.test(candArtistKey)) &&
+    !/^unknown$/i.test((candidate.genre ?? '').trim());
   const compatibleRadioLanguage =
     earlySeedLang !== 'unknown' &&
-    earlyCandLang !== 'unknown' &&
-    (earlySeedLang === earlyCandLang || areRelatedIndicLanguages(earlySeedLang, earlyCandLang));
+    ((earlyCandLang !== 'unknown' &&
+      (earlySeedLang === earlyCandLang || areRelatedIndicLanguages(earlySeedLang, earlyCandLang))) ||
+      (earlyCandLang === 'unknown' &&
+        hasRealRadioMetadata &&
+        (earlySeedLang === 'en'
+          ? !INDIC_GENRE_OR_LANG_RX.test(`${candidate.title ?? ''} ${candidate.artist ?? ''} ${candidate.genre ?? ''}`)
+          : !WESTERN_ENGLISH_ARTIST_RX.test(candidate.artist ?? ''))));
   if (candidate.recommendationOrigin === 'yt_radio') {
     const collabWeight = compatibleRadioLanguage ? 0.22 : 0.08;
     const collabScore = compatibleRadioLanguage ? 0.88 : 0.65;
@@ -915,10 +925,19 @@ export function hasStrongMusicalEvidence(
   }
   const seedLang = getTrackLanguage(seed);
   const candLang = getTrackLanguage(candidate);
+  const hasRealRadioArtist =
+    providerRadio &&
+    Boolean(candidateArtistKey && !/^(unknown\s*artist|artist|various\s*artists)$/i.test(candidateArtistKey)) &&
+    !/^unknown$/i.test((candidate.genre ?? '').trim());
   const compatibleKnownLanguage =
     seedLang !== 'unknown' &&
-    candLang !== 'unknown' &&
-    (seedLang === candLang || areRelatedIndicLanguages(seedLang, candLang));
+    ((candLang !== 'unknown' &&
+      (seedLang === candLang || areRelatedIndicLanguages(seedLang, candLang))) ||
+      (candLang === 'unknown' &&
+        hasRealRadioArtist &&
+        (seedLang === 'en'
+          ? !INDIC_GENRE_OR_LANG_RX.test(`${candidate.title ?? ''} ${candidate.artist ?? ''} ${candidate.genre ?? ''}`)
+          : !WESTERN_ENGLISH_ARTIST_RX.test(candidate.artist ?? ''))));
   if (
     evaluation.accepted &&
     providerRadio &&
@@ -958,14 +977,14 @@ export function hasStrongMusicalEvidence(
   const candidateLanguage = getTrackLanguage(candidate);
   const reliableGenreMatch =
     taxonomy.hasEvidence &&
-    taxonomy.score >= 0.6 &&
+    taxonomy.score >= 0.5 &&
     seedProfile.genres.confidence >= 0.8 &&
     candidateProfile.genres.confidence >= 0.8;
   if (
     reliableGenreMatch &&
     seedLanguage !== 'unknown' &&
-    seedLanguage === candidateLanguage &&
-    evaluation.similarity >= 0.62
+    (seedLanguage === candidateLanguage || areRelatedIndicLanguages(seedLanguage, candidateLanguage)) &&
+    evaluation.similarity >= 0.56
   ) {
     return true;
   }
@@ -1051,7 +1070,7 @@ export function inferLanguageCode(text?: string): string {
 }
 
 const WESTERN_ENGLISH_ARTIST_RX =
-  /\b(kanye\s*west|xxxtentacion|travis\s*scott|trippie\s*redd|lyrical\s*lemonade|drake|eminem|kendrick\s*lamar|j\.?\s*cole|lil\s+(?:peep|wayne|uzi|baby|durk|yachty|tecca)|juice\s*wrld|post\s*malone|playboi\s*carti|future|metro\s*boomin|21\s*savage|snoop\s*dogg|2pac|tupac|notorious\s*b\.?i\.?g|nicki\s*minaj|cardi\s*b|tyler,?\s*the\s*creator|frank\s*ocean|a\$ap\s*rocky|asap\s*rocky|taylor\s*swift|the\s*weeknd|justin\s*bieber|ariana\s*grande|billie\s*eilish|dua\s*lipa|ed\s*sheeran|coldplay|imagine\s*dragons|bruno\s*mars|sza|doja\s*cat|olivia\s*rodrigo|daft\s*punk|tame\s*impala|mgmt|disclosure|kaytranada|foster\s*the\s*people|eazy-?e|dr\.?\s*dre|warren\s*g|50\s*cent|pop\s*smoke|kid\s*cudi|mac\s*miller|migos|offset|quavo|young\s*thug|gunna|rod\s*wave|polo\s*g|nba\s*youngboy|ski\s*mask|yeat|ken\s*carson|destroy\s*lonely|kid\s*laroi|iann\s*dior|denzel\s*curry|jack\s*harlow|central\s*cee|linkin\s*park|radiohead|nirvana|arctic\s*monkeys|chase\s+atlantic)\b/i;
+  /\b(kanye\s*west|xxxtentacion|travis\s*scott|trippie\s*redd|lyrical\s*lemonade|drake|eminem|kendrick\s*lamar|j\.?\s*cole|lil\s+(?:peep|wayne|uzi|baby|durk|yachty|tecca)|juice\s*wrld|post\s*malone|playboi\s*carti|future|metro\s*boomin|21\s*savage|snoop\s*dogg|2pac|tupac|notorious\s*b\.?i\.?g|nicki\s*minaj|cardi\s*b|tyler,?\s*the\s*creator|frank\s*ocean|a\$ap\s*rocky|asap\s*rocky|taylor\s*swift|the\s*weeknd|justin\s*bieber|ariana\s*grande|billie\s*eilish|dua\s*lipa|ed\s*sheeran|coldplay|imagine\s*dragons|bruno\s*mars|sza|doja\s*cat|olivia\s*rodrigo|daft\s*punk|tame\s*impala|mgmt|disclosure|kaytranada|foster\s*the\s*people|eazy-?e|dr\.?\s*dre|warren\s*g|50\s*cent|pop\s*smoke|kid\s*cudi|mac\s*miller|migos|offset|quavo|young\s*thug|gunna|rod\s*wave|polo\s*g|nba\s*youngboy|ski\s*mask|yeat|ken\s*carson|destroy\s*lonely|kid\s*laroi|iann\s*dior|denzel\s*curry|jack\s*harlow|central\s*cee|linkin\s*park|radiohead|nirvana|arctic\s*monkeys|chase\s+atlantic|don\s*toliver|baby\s*keem|070\s*shake|ty\s*dolla|pusha\s*t)\b/i;
 
 const WESTERN_SUBGENRE_MARKER_RX =
   /\b(west\s*coast\s*hip[\s-]?hop|east\s*coast\s*hip[\s-]?hop|gangsta\s*rap|g[\s-]?funk|country|bluegrass|americana|grunge|heavy\s*metal|synth[\s-]?pop)\b/i;
@@ -1127,8 +1146,15 @@ function getTrackLanguage(track: Track): string {
   // inferLanguageCode falls back to 'en' for any Latin text ("Channa Mereya" included),
   // so only call a track English when something actually says so.
   const combinedText = `${track.title ?? ''} ${track.artist ?? ''} ${track.album ?? ''} ${track.genre ?? ''} ${(track.genres ?? []).join(' ')}`;
+  const isAppleGlobalCatalogTrack =
+    track.id.startsWith('apple-song-') ||
+    /\b(apple\s*music|official\s*global\s*catalog)\b/i.test(track.sourceLabel ?? '');
+  const hasRealCatalogGenre =
+    Boolean(track.genre && !/^(online stream|worldwide|global stream|music|unknown|single|album)$/i.test(track.genre.trim())) ||
+    (track.genres ?? []).some((g) => !/^(online stream|worldwide|global stream|music|unknown|single|album)$/i.test(g.trim()));
   const looksEnglish =
     WESTERN_ENGLISH_ARTIST_RX.test(track.artist ?? '') ||
+    (isAppleGlobalCatalogTrack && hasRealCatalogGenre && !INDIC_GENRE_OR_LANG_RX.test(combinedText)) ||
     (!INDIC_GENRE_OR_LANG_RX.test(combinedText) &&
       WESTERN_SUBGENRE_MARKER_RX.test(combinedText)) ||
     /\b(english|the|you|your|my|me|we|us|is|are|was|were|be|of|for|with|from|into|out|in|on|at|to|and|or|but|don'?t|can'?t|won'?t|i'?m|it'?s|that'?s|wish|robbery|goosebumps|blood|pain|life|world|time|dead|fall)\b/i.test(

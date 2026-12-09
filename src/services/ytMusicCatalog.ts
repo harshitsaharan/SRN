@@ -3182,10 +3182,10 @@ export async function fetchSmartShuffleRecommendations(
     const enrichedCandidates =
       unique.length > 0
         ? await Promise.race([
-            enrichTracksWithAudioFeatures(unique.slice(0, Math.min(8, unique.length)), 4, signal).catch(
+            enrichTracksWithAudioFeatures(unique.slice(0, Math.min(6, unique.length)), 4, signal).catch(
               () => unique
             ),
-            new Promise<Track[]>((resolve) => setTimeout(() => resolve(unique), 2500)),
+            new Promise<Track[]>((resolve) => setTimeout(() => resolve(unique), 1600)),
           ])
         : unique;
     const remainder = unique.slice(enrichedCandidates.length);
@@ -3592,6 +3592,23 @@ export async function discoverCandidatesForSeed(
 
     const seedArtistKey = normalizeArtistKey(seedTrack.artist ?? '');
     const extraBatches: Track[][] = [];
+
+    if (mode === 'auto_queue' && primaryTracks.length < 6 && !signal?.aborted) {
+      const leadArtist = splitArtistCredits(seedTrack.artist)[0] || seedTrack.artist;
+      const autoQueries: string[] = [];
+      if (leadArtist && leadArtist.toLowerCase() !== 'local library') {
+        autoQueries.push(`${leadArtist} similar songs`.trim());
+      }
+      if (subgenre || broadGenre) {
+        autoQueries.push(`${lang ? `${lang} ` : ''}${subgenre || broadGenre} official audio`.trim());
+      }
+      if (autoQueries.length > 0) {
+        const autoExtras = await Promise.all(
+          autoQueries.slice(0, 2).map((q) => searchGlobalMusicProviders(q, 12, signal).catch(() => [] as Track[]))
+        );
+        extraBatches.push(...autoExtras);
+      }
+    }
 
     if (mode === 'song_radio' && !signal?.aborted) {
       // 1. 2nd-hop collaborative YouTube Radio Mix expansion from top distinct related artists

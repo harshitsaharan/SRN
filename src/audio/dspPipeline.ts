@@ -1,4 +1,4 @@
-﻿import { AutomixStyle, EqBand, EqPresetName, SignalTelemetry, SingMethod, SingMode } from '../types/music';
+import { AutomixStyle, EqBand, EqPresetName, SignalTelemetry, SingMethod, SingMode } from '../types/music';
 
 export const EQ_FREQUENCIES = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
 export const EQ_LABELS = ['32', '64', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'] as const;
@@ -314,7 +314,7 @@ export class SrnDspPipeline {
         }
       });
       deck.addEventListener('canplay', () => {
-        if (!this.usingFallback && this.activeDeck === id) {
+        if (!this.usingFallback && this.activeDeck === id && (!this.wantPlaying || !deck.paused)) {
           this.onBufferingChange?.(false);
         }
       });
@@ -381,7 +381,9 @@ export class SrnDspPipeline {
       if (this.usingFallback && this.fallbackDeck.src) this.onBufferingChange?.(true);
     });
     this.fallbackDeck.addEventListener('canplay', () => {
-      if (this.usingFallback) this.onBufferingChange?.(false);
+      if (this.usingFallback && (!this.wantPlaying || !this.fallbackDeck.paused)) {
+        this.onBufferingChange?.(false);
+      }
     });
     this.fallbackDeck.addEventListener('playing', () => {
       if (this.usingFallback) this.onBufferingChange?.(false);
@@ -826,7 +828,9 @@ export class SrnDspPipeline {
           this.releaseElement(active);
           return;
         }
-        this.onBufferingChange?.(false);
+        if (active.readyState >= 3 || !active.paused) {
+          this.onBufferingChange?.(false);
+        }
       } catch (err) {
         if (signal?.aborted || seq !== this.loadSeq) {
           this.releaseElement(active);

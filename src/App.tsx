@@ -53,7 +53,6 @@ import {
   fetchStationMixFast,
   prefetchTrackStream,
   resolveAlternateTrackSource,
-  resolveAlternateTrackStream,
   resolveOfficialHdArtwork,
   resolveTrackStreamUrl,
   setPreferredAudioQuality,
@@ -1017,10 +1016,10 @@ export function App() {
       const [enrichedResult, languageResult] = await Promise.all([
         withTimeout(
           enrichTracksWithAudioFeatures([activeTrack], 1, signal).catch(() => [activeTrack]),
-          2600,
+          1600,
           [activeTrack]
         ),
-        withTimeout(resolveSeedLanguage(activeTrack, signal), 2500, activeTrack),
+        withTimeout(resolveSeedLanguage(activeTrack, signal), 1600, activeTrack),
       ]);
       const enrichedActive = enrichedResult[0] ?? activeTrack;
       const seedTrack = sanitizeTrack({
@@ -1097,14 +1096,14 @@ export function App() {
           limit: Math.max(18, limit),
           signal,
         }).catch(() => [] as Track[]),
-        9000,
+        6000,
         [] as Track[]
       );
       // Start the final station fallback alongside discovery so a slow
       // recommendation response does not add another 3.2 seconds to refill.
       const fallbackStationPromise = withTimeout(
         fetchStationMixFast(vibePhrase, signal).catch(() => [] as Track[]),
-        3200,
+        2800,
         [] as Track[]
       );
       const [resRecs, stationCandidates] = await Promise.all([
@@ -1242,23 +1241,6 @@ export function App() {
             existingUpcomingTracks
           ).catch(() => [] as Track[]);
           if (ctrl.signal.aborted || reqId !== extendRequestIdRef.current) return [];
-
-          // Provider radio endpoints occasionally return an empty first response
-          // while recovering from a timeout. Retry once for this seed, but keep
-          // the retry bounded so autoplay cannot spin forever.
-          if (recs.length === 0) {
-            await new Promise((resolve) => window.setTimeout(resolve, 800));
-            if (ctrl.signal.aborted || reqId !== extendRequestIdRef.current) return [];
-            recs = await fetchArtistAndRelatedMix(
-              activeTrack,
-              excludeIds,
-              excludeTitles,
-              14,
-              ctrl.signal,
-              existingUpcomingTracks
-            ).catch(() => [] as Track[]);
-            if (ctrl.signal.aborted || reqId !== extendRequestIdRef.current) return [];
-          }
 
           const latest = stateRef.current;
           const activeNowId =
@@ -1451,6 +1433,13 @@ export function App() {
         track.audioUrl?.startsWith('data:') ||
         Boolean(track.cachedOffline);
       setIsBuffering(!isDirectLocalOrCached);
+      if (!useCrossfade) {
+        dspPipeline.pause();
+        if (usingHiddenYtRef.current) {
+          hiddenYtRef.current?.stop();
+          usingHiddenYtRef.current = false;
+        }
+      }
 
       recordPlaySession(track.id, 0, true);
       completionProgressRef.current = {
@@ -1488,23 +1477,10 @@ export function App() {
 
       if (!resolvedUrl) {
         if (isStale()) return;
-        const [altRes, altStreamRes] = await Promise.allSettled([
-          withTimeout(resolveAlternateTrackSource(track, controller.signal), 2200, null),
-          withTimeout(resolveAlternateTrackStream(track, controller.signal), 2200, null),
-        ]);
+        const alt = await withTimeout(resolveAlternateTrackSource(track, controller.signal), 2500, null);
         if (isStale()) return;
 
-        const alt = (
-          altRes.status === 'fulfilled' ? altRes.value : null
-        ) as {
-          audioUrl?: string;
-          ytVideoId?: string;
-          coverUrl?: string;
-          album?: string;
-        } | null;
-        const altStream = altStreamRes.status === 'fulfilled' ? altStreamRes.value : null;
-
-        const candidateUrl = alt?.audioUrl || altStream || '';
+        const candidateUrl = alt?.audioUrl || '';
         if (isValidMediaUrl(candidateUrl)) {
           resolvedUrl = candidateUrl.trim();
           const updatedTrack = sanitizeTrack({
@@ -1518,7 +1494,7 @@ export function App() {
           stateRef.current.tracksById[track.id] = updatedTrack;
         } else if (alt?.ytVideoId || track.ytVideoId) {
           const vid = alt?.ytVideoId || track.ytVideoId!;
-          setIsBuffering(false);
+          setIsBuffering(true);
           dspPipeline.stopAll();
           usingHiddenYtRef.current = true;
           const updatedTrack = sanitizeTrack({
@@ -1558,7 +1534,6 @@ export function App() {
           await dspPipeline.loadAndPlay(resolvedUrl, true, controller.signal);
         }
         if (isStale()) return;
-        setIsBuffering(false);
         if (seekAfterLoad !== undefined && seekAfterLoad > 0) {
           dspPipeline.seek(seekAfterLoad);
           setCurrentTime(seekAfterLoad);
@@ -1566,7 +1541,7 @@ export function App() {
       } catch {
         if (isStale()) return;
         if (track.ytVideoId) {
-          setIsBuffering(false);
+          setIsBuffering(true);
           dspPipeline.stopAll();
           usingHiddenYtRef.current = true;
           hiddenYtRef.current?.setVolume(cfg.volume, cfg.muted);
@@ -1609,31 +1584,46 @@ export function App() {
     const timers: number[] = [];
 
     candidateIndices.forEach((idx, order) => {
-      const upcoming = tracksById[queueIds[idx]];
-      if (!upcoming) return;
-      const delayMs = order === 0 ? 120 : 600;
+      const upcoming = stateRef.current.tracksById[queueIds[idx]];
+      if (!upcoming || upcoming.isBuiltIn || upcoming.cachedOffline) return;
+      const delayMs = order === 0 ? 120 : 650;
       const timer = window.setTimeout(() => {
         if (controller.signal.aborted) return;
-        if (!upcoming.audioUrl && upcoming.ytVideoId) {
-          void prefetchTrackStream(upcoming, controller.signal).then((url) => {
+        const latestUpcoming = stateRef.current.tracksById[upcoming.id] ?? upcoming;
+        if (!latestUpcoming.audioUrl && latestUpcoming.ytVideoId) {
+          void prefetchTrackStream(latestUpcoming, controller.signal).then((url) => {
             if (controller.signal.aborted || !isValidMediaUrl(url ?? undefined)) return;
+            const patched = sanitizeTrack({ ...latestUpcoming, audioUrl: url! });
+            stateRef.current.tracksById[latestUpcoming.id] = patched;
             setOnlineTracksMap((prev) => {
-              const existing = prev[upcoming.id] ?? upcoming;
-              if (existing.audioUrl === url) return prev;
-              return { ...prev, [upcoming.id]: sanitizeTrack({ ...existing, audioUrl: url! }) };
+              if (prev[latestUpcoming.id]?.audioUrl === patched.audioUrl) return prev;
+              return { ...prev, [latestUpcoming.id]: patched };
             });
           });
+        } else if (!latestUpcoming.audioUrl && !latestUpcoming.ytVideoId) {
+          void resolveAlternateTrackSource(latestUpcoming, controller.signal).then((alt) => {
+            if (controller.signal.aborted || !alt || (!alt.audioUrl && !alt.ytVideoId)) return;
+            const patched = sanitizeTrack({
+              ...latestUpcoming,
+              audioUrl: isValidMediaUrl(alt.audioUrl) ? alt.audioUrl!.trim() : latestUpcoming.audioUrl,
+              ytVideoId: alt.ytVideoId ?? latestUpcoming.ytVideoId,
+              coverUrl: alt.coverUrl || latestUpcoming.coverUrl,
+              album: alt.album || latestUpcoming.album,
+            });
+            stateRef.current.tracksById[latestUpcoming.id] = patched;
+            setOnlineTracksMap((prev) => ({ ...prev, [latestUpcoming.id]: patched }));
+          });
         } else if (
-          upcoming.audioUrl &&
-          upcoming.audioUrl.startsWith('http') &&
-          !warmedAudioUrlsRef.current.has(upcoming.audioUrl)
+          latestUpcoming.audioUrl &&
+          latestUpcoming.audioUrl.startsWith('http') &&
+          !warmedAudioUrlsRef.current.has(latestUpcoming.audioUrl)
         ) {
-          warmedAudioUrlsRef.current.add(upcoming.audioUrl);
+          warmedAudioUrlsRef.current.add(latestUpcoming.audioUrl);
           if (warmedAudioUrlsRef.current.size > 40) {
             const first = warmedAudioUrlsRef.current.values().next().value;
             if (first) warmedAudioUrlsRef.current.delete(first);
           }
-          void fetch(upcoming.audioUrl, {
+          void fetch(latestUpcoming.audioUrl, {
             method: 'GET',
             headers: { Range: 'bytes=0-131072' },
             signal: controller.signal,
@@ -1647,7 +1637,7 @@ export function App() {
       timers.forEach((t) => window.clearTimeout(t));
       controller.abort();
     };
-  }, [currentIndex, queueIds, settings.repeatMode, tracksById]);
+  }, [currentIndex, queueIds, settings.repeatMode]);
 
   const advanceNext = useCallback(
     (useCrossfade = false, isManualSkip = false) => {
@@ -2099,11 +2089,12 @@ export function App() {
         const nextQ = [track.id];
         stateRef.current.queueIds = nextQ;
         setQueueIds(nextQ);
+        lastAutoplayRefreshedIdRef.current = track.id;
+        lastAutoRefillStateRef.current = { trackId: track.id, remainingAtAttempt: 0 };
         void playAtQueueIndex(0, false);
-        window.setTimeout(
-          () => void extendSmartQueueForTrack(track, smartShuffleEnabled || autoplaySimilar, false),
-          150
-        );
+        if (smartShuffleEnabled || autoplaySimilar) {
+          void extendSmartQueueForTrack(track, smartShuffleEnabled || autoplaySimilar, true);
+        }
         return;
       }
 
@@ -2221,8 +2212,14 @@ export function App() {
     ]
   );
 
+  const currentTrackId = currentTrack?.id ?? null;
+  const currentTrackIsBuiltIn = Boolean(currentTrack?.isBuiltIn);
+  const currentTrackIsSmartPick = Boolean(currentTrack?.isSmartPick);
+
   useEffect(() => {
-    if (!currentTrack || currentTrack.isBuiltIn) return;
+    if (!currentTrackId || currentTrackIsBuiltIn) return;
+    const activeSeed = stateRef.current.tracksById[currentTrackId];
+    if (!activeSeed) return;
     if (playlistModeRef.current) return;
 
     // Revalidate persisted/previously generated Smart Picks against the song now
@@ -2233,7 +2230,7 @@ export function App() {
     const liveTail = liveQueue.slice(liveIndex + 1);
     const cleanTail = liveTail.filter((id) => {
       const candidate = stateRef.current.tracksById[id];
-      return !candidate?.isSmartPick || isMusicallyCoherent(currentTrack, candidate, true);
+      return !candidate?.isSmartPick || isMusicallyCoherent(activeSeed, candidate, true);
     });
     if (cleanTail.length !== liveTail.length) {
       const cleanedQueue = [...liveHead, ...cleanTail];
@@ -2241,14 +2238,14 @@ export function App() {
       setQueueIds(cleanedQueue);
     }
 
-    if (!currentTrack.isSmartPick || !sessionAnchorTrackRef.current) {
-      sessionAnchorTrackRef.current = currentTrack;
+    if (!currentTrackIsSmartPick || !sessionAnchorTrackRef.current) {
+      sessionAnchorTrackRef.current = activeSeed;
     }
 
     const shouldRefill = settings.autoplaySimilar || settings.smartShuffleEnabled;
     if (!shouldRefill) return;
 
-    const trackChanged = lastAutoplayRefreshedIdRef.current !== currentTrack.id;
+    const trackChanged = lastAutoplayRefreshedIdRef.current !== currentTrackId;
     const remainingUpcoming = Math.max(0, queueIds.length - 1 - currentIndex);
     if (!trackChanged && remainingUpcoming > 3) return;
 
@@ -2258,7 +2255,7 @@ export function App() {
     if (
       !trackChanged &&
       lastAttempt &&
-      lastAttempt.trackId === currentTrack.id &&
+      lastAttempt.trackId === currentTrackId &&
       remainingUpcoming >= lastAttempt.remainingAtAttempt
     ) {
       return;
@@ -2266,24 +2263,27 @@ export function App() {
 
     // Rebuild only for a song the user picked. While auto-picks play, keep the queue and
     // just top it up, otherwise the vibe drifts a little further with every song.
-    const rebuild = trackChanged && !currentTrack.isSmartPick;
+    const rebuild = trackChanged && !currentTrackIsSmartPick;
     if (!rebuild && remainingUpcoming > 3) {
-      lastAutoplayRefreshedIdRef.current = currentTrack.id;
+      lastAutoplayRefreshedIdRef.current = currentTrackId;
       return;
     }
 
     const timer = window.setTimeout(() => {
-      lastAutoplayRefreshedIdRef.current = currentTrack.id;
+      const latestSeed = stateRef.current.tracksById[currentTrackId] ?? activeSeed;
+      lastAutoplayRefreshedIdRef.current = currentTrackId;
       lastAutoRefillStateRef.current = {
-        trackId: currentTrack.id,
+        trackId: currentTrackId,
         remainingAtAttempt: remainingUpcoming,
       };
-      void extendSmartQueueForTrack(currentTrack, settings.smartShuffleEnabled, rebuild);
-    }, trackChanged ? 280 : 450);
+      void extendSmartQueueForTrack(latestSeed, settings.smartShuffleEnabled, rebuild);
+    }, trackChanged ? 120 : 350);
     return () => window.clearTimeout(timer);
   }, [
     currentIndex,
-    currentTrack,
+    currentTrackId,
+    currentTrackIsBuiltIn,
+    currentTrackIsSmartPick,
     extendSmartQueueForTrack,
     queueIds.length,
     settings.autoplaySimilar,

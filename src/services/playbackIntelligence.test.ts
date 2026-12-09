@@ -1304,3 +1304,53 @@ test('keeps English trap seed free of Hindi/Punjabi tracks even with matching Re
   });
   assert.ok(!topUp.some((t) => t.artist.toLowerCase().includes('kalam')), 'Top-up must respect already-queued Kalam Ink count');
 });
+
+test('Apple/YouTube Radio Hip-Hop tracks without ReccoBeats populate queue for Kanye West "True Love" while still rejecting Unknown/Hindi clashes', () => {
+  const trueLoveSeed = track('apple-song-true-love', 'Kanye West', {
+    title: 'True Love',
+    album: 'True Love',
+    genre: 'Hip-Hop/Rap',
+    genres: ['Hip-Hop/Rap'],
+    language: '',
+    sourceLabel: 'Official Global Catalog',
+  });
+
+  const appleMoon = track('apple-song-moon', 'Don Toliver', {
+    title: 'Moon',
+    genre: 'Hip-Hop/Rap',
+    genres: ['Hip-Hop/Rap', 'Pop'],
+    language: '',
+    sourceLabel: 'Official Global Catalog',
+  });
+
+  const ytPraiseGod = track('yt-praise-god', 'Baby Keem', {
+    title: 'Praise God',
+    album: 'Global Music Catalog',
+    genre: 'Worldwide',
+    genres: [],
+    language: '',
+    recommendationOrigin: 'yt_radio',
+  });
+
+  const hindiLeak = track('yt-hindi-leak', 'Kalam Ink', {
+    title: 'Alvida',
+    album: 'Global Music Catalog',
+    genre: 'Worldwide',
+    genres: [],
+    language: '',
+    recommendationOrigin: 'yt_radio',
+  });
+
+  const ranked = rankUniversalRecommendations({
+    anchorTrack: trueLoveSeed,
+    currentTrack: trueLoveSeed,
+    candidatePool: [appleMoon, ytPraiseGod, hindiLeak],
+    strictRelevance: true,
+    limit: 8,
+  });
+
+  const ids = ranked.map((t) => t.id);
+  assert.ok(ids.includes(appleMoon.id), 'Apple Music Hip-Hop/Rap track should qualify without ReccoBeats');
+  assert.ok(ids.includes(ytPraiseGod.id), 'YouTube Radio Western track should qualify without ReccoBeats');
+  assert.ok(!ids.includes(hindiLeak.id), 'Hindi track must remain rejected for Kanye West True Love');
+});

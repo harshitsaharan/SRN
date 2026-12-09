@@ -627,8 +627,13 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 background: `linear-gradient(to right, #ffffff ${progressPct}%, rgba(255,255,255,0.22) ${progressPct}%)`,
               }}
             />
-            <div className="flex justify-between text-[11px] font-mono text-white/55">
+            <div className="flex justify-between items-center text-[11px] font-mono text-white/55">
               <span>{formatTime(currentTime)}</span>
+              {isBuffering && (
+                <span className="inline-flex items-center gap-1.5 font-sans text-[10px] font-semibold tracking-wide text-white/80 animate-pulse">
+                  Loading audio...
+                </span>
+              )}
               <span>-{formatTime(remaining)}</span>
             </div>
           </div>
