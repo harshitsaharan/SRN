@@ -350,8 +350,10 @@ export function deriveEraFromYear(year?: number | null): string | null {
   return `${decade}s`;
 }
 
-const MIP_WESTERN_ENGLISH_ARTIST_RX =
-  /\b(kanye\s*west|xxxtentacion|travis\s*scott|drake|eminem|kendrick\s*lamar|j\.?\s*cole|lil\s+(?:peep|wayne|uzi|baby|durk|yachty)|juice\s*wrld|post\s*malone|playboi\s*carti|future|metro\s*boomin|21\s*savage|snoop\s*dogg|2pac|tupac|notorious\s*b\.?i\.?g|nicki\s*minaj|cardi\s*b|tyler,?\s*the\s*creator|frank\s*ocean|a\$ap\s*rocky|asap\s*rocky|taylor\s*swift|the\s*weeknd|justin\s*bieber|ariana\s*grande|billie\s*eilish|dua\s*lipa|ed\s*sheeran|coldplay|imagine\s*dragons|bruno\s*mars|sza|doja\s*cat|olivia\s*rodrigo|daft\s*punk|tame\s*impala|mgmt|disclosure|kaytranada|foster\s*the\s*people|eazy-?e|dr\.?\s*dre|warren\s*g|50\s*cent|pop\s*smoke|kid\s*cudi|mac\s*miller|migos|offset|quavo|young\s*thug|gunna|rod\s*wave|polo\s*g|nba\s*youngboy)\b/i;
+export const WESTERN_ENGLISH_ARTIST_RX =
+  /\b(kanye\s*west|ye\b|xxxtentacion|travis\s*scott|trippie\s*redd|lyrical\s*lemonade|jasiah|drake|eminem|kendrick\s*lamar|j\.?\s*cole|lil\s+(?:peep|wayne|uzi|baby|durk|yachty|tecca|nas\s*x)|juice\s*wrld|post\s*malone|playboi\s*carti|future|metro\s*boomin|21\s*savage|snoop\s*dogg|2pac|tupac|notorious\s*b\.?i\.?g|nicki\s*minaj|cardi\s*b|tyler,?\s*the\s*creator|frank\s*ocean|a\$ap\s*rocky|asap\s*rocky|taylor\s*swift|the\s*weeknd|justin\s*bieber|ariana\s*grande|billie\s*eilish|dua\s*lipa|ed\s*sheeran|coldplay|imagine\s*dragons|bruno\s*mars|sza|doja\s*cat|olivia\s*rodrigo|sabrina\s*carpenter|chappell\s*roan|charli\s*xcx|daft\s*punk|tame\s*impala|mgmt|disclosure|kaytranada|foster\s*the\s*people|eazy-?e|dr\.?\s*dre|warren\s*g|50\s*cent|pop\s*smoke|kid\s*cudi|mac\s*miller|childish\s*gambino|migos|offset|quavo|young\s*thug|gunna|rod\s*wave|polo\s*g|nba\s*youngboy|ski\s*mask|yeat|ken\s*carson|destroy\s*lonely|kid\s*laroi|iann\s*dior|denzel\s*curry|jack\s*harlow|central\s*cee|linkin\s*park|radiohead|nirvana|arctic\s*monkeys|chase\s+atlantic|don\s*toliver|baby\s*keem|070\s*shake|ty\s*dolla|pusha\s*t|joji|the\s*neighbourhood|cigarettes\s*after\s*sex|hanumankind)\b/i;
+
+const MIP_WESTERN_ENGLISH_ARTIST_RX = WESTERN_ENGLISH_ARTIST_RX;
 
 const MIP_WESTERN_SUBGENRE_RX =
   /\b(west\s*coast\s*hip[\s-]?hop|east\s*coast\s*hip[\s-]?hop|gangsta\s*rap|g[\s-]?funk|country|bluegrass|americana|grunge|heavy\s*metal|synth[\s-]?pop)\b/i;
@@ -430,13 +432,25 @@ export function buildSongProfile(
 
   // Fallback to artist-level knowledge ONLY when track-level genre/subgenre info is missing
   if (detectedGenres.size === 0 && detectedSubgenres.size === 0 && artistKnowledge) {
-    for (const g of artistKnowledge.genres) detectedGenres.add(g);
-    for (const s of artistKnowledge.subgenres) detectedSubgenres.add(s);
-    if (artistKnowledge.regionalScene && !regionalSceneVal) {
+    for (const g of artistKnowledge.genres) {
+      if (stripPoisonedIndic && MIP_INDIC_RX.test(g)) continue;
+      detectedGenres.add(g);
+    }
+    for (const sg of artistKnowledge.subgenres) {
+      if (stripPoisonedIndic && MIP_INDIC_RX.test(sg)) continue;
+      detectedSubgenres.add(sg);
+    }
+    if (
+      artistKnowledge.regionalScene &&
+      !regionalSceneVal &&
+      !(stripPoisonedIndic && /^(?:south_asian|punjabi_scene)$/i.test(artistKnowledge.regionalScene))
+    ) {
       regionalSceneVal = artistKnowledge.regionalScene;
     }
-    genreSource = 'inferred';
-    genreConfidence = Math.min(0.55, Math.max(0.35, artistKnowledge.confidence * 0.7));
+    if (detectedGenres.size > 0 || detectedSubgenres.size > 0) {
+      genreSource = 'inferred';
+      genreConfidence = Math.min(0.55, Math.max(0.35, artistKnowledge.confidence * 0.7));
+    }
   }
 
   // Real ReccoBeats / track audio features (never fabricated)
