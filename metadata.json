@@ -1,0 +1,6 @@
+{
+  "name": "SRN - Web Audio Player",
+  "description": "Modern Liquid Glass & Frosted Glass music player for Web featuring 320kbps streaming, synced lyrics, 10-band EQ, Spatial Atmos Wide Mode, and Automix.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

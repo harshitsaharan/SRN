@@ -1,0 +1,38 @@
+{
+  "id": "/",
+  "name": "SRN - Web Audio Player",
+  "short_name": "SRN",
+  "description": "SRN - Web Audio Player with 320kbps streaming, Liquid Glass UI, 10-band DSP EQ, Sing Karaoke, Automix V2, and Synced Lyrics.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0b0b10",
+  "theme_color": "#ff375f",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/srn-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
