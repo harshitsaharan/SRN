@@ -1179,7 +1179,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                       </button>
                     ) : (
                       <>
-                        {onDownloadTrack && track.audioUrl && (
+                        {onDownloadTrack && (track.audioUrl || track.ytVideoId || !track.isBuiltIn) && (
                           <button
                             onClick={() => onDownloadTrack(track)}
                             className="p-2 rounded-xl opacity-65 hover:opacity-100 hover:bg-white/10"

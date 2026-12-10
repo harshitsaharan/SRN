@@ -443,6 +443,7 @@ export function App() {
   const lastStatsFlushRef = useRef<number>(Date.now());
   const playbackAbortRef = useRef<AbortController | null>(null);
   const playbackSeqRef = useRef<number>(0);
+  const errorRecoveryForKeyRef = useRef<string | null>(null);
 
   const persistCurrentPlaybackState = useCallback((explicitTime?: number) => {
     const {
@@ -609,7 +610,10 @@ export function App() {
           restoredIdx = Math.max(0, Math.min(validQueue.length - 1, restoredIdx));
           const restoredTrack = fullMap[validQueue[restoredIdx]];
           const resumeSec =
-            restoredTrack && savedPlayback.currentTime > 0 && savedPlayback.currentTime < restoredTrack.duration - 1
+            restoredTrack &&
+            restoredTrack.duration > 0 &&
+            savedPlayback.currentTime > 0 &&
+            savedPlayback.currentTime < Math.max(0, restoredTrack.duration - 1)
               ? savedPlayback.currentTime
               : 0;
 
@@ -1065,6 +1069,10 @@ export function App() {
               if (existing.audioUrl === url) return prev;
               return { ...prev, [upcoming.id]: { ...existing, audioUrl: url } };
             });
+            const refTrack = stateRef.current.tracksById[upcoming.id] ?? upcoming;
+            if (refTrack.audioUrl !== url) {
+              stateRef.current.tracksById[upcoming.id] = { ...refTrack, audioUrl: url };
+            }
           });
         } else if (
           upcoming.audioUrl &&
@@ -1470,6 +1478,105 @@ export function App() {
     [advanceNext, persistCurrentPlaybackState]
   );
 
+  const handlePlaybackFailureRecovery = useCallback(
+    async (source: 'dsp' | 'yt', errMsg?: string) => {
+      const seqAtError = playbackSeqRef.current;
+      const { queueIds: q, currentIndex: idx, tracksById: map, settings: cfg } = stateRef.current;
+      const track = idx >= 0 && q[idx] ? map[q[idx]] : undefined;
+      const isStale = () =>
+        playbackSeqRef.current !== seqAtError ||
+        stateRef.current.currentIndex !== idx ||
+        stateRef.current.queueIds[idx] !== track?.id;
+
+      const attemptKey = `${seqAtError}:${idx}:${track?.id ?? ''}`;
+      if (track && !track.isBuiltIn && errorRecoveryForKeyRef.current !== attemptKey) {
+        errorRecoveryForKeyRef.current = attemptKey;
+        const resumeAt = stateRef.current.currentTime > 1 ? stateRef.current.currentTime : undefined;
+        const controller = new AbortController();
+        playbackAbortRef.current = controller;
+
+        if (source === 'dsp') {
+          const altUrl = await resolveAlternateTrackStream(track, controller.signal).catch(() => null);
+          if (isStale()) return;
+          if (altUrl && altUrl !== track.audioUrl) {
+            try {
+              const updatedTrack = { ...track, audioUrl: altUrl };
+              setOnlineTracksMap((prev) => ({ ...prev, [track.id]: updatedTrack }));
+              stateRef.current.tracksById[track.id] = updatedTrack;
+              await dspPipeline.loadAndPlay(altUrl, true, controller.signal);
+              if (isStale()) return;
+              setIsBuffering(false);
+              setIsPlaying(true);
+              if (resumeAt !== undefined) dspPipeline.seek(resumeAt);
+              return;
+            } catch {
+              if (isStale()) return;
+            }
+          }
+          if (track.ytVideoId) {
+            setIsBuffering(false);
+            dspPipeline.stopAll();
+            usingHiddenYtRef.current = true;
+            hiddenYtRef.current?.setVolume(cfg.volume, cfg.muted);
+            hiddenYtRef.current?.setPlaybackRate(cfg.playbackRate);
+            hiddenYtRef.current?.loadVideo(track.ytVideoId, resumeAt ?? 0);
+            return;
+          }
+        }
+
+        const recovered = await resolveAlternateTrackSource(track, controller.signal).catch(() => null);
+        if (isStale()) return;
+        if (recovered?.audioUrl) {
+          try {
+            const updatedTrack = {
+              ...track,
+              audioUrl: recovered.audioUrl,
+              ytVideoId: recovered.ytVideoId ?? track.ytVideoId,
+            };
+            setOnlineTracksMap((prev) => ({ ...prev, [track.id]: updatedTrack }));
+            stateRef.current.tracksById[track.id] = updatedTrack;
+            usingHiddenYtRef.current = false;
+            hiddenYtRef.current?.stop();
+            await dspPipeline.loadAndPlay(recovered.audioUrl, true, controller.signal);
+            if (isStale()) return;
+            setIsBuffering(false);
+            setIsPlaying(true);
+            if (resumeAt !== undefined) dspPipeline.seek(resumeAt);
+            return;
+          } catch {
+            if (isStale()) return;
+          }
+        } else if (source === 'dsp' && recovered?.ytVideoId) {
+          setIsBuffering(false);
+          dspPipeline.stopAll();
+          usingHiddenYtRef.current = true;
+          const updatedTrack = { ...track, ytVideoId: recovered.ytVideoId };
+          setOnlineTracksMap((prev) => ({ ...prev, [track.id]: updatedTrack }));
+          stateRef.current.tracksById[track.id] = updatedTrack;
+          hiddenYtRef.current?.setVolume(cfg.volume, cfg.muted);
+          hiddenYtRef.current?.setPlaybackRate(cfg.playbackRate);
+          hiddenYtRef.current?.loadVideo(recovered.ytVideoId, resumeAt ?? 0);
+          return;
+        }
+      }
+
+      if (isStale()) return;
+      setIsBuffering(false);
+      if (errMsg) showToast(errMsg);
+      if (idx >= 0 && idx + 1 < q.length) {
+        void playAtQueueIndex(idx + 1, false, undefined, 1);
+      } else if (
+        cfg.repeatMode !== 'one' &&
+        (stateRef.current.flowActive || cfg.autoplaySimilar || (cfg.repeatMode === 'all' && q.length > 1))
+      ) {
+        advanceNext(false, false);
+      } else {
+        setIsPlaying(false);
+      }
+    },
+    [advanceNext, playAtQueueIndex, showToast]
+  );
+
   // Bind DSP pipeline callbacks once
   useEffect(() => {
     dspPipeline.setCallbacks({
@@ -1485,16 +1592,10 @@ export function App() {
       },
       onError: (err) => {
         setIsBuffering(false);
-        showToast(err);
-        const { queueIds: q, currentIndex: idx } = stateRef.current;
-        if (idx >= 0 && idx + 1 < q.length) {
-          void playAtQueueIndex(idx + 1, false, undefined, 1);
-        } else {
-          setIsPlaying(false);
-        }
+        void handlePlaybackFailureRecovery('dsp', err);
       },
     });
-  }, [advanceNext, handleEngineTimeUpdate, playAtQueueIndex, recordPlaySession, showToast]);
+  }, [advanceNext, handleEngineTimeUpdate, handlePlaybackFailureRecovery]);
 
   const handleTogglePlay = useCallback(async () => {
     if (!currentTrack) {
@@ -2105,20 +2206,54 @@ export function App() {
       const curQ = stateRef.current.queueIds;
       const isCurrent = curIdx >= 0 && curQ[curIdx] === trackId;
       const removedBefore = curQ.filter((id, i) => id === trackId && i < curIdx).length;
-      const nextQueue = curQ.filter((id, i) => id !== trackId || i === curIdx);
-      const nextIdx = curIdx >= 0 ? Math.max(0, curIdx - removedBefore) : curIdx;
-      stateRef.current.queueIds = nextQueue;
-      if (removedBefore > 0) {
-        stateRef.current.currentIndex = nextIdx;
-        setCurrentIndex(nextIdx);
+      const filteredQueue = curQ.filter((id) => id !== trackId);
+      const nextIdx =
+        curIdx >= 0
+          ? isCurrent
+            ? curIdx - removedBefore
+            : Math.min(Math.max(0, filteredQueue.length - 1), Math.max(0, curIdx - removedBefore))
+          : curIdx;
+
+      stateRef.current.queueIds = filteredQueue;
+      setQueueIds(filteredQueue);
+      if (!isCurrent && removedBefore > 0 && nextIdx !== curIdx) {
+        const safeIdx = filteredQueue.length === 0 ? -1 : nextIdx;
+        stateRef.current.currentIndex = safeIdx;
+        setCurrentIndex(safeIdx);
       }
-      setQueueIds(nextQueue);
       showToast('Track banned & down-ranked in Flow');
+
       if (isCurrent) {
-        advanceNext(false, true);
+        if (nextIdx >= 0 && nextIdx < filteredQueue.length) {
+          void playAtQueueIndex(nextIdx, false);
+        } else if (stateRef.current.flowActive) {
+          const fresh = buildFlowRanking([trackId]);
+          if (fresh.length > 0) {
+            const expanded = [...filteredQueue, ...fresh];
+            stateRef.current.queueIds = expanded;
+            setQueueIds(expanded);
+            void playAtQueueIndex(filteredQueue.length, false);
+          } else {
+            dspPipeline.stopAll();
+            hiddenYtRef.current?.stop();
+            usingHiddenYtRef.current = false;
+            setIsPlaying(false);
+            stateRef.current.currentIndex = -1;
+            setCurrentIndex(-1);
+          }
+        } else if (filteredQueue.length > 0 && stateRef.current.settings.repeatMode === 'all') {
+          void playAtQueueIndex(0, false);
+        } else {
+          dspPipeline.stopAll();
+          hiddenYtRef.current?.stop();
+          usingHiddenYtRef.current = false;
+          setIsPlaying(false);
+          stateRef.current.currentIndex = -1;
+          setCurrentIndex(-1);
+        }
       }
     },
-    [advanceNext, showToast]
+    [buildFlowRanking, playAtQueueIndex, showToast]
   );
 
   const handleUnbanAll = useCallback(() => {
@@ -2300,8 +2435,10 @@ export function App() {
               const raw = lrcMap.get(key) ?? fallbackRaw;
               if (raw && (lrcMap.has(key) || t.id === currentTrack?.id)) {
                 matched++;
+                const updated = { ...t, rawLrc: raw, lyrics: parseLrc(raw) };
+                stateRef.current.tracksById[t.id] = updated;
                 void updateStoredTrackMeta(t.id, { rawLrc: raw }).catch(() => {});
-                return { ...t, rawLrc: raw, lyrics: parseLrc(raw) };
+                return updated;
               }
               return t;
             })
@@ -2407,15 +2544,13 @@ export function App() {
 
   const handleDeleteImportedTrack = useCallback(
     (trackId: string) => {
-      setTracks((prev) => {
-        const doomed = prev.find((t) => t.id === trackId);
-        if (doomed?.audioUrl?.startsWith('blob:') && doomed.id !== currentTrack?.id) {
-          try {
-            URL.revokeObjectURL(doomed.audioUrl);
-          } catch {}
-        }
-        return prev.filter((t) => t.id !== trackId);
-      });
+      const doomedTrack =
+        stateRef.current.tracks.find((t) => t.id === trackId) ?? stateRef.current.tracksById[trackId];
+      const doomedBlobUrl = doomedTrack?.audioUrl?.startsWith('blob:') ? doomedTrack.audioUrl : null;
+      setTracks((prev) => prev.filter((t) => t.id !== trackId));
+      const { [trackId]: _removed, ...restMap } = stateRef.current.tracksById;
+      stateRef.current.tracksById = restMap;
+
       const curIdx = stateRef.current.currentIndex;
       const curQ = stateRef.current.queueIds;
       const removedBefore = curQ.filter((id, i) => id === trackId && i < curIdx).length;
@@ -2435,15 +2570,23 @@ export function App() {
         if (nextQueue.length > 0 && nextIdx >= 0) {
           void playAtQueueIndex(nextIdx, false);
         } else {
-          dspPipeline.pause();
+          dspPipeline.stopAll();
           hiddenYtRef.current?.stop();
+          usingHiddenYtRef.current = false;
           setIsPlaying(false);
         }
+      }
+      if (doomedBlobUrl) {
+        window.setTimeout(() => {
+          try {
+            URL.revokeObjectURL(doomedBlobUrl);
+          } catch {}
+        }, wasCurrent ? 1500 : 0);
       }
       void deleteStoredTrack(trackId).catch(() => {});
       showToast('Removed track from IndexedDB');
     },
-    [currentTrack?.id, playAtQueueIndex, showToast]
+    [playAtQueueIndex, showToast]
   );
 
   // Playlists CRUD
@@ -2946,20 +3089,18 @@ export function App() {
 
   const handleRemoveOfflineTrack = useCallback(
     (trackId: string) => {
-      setTracks((prev) => {
-        const doomed = prev.find((t) => t.id === trackId);
-        if (doomed?.audioUrl?.startsWith('blob:') && doomed.id !== currentTrack?.id) {
-          try {
-            URL.revokeObjectURL(doomed.audioUrl);
-          } catch {}
-        }
-        return prev.filter((t) => t.id !== trackId);
-      });
+      const doomed = stateRef.current.tracks.find((t) => t.id === trackId);
+      const doomedBlobUrl = doomed?.audioUrl?.startsWith('blob:') ? doomed.audioUrl : null;
+      setTracks((prev) => prev.filter((t) => t.id !== trackId));
       void deleteStoredTrack(trackId).catch(() => {});
-      if (!onlineTracksMap[trackId]) {
+      const onlineBackup = onlineTracksMap[trackId];
+      if (!onlineBackup) {
+        const { [trackId]: _removed, ...restMap } = stateRef.current.tracksById;
+        stateRef.current.tracksById = restMap;
         const curIdx = stateRef.current.currentIndex;
         const curQ = stateRef.current.queueIds;
         const removedBefore = curQ.filter((id, i) => id === trackId && i < curIdx).length;
+        const wasCurrent = curIdx >= 0 && curQ[curIdx] === trackId;
         const nextQueue = curQ.filter((id) => id !== trackId);
         const nextIdx =
           nextQueue.length === 0
@@ -2971,17 +3112,39 @@ export function App() {
         stateRef.current.currentIndex = nextIdx;
         setQueueIds(nextQueue);
         if (nextIdx !== curIdx) setCurrentIndex(nextIdx);
+        if (wasCurrent) {
+          if (nextQueue.length > 0 && nextIdx >= 0) {
+            void playAtQueueIndex(nextIdx, false);
+          } else {
+            dspPipeline.stopAll();
+            hiddenYtRef.current?.stop();
+            usingHiddenYtRef.current = false;
+            setIsPlaying(false);
+          }
+        }
+        if (doomedBlobUrl) {
+          window.setTimeout(() => {
+            try {
+              URL.revokeObjectURL(doomedBlobUrl);
+            } catch {}
+          }, wasCurrent ? 1500 : 0);
+        }
       } else {
-        const onlineVersion = { ...onlineTracksMap[trackId], cachedOffline: false };
+        const onlineVersion = { ...onlineBackup, cachedOffline: false };
         setOnlineTracksMap((prev) => ({ ...prev, [trackId]: onlineVersion }));
         stateRef.current.tracksById = {
           ...stateRef.current.tracksById,
           [trackId]: onlineVersion,
         };
+        if (doomedBlobUrl && trackId !== currentTrack?.id) {
+          try {
+            URL.revokeObjectURL(doomedBlobUrl);
+          } catch {}
+        }
       }
       showToast('Removed offline copy from app storage');
     },
-    [currentTrack?.id, onlineTracksMap, showToast]
+    [currentTrack?.id, onlineTracksMap, playAtQueueIndex, showToast]
   );
 
   const handleSaveListOffline = useCallback(
@@ -3038,16 +3201,17 @@ export function App() {
     try {
       const removedIds = await clearOfflineCachedTracks();
       const removedSet = new Set(removedIds);
-      setTracks((prev) => {
-        for (const t of prev) {
-          if (removedSet.has(t.id) && t.audioUrl?.startsWith('blob:') && t.id !== currentTrack?.id) {
-            try {
-              URL.revokeObjectURL(t.audioUrl);
-            } catch {}
+      const orphanRemovedSet = new Set(removedIds.filter((id) => !onlineTracksMap[id]));
+      const blobUrlsToRevoke: { url: string; delayed: boolean }[] = [];
+      for (const t of stateRef.current.tracks) {
+        if (removedSet.has(t.id) && t.audioUrl?.startsWith('blob:')) {
+          const isPlayingNow = t.id === currentTrack?.id;
+          if (!isPlayingNow || orphanRemovedSet.has(t.id)) {
+            blobUrlsToRevoke.push({ url: t.audioUrl, delayed: isPlayingNow });
           }
         }
-        return prev.filter((t) => !removedSet.has(t.id));
-      });
+      }
+      setTracks((prev) => prev.filter((t) => !removedSet.has(t.id)));
       setOnlineTracksMap((prev) => {
         let changed = false;
         const next = { ...prev };
@@ -3059,6 +3223,54 @@ export function App() {
         }
         return changed ? next : prev;
       });
+      const nextTracksById = { ...stateRef.current.tracksById };
+      for (const id of removedIds) {
+        if (onlineTracksMap[id]) {
+          nextTracksById[id] = { ...onlineTracksMap[id], cachedOffline: false };
+        } else {
+          delete nextTracksById[id];
+        }
+      }
+      stateRef.current.tracksById = nextTracksById;
+
+      if (orphanRemovedSet.size > 0) {
+        const curIdx = stateRef.current.currentIndex;
+        const curQ = stateRef.current.queueIds;
+        const wasCurrent = curIdx >= 0 && orphanRemovedSet.has(curQ[curIdx]);
+        const removedBefore = curQ.filter((id, i) => i < curIdx && orphanRemovedSet.has(id)).length;
+        const nextQueue = curQ.filter((id) => !orphanRemovedSet.has(id));
+        const nextIdx =
+          nextQueue.length === 0
+            ? -1
+            : curIdx >= 0
+              ? Math.min(nextQueue.length - 1, Math.max(0, curIdx - removedBefore))
+              : curIdx;
+        if (nextQueue.length !== curQ.length) {
+          stateRef.current.queueIds = nextQueue;
+          stateRef.current.currentIndex = nextIdx;
+          setQueueIds(nextQueue);
+          if (nextIdx !== curIdx) setCurrentIndex(nextIdx);
+          if (wasCurrent) {
+            if (nextQueue.length > 0 && nextIdx >= 0) {
+              void playAtQueueIndex(nextIdx, false);
+            } else {
+              dspPipeline.stopAll();
+              hiddenYtRef.current?.stop();
+              usingHiddenYtRef.current = false;
+              setIsPlaying(false);
+            }
+          }
+        }
+      }
+
+      for (const entry of blobUrlsToRevoke) {
+        window.setTimeout(() => {
+          try {
+            URL.revokeObjectURL(entry.url);
+          } catch {}
+        }, entry.delayed ? 1500 : 0);
+      }
+
       showToast(
         removedIds.length > 0
           ? `Cleared ${removedIds.length} offline cached track${removedIds.length === 1 ? '' : 's'}`
@@ -3067,7 +3279,7 @@ export function App() {
     } catch {
       showToast('Could not clear offline cache');
     }
-  }, [currentTrack?.id, showToast]);
+  }, [currentTrack?.id, onlineTracksMap, playAtQueueIndex, showToast]);
 
   const handleDownloadUpcoming = useCallback(async () => {
     setDownloadManagerOpen(true);
@@ -3218,10 +3430,10 @@ export function App() {
     profileDashboardOpen,
     profileSetupRequired,
     queueDrawerOpen,
+    settingsOpen,
     sleepModalOpen,
     telemetryOpen,
     actionModalTrack,
-    userProfile,
   ]);
 
   // Register global Android hardware Back handler for MainActivity.java
@@ -3286,6 +3498,12 @@ export function App() {
     try {
       const resolved = await fetchRealLyricsForTrack(track, force);
       if (resolved && resolved.lyrics.length > 0) {
+        const refTrack = stateRef.current.tracksById[track.id] ?? track;
+        stateRef.current.tracksById[track.id] = {
+          ...refTrack,
+          rawLrc: resolved.rawLrc,
+          lyrics: resolved.lyrics,
+        };
         setOnlineTracksMap((prev) => {
           const existing = prev[track.id] || stateRef.current.tracksById[track.id];
           if (!existing) return prev;
@@ -3612,7 +3830,9 @@ export function App() {
       if (cancelled) return;
       resolvedMediaArtworkRef.current = artworkSrc || '';
       const dur = duration > 0 ? duration : currentTrack.duration ?? 0;
-      const pos = dspPipeline.hasActiveSource()
+      const pos = usingHiddenYtRef.current
+        ? hiddenYtRef.current?.getCurrentTime() ?? stateRef.current.currentTime
+        : dspPipeline.hasActiveSource()
         ? dspPipeline.getCurrentTime()
         : stateRef.current.currentTime;
 
@@ -3717,7 +3937,12 @@ export function App() {
     const dur = duration > 0 ? duration : currentTrack?.duration ?? 0;
     if (!currentTrack || dur <= 0 || !Number.isFinite(dur)) return;
     try {
-      const pos = Math.max(0, Math.min(dur, dspPipeline.getCurrentTime()));
+      const livePos = usingHiddenYtRef.current
+        ? hiddenYtRef.current?.getCurrentTime() ?? stateRef.current.currentTime
+        : dspPipeline.hasActiveSource()
+        ? dspPipeline.getCurrentTime()
+        : stateRef.current.currentTime;
+      const pos = Math.max(0, Math.min(dur, livePos));
       navigator.mediaSession.setPositionState({
         duration: dur,
         playbackRate: settings.playbackRate || 1,
@@ -4418,6 +4643,7 @@ export function App() {
               <SearchView
                 tracks={tracks}
                 tracksById={tracksById}
+                currentTrackId={currentTrack?.id ?? null}
                 flowStats={flowStats}
                 playlists={playlists}
                 followedArtists={followedArtists}
@@ -4487,6 +4713,7 @@ export function App() {
             <Suspense fallback={<div className="py-16 text-center text-xs text-white/50">Loading ClassiPod...</div>}>
               <ClassipodView
                 tracks={tracks}
+                tracksById={tracksById}
                 playlists={playlists}
                 favoriteIds={favoriteIds}
                 currentTrack={currentTrack}
@@ -4805,12 +5032,7 @@ export function App() {
         onError={() => {
           if (!usingHiddenYtRef.current) return;
           setIsBuffering(false);
-          const { queueIds: q, currentIndex: idx } = stateRef.current;
-          if (idx >= 0 && idx + 1 < q.length) {
-            void playAtQueueIndex(idx + 1, false, undefined, 1);
-          } else {
-            setIsPlaying(false);
-          }
+          void handlePlaybackFailureRecovery('yt');
         }}
       />
 

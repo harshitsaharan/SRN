@@ -214,51 +214,6 @@ export const AudioPipelineDrawer: React.FC<AudioPipelineDrawerProps> = ({
                 );
               })}
             </div>
-
-            {/* Sing Method (Band-Limited 150Hz–10kHz vs Original Full-Spectrum) */}
-            <div className="pt-1 space-y-1.5">
-              <div className={`text-[11px] font-medium ${mutedText}`}>
-                Sing Engine Method
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                {(
-                  [
-                    {
-                      id: 'bandLimited',
-                      label: 'Band-Limited (150Hz–10kHz)',
-                      desc: 'Preserves kick, bass & hi-hats',
-                    },
-                    {
-                      id: 'original',
-                      label: 'Original Full-Spectrum',
-                      desc: 'Classic flat L−R center cut',
-                    },
-                  ] as { id: SingMethod; label: string; desc: string }[]
-                ).map((m) => {
-                  const active = settings.singMethod === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      onClick={() => {
-                        dspPipeline.setSingMethod(m.id);
-                        onUpdateSettings({ singMethod: m.id });
-                      }}
-                      className={`rounded-xl p-2 text-left border transition ${
-                        active ? 'border-[var(--ink-primary)] bg-[var(--ink-primary)]/15' : 'opacity-75 hover:opacity-100'
-                      }`}
-                      style={
-                        !active
-                          ? { borderColor: isLight ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.12)' }
-                          : undefined
-                      }
-                    >
-                      <div className="text-[11px] font-semibold">{m.label}</div>
-                      <div className="text-[10px] opacity-75">{m.desc}</div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
           </div>
 
           {/* Sing Karaoke Mode (Mid-Side Vocal Canceller) */}

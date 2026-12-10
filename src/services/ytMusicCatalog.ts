@@ -560,11 +560,13 @@ export async function searchMatchingArtists(
         deduped.set(key, match);
       }
     }
+    const hasRealImage = (img: string) => Boolean(img) && !img.startsWith('data:image/svg+xml');
     const ranked = Array.from(deduped.values())
       .filter((match) => normalizeTitleKey(match.name) === expected)
       .sort((left, right) => {
-        if (left.imageUrl.startsWith('data:image/svg+xml') && !right.imageUrl.startsWith('data:image/svg+xml')) return 1;
-        if (!left.imageUrl.startsWith('data:image/svg+xml') && right.imageUrl.startsWith('data:image/svg+xml')) return -1;
+        const leftHasImg = hasRealImage(left.imageUrl);
+        const rightHasImg = hasRealImage(right.imageUrl);
+        if (leftHasImg !== rightHasImg) return leftHasImg ? -1 : 1;
         return right.name.length - left.name.length;
       });
     const others = Array.from(deduped.values())
@@ -575,9 +577,9 @@ export async function searchMatchingArtists(
         const leftStarts = leftName.startsWith(expected) ? 1 : 0;
         const rightStarts = rightName.startsWith(expected) ? 1 : 0;
         if (leftStarts !== rightStarts) return rightStarts - leftStarts;
-        if (left.imageUrl.startsWith('data:image/svg+xml') !== right.imageUrl.startsWith('data:image/svg+xml')) {
-          return left.imageUrl.startsWith('data:image/svg+xml') ? 1 : -1;
-        }
+        const leftHasImg = hasRealImage(left.imageUrl);
+        const rightHasImg = hasRealImage(right.imageUrl);
+        if (leftHasImg !== rightHasImg) return leftHasImg ? -1 : 1;
         return leftName.length - rightName.length;
       });
     return [...ranked.slice(0, 1), ...others].slice(0, limit);

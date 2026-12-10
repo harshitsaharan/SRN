@@ -122,7 +122,7 @@ export async function downloadSongToDevice(
     const blob = await res.blob();
     const objectUrl = URL.createObjectURL(blob);
     triggerBrowserAnchorDownload(objectUrl, fileName);
-    setTimeout(() => URL.revokeObjectURL(objectUrl), 8000);
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
     return {
       ok: true,
       message: `Downloaded "${fileName}" to your device`,

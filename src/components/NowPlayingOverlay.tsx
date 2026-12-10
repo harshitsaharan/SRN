@@ -518,7 +518,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                     )}
                   </button>
                 )}
-                {onDownloadTrack && (track.audioUrl || track.isBuiltIn) && (
+                {onDownloadTrack && (
                   <button
                     onClick={() => void handleDownloadNow()}
                     disabled={downloading}
@@ -851,7 +851,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                   </span>
                 </button>
               )}
-              {onDownloadTrack && (track.audioUrl || track.isBuiltIn) && (
+              {onDownloadTrack && (
                 <button
                   onClick={() => {
                     setMoreMenuOpen(false);

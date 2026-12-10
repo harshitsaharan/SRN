@@ -14,6 +14,7 @@ import {
 } from './queueComposer.ts';
 import { formatTime, parseLrc } from '../utils/lrcParser.ts';
 import { decryptSaavnMediaUrl } from '../utils/saavnCrypto.ts';
+import { cleanPrimaryArtist, cleanSongTitle, pickFromLrcLib } from './lyricsUtils.ts';
 
 function track(
   id: string,
@@ -449,5 +450,36 @@ test('queueComposer enforces per-channel and per-artist caps across VEVO/Topic a
   assert.ok(peepCount <= 2);
   // Stage 3 includes high behavior/exploration affinity track
   assert.ok(composed.some((t) => t.id === 'affinity-pop'));
+});
+
+test('lyricsUtils preserves words like Musical Youth while cleaning ft., Topic, and Official labels', () => {
+  assert.equal(cleanPrimaryArtist('Musical Youth'), 'Musical Youth');
+  assert.equal(cleanPrimaryArtist('Tropicaliente Music, Guest'), 'Tropicaliente');
+  assert.equal(cleanPrimaryArtist('Justin Bieber - Topic'), 'Justin Bieber');
+  assert.equal(cleanPrimaryArtist('Arijit Singh Official'), 'Arijit Singh');
+
+  assert.equal(cleanSongTitle('Peaches (ft. Daniel Caesar) [Official Video]'), 'Peaches');
+  assert.equal(cleanSongTitle('Kesariya (From "Brahmastra") (feat. Arijit)'), 'Kesariya');
+
+  const picked = pickFromLrcLib(
+    [
+      {
+        artistName: 'Wrong Artist',
+        duration: 180,
+        plainLyrics: 'Some random plain lyrics line one\nSome random plain lyrics line two',
+      },
+      {
+        artistName: 'Musical Youth',
+        duration: 205,
+        syncedLyrics: '[00:05.00]Pass the dutchie pon the left hand side\n[00:10.00]Line two of lyrics',
+      },
+    ],
+    204,
+    'Musical Youth',
+    true
+  );
+  assert.ok(picked);
+  assert.equal(picked?.synced, true);
+  assert.equal(picked?.source, 'LRCLIB Synced');
 });
 

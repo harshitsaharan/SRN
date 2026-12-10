@@ -12,8 +12,13 @@ const MIN_AUDIO_BLOB_BYTES = 8_192;
 const MAX_COVER_CACHE_BYTES = 750_000;
 
 function base64ToUint8Array(base64: string): Uint8Array {
-  const clean = base64.includes(',') ? base64.split(',').pop() || '' : base64;
-  const binary = atob(clean);
+  const clean = (base64.includes(',') ? base64.split(',').pop() || '' : base64)
+    .replace(/\s+/g, '')
+    .replace(/-/g, '+')
+    .replace(/_/g, '/');
+  const padLen = clean.length % 4;
+  const padded = padLen === 0 ? clean : clean + '='.repeat(4 - padLen);
+  const binary = atob(padded);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) {
     bytes[i] = binary.charCodeAt(i);

@@ -221,6 +221,7 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
   const finishSetup = (overrideName?: string) => {
     const finalName = (overrideName ?? displayName).slice(0, 28) || 'Listener';
     commitLogin({
+      ...(initialProfile ?? {}),
       id: initialProfile?.id ?? createLocalProfileId(),
       name: finalName,
       handle: `@${finalName.toLowerCase().replace(/\s+/g, '').replace(/[^a-z0-9_]/g, '') || 'listener'}`,
@@ -239,6 +240,7 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
       setError('Enter a display name for your local profile.');
       return;
     }
+    if (error) setError('');
     if (step < TOTAL_STEPS - 1) {
       setStep((s) => s + 1);
     } else {
@@ -295,6 +297,7 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
           <button
             type="button"
             onClick={() => {
+              if (error) setError('');
               if (step > 0) {
                 setStep((s) => s - 1);
               } else {
@@ -318,7 +321,10 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
                     key={idx}
                     type="button"
                     onClick={() => {
-                      if (idx <= step || trimmed) setStep(idx);
+                      if (idx <= step || trimmed) {
+                        if (error) setError('');
+                        setStep(idx);
+                      }
                     }}
                     aria-label={`Step ${idx + 1}`}
                     className={`h-1.5 rounded-full transition-all duration-300 ${
@@ -882,6 +888,9 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
 
           {/* Bottom Primary Pill CTA */}
           <div className="w-full max-w-md mx-auto pt-2 space-y-2">
+            {error && step > 0 && (
+              <p className="text-xs text-rose-300 font-semibold text-center">{error}</p>
+            )}
             <button
               type="button"
               onClick={handleNext}

@@ -199,6 +199,7 @@ export class SrnDspPipeline {
 
     const sourceUrl = active.currentSrc || active.src;
     const resumeAt = active.currentTime;
+    const seq = ++this.loadSeq;
     this.usingFallback = true;
     this.releaseElement(this.deckA);
     this.releaseElement(this.deckB);
@@ -214,7 +215,7 @@ export class SrnDspPipeline {
         this.fallbackDeck.addEventListener(
           'loadedmetadata',
           () => {
-            if (this.usingFallback && this.fallbackDeck.src === sourceUrl) {
+            if (this.usingFallback && seq === this.loadSeq) {
               this.fallbackDeck.currentTime = resumeAt;
             }
           },
@@ -223,6 +224,7 @@ export class SrnDspPipeline {
       }
     }
     void this.fallbackDeck.play().catch(() => {
+      if (!this.usingFallback || seq !== this.loadSeq) return;
       this.onBufferingChange?.(false);
       this.onDeckError?.('Unable to continue playback while the app is in the background');
     });
@@ -291,12 +293,14 @@ export class SrnDspPipeline {
           if (deck.src.startsWith('http://') || deck.src.startsWith('https://')) {
             // Remote CDN without CORS headers: seamlessly fall back to non-CORS direct audio playback
             const fallbackUrl = deck.src;
+            const seq = ++this.loadSeq;
             this.usingFallback = true;
             this.releaseElement(deck);
             this.fallbackDeck.src = fallbackUrl;
             this.fallbackDeck.volume = this.muted ? 0 : this.volume;
             this.applyPlaybackProperties(this.fallbackDeck);
             this.fallbackDeck.play().catch(() => {
+              if (!this.usingFallback || seq !== this.loadSeq) return;
               this.onBufferingChange?.(false);
               this.onDeckError?.('Unable to play remote audio stream');
             });
@@ -400,7 +404,7 @@ export class SrnDspPipeline {
       ) {
         await Promise.race([
           this.ctx.resume().catch(() => {}),
-          new Promise<void>((resolve) => window.setTimeout(resolve, 80)),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 500)),
         ]);
       }
       return this.ctx;
@@ -599,7 +603,7 @@ export class SrnDspPipeline {
     if (resumeForPlayback && canResume && ctx.state === 'suspended') {
       await Promise.race([
         ctx.resume().catch(() => {}),
-        new Promise<void>((r) => setTimeout(r, 80)),
+        new Promise<void>((r) => setTimeout(r, 500)),
       ]);
     }
 
@@ -652,7 +656,7 @@ export class SrnDspPipeline {
     }
     if (resumeAt > 0) {
       const seek = () => {
-        if (this.usingFallback && this.fallbackDeck.src === audioUrl && this.fallbackDeck.readyState >= 1) {
+        if (this.usingFallback && seq === this.loadSeq && this.fallbackDeck.readyState >= 1) {
           const target = Number.isFinite(this.fallbackDeck.duration)
             ? Math.min(this.fallbackDeck.duration, resumeAt)
             : resumeAt;
@@ -745,7 +749,6 @@ export class SrnDspPipeline {
 
     active.preload = 'auto';
     active.src = audioUrl;
-    active.currentTime = 0;
     this.applyPlaybackProperties(active);
 
     if (autoplay) {
@@ -832,7 +835,6 @@ export class SrnDspPipeline {
 
     incomingEl.preload = 'auto';
     incomingEl.src = nextAudioUrl;
-    incomingEl.currentTime = 0;
     this.applyPlaybackProperties(incomingEl);
     incomingGain.gain.setValueAtTime(0, ctx.currentTime);
 

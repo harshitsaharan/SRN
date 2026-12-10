@@ -130,6 +130,11 @@ export const HiddenYtAudioEngine = React.forwardRef<HiddenYtHandle, HiddenYtAudi
                 if (destroyed || !activeVideoRef.current) return;
                 const st = ev.data;
                 if (st === 1) {
+                  try {
+                    if (volumeStateRef.current.rate !== 1) {
+                      ev.target.setPlaybackRate(volumeStateRef.current.rate);
+                    }
+                  } catch {}
                   callbacksRef.current.onStateChange('playing');
                 } else if (st === 2) {
                   callbacksRef.current.onStateChange('paused');
@@ -222,9 +227,13 @@ export const HiddenYtAudioEngine = React.forwardRef<HiddenYtHandle, HiddenYtAudi
           }
         },
         seekTo: (seconds: number) => {
+          const target = Math.max(0, seconds);
+          if (pendingVideoRef.current) {
+            pendingVideoRef.current.startSeconds = target;
+          }
           if (readyRef.current && playerRef.current && activeVideoRef.current) {
             try {
-              playerRef.current.seekTo(Math.max(0, seconds), true);
+              playerRef.current.seekTo(target, true);
             } catch {}
           }
         },

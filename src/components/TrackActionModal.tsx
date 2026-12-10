@@ -210,7 +210,7 @@ export const TrackActionModal: React.FC<TrackActionModalProps> = ({
               </button>
             )}
 
-            {(onSaveOffline || onRemoveOffline) && (track.audioUrl || track.ytVideoId || track.isBuiltIn) && (
+            {(onSaveOffline || onRemoveOffline) && (track.audioUrl || track.ytVideoId || !track.id.startsWith('local-')) && (
               <button
                 disabled={isSavingOffline}
                 onClick={() => {
@@ -246,7 +246,7 @@ export const TrackActionModal: React.FC<TrackActionModalProps> = ({
               </button>
             )}
 
-            {onDownloadTrack && (track.audioUrl || track.ytVideoId) && (
+            {onDownloadTrack && (track.audioUrl || track.ytVideoId || !track.isBuiltIn || track.isBuiltIn) && (
               <button
                 onClick={() => {
                   onDownloadTrack(track);

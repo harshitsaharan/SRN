@@ -38,6 +38,7 @@ import { formatTime } from '../utils/lrcParser';
 interface SearchViewProps {
   tracks: Track[];
   tracksById?: Record<string, Track>;
+  currentTrackId?: string | null;
   flowStats?: Record<string, FlowTrackStats>;
   playlists?: Playlist[];
   followedArtists?: FollowedArtist[];
@@ -66,6 +67,7 @@ type SearchCategory = 'all' | 'tracks' | 'profiles' | 'playlists' | 'albums';
 export const SearchView: React.FC<SearchViewProps> = React.memo(({
   tracks,
   tracksById = {},
+  currentTrackId = null,
   flowStats = {},
   playlists = [],
   followedArtists = [],
@@ -354,11 +356,11 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         t.album.toLowerCase().includes(trimmed)
     );
     const lyricMatches: { track: Track; lineTime: number; lineText: string }[] = [];
-    for (const t of tracks) {
+    outer: for (const t of tracks) {
       for (const line of t.lyrics) {
         if (line.text.toLowerCase().includes(trimmed)) {
           lyricMatches.push({ track: t, lineTime: line.time, lineText: line.text });
-          if (lyricMatches.length >= 16) break;
+          if (lyricMatches.length >= 16) break outer;
         }
       }
     }
@@ -420,7 +422,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
     return (
       <PlaylistDetailView
         data={selectedAlbumView}
-        currentTrackId={null}
+        currentTrackId={currentTrackId}
         isLight={isLight}
         onPlayTrack={(track, albumTracks) => onPlayOnlineTrack(track, albumTracks, 'collection')}
         onShuffle={(albumTracks) => {
@@ -444,14 +446,19 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
     return (
       <PlaylistDetailView
         data={selectedPlaylistView}
-        currentTrackId={null}
+        currentTrackId={currentTrackId}
         isLight={isLight}
         onPlayTrack={(track, playlistTracks) => onPlayOnlineTrack(track, playlistTracks, 'collection')}
         onShuffle={(playlistTracks) => {
           if (onShuffleOnlineTracks) {
             onShuffleOnlineTracks(playlistTracks);
           } else if (playlistTracks.length > 0) {
-            onPlayOnlineTrack(playlistTracks[0], playlistTracks, 'collection');
+            const shuffled = [...playlistTracks];
+            for (let index = shuffled.length - 1; index > 0; index--) {
+              const next = Math.floor(Math.random() * (index + 1));
+              [shuffled[index], shuffled[next]] = [shuffled[next], shuffled[index]];
+            }
+            onPlayOnlineTrack(shuffled[0], shuffled, 'collection');
           }
         }}
       />
@@ -936,7 +943,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                                 <ListPlus className="w-4 h-4" />
                               </button>
                             )}
-                            {onDownloadTrack && track.audioUrl && (
+                            {onDownloadTrack && (track.audioUrl || track.ytVideoId || !track.isBuiltIn) && (
                               <button
                                 onClick={() => onDownloadTrack(track)}
                                 className="p-2 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10 shrink-0"

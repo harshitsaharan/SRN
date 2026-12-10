@@ -6,6 +6,7 @@ import { formatTime } from '../utils/lrcParser';
 
 interface ClassipodViewProps {
   tracks: Track[];
+  tracksById?: Record<string, Track>;
   playlists: Playlist[];
   favoriteIds: string[];
   currentTrack: Track | null;
@@ -44,6 +45,7 @@ type PodShellStyle = 'silver' | 'black' | 'crimson';
 
 export const ClassipodView: React.FC<ClassipodViewProps> = ({
   tracks,
+  tracksById = {},
   playlists,
   favoriteIds,
   currentTrack,
@@ -93,6 +95,12 @@ export const ClassipodView: React.FC<ClassipodViewProps> = ({
     return Array.from(map.values());
   }, [tracks]);
 
+  const trackLookup = useMemo(() => {
+    const map: Record<string, Track> = { ...tracksById };
+    for (const t of tracks) map[t.id] = t;
+    return map;
+  }, [tracks, tracksById]);
+
   const artists = useMemo(() => {
     const map = new Map<string, string[]>();
     for (const t of tracks) {
@@ -128,7 +136,7 @@ export const ClassipodView: React.FC<ClassipodViewProps> = ({
       case 'albums':
         return albums.map((al) => ({
           label: `${al.album} — ${al.artist}`,
-          action: () => pushScreen('songs', al.album, `ALBUM::${al.album}`),
+          action: () => pushScreen('songs', al.album, `ALBUM::${al.album}::${al.artist}`),
         }));
       case 'artists':
         return artists.map((ar) => ({
@@ -143,7 +151,7 @@ export const ClassipodView: React.FC<ClassipodViewProps> = ({
       case 'playlistSongs': {
         const pl = playlists.find((p) => p.id === currentScreen.filterValue);
         const list = (pl?.trackIds ?? [])
-          .map((id) => tracks.find((t) => t.id === id))
+          .map((id) => trackLookup[id])
           .filter((t): t is Track => Boolean(t));
         const ids = list.map((t) => t.id);
         return list.map((t, idx) => ({
@@ -161,10 +169,10 @@ export const ClassipodView: React.FC<ClassipodViewProps> = ({
         } else if (currentScreen.filterValue === '__EMPTY__') {
           filtered = [];
         } else if (currentScreen.filterValue?.startsWith('ALBUM::')) {
-          const alb = currentScreen.filterValue.replace('ALBUM::', '');
-          filtered = tracks.filter((t) => t.album === alb);
+          const albArtistKey = currentScreen.filterValue.slice('ALBUM::'.length);
+          filtered = tracks.filter((t) => `${t.album}::${t.artist}` === albArtistKey);
         } else if (currentScreen.filterValue?.startsWith('ARTIST::')) {
-          const art = currentScreen.filterValue.replace('ARTIST::', '');
+          const art = currentScreen.filterValue.slice('ARTIST::'.length);
           filtered = tracks.filter((t) => t.artist === art);
         }
         const ids = filtered.map((t) => t.id);
@@ -187,7 +195,7 @@ export const ClassipodView: React.FC<ClassipodViewProps> = ({
       default:
         return [];
     }
-  }, [currentScreen, tracks, albums, artists, playlists, favoriteIds]);
+  }, [currentScreen, tracks, trackLookup, albums, artists, playlists, favoriteIds]);
 
   function pushScreen(id: IpodScreenId, title: string, filterValue?: string) {
     setStack((prev) => [...prev, { id, title, selectedIndex: 0, filterValue }]);
