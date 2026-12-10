@@ -3,11 +3,14 @@ import {
   buildSongProfile,
   compareMusicalTaxonomy,
   type ArtistKnowledgeRecord,
-} from './musicIntelligenceProfile';
+  type SongProfile,
+} from './musicIntelligenceProfile.ts';
+import { areCanonicalDuplicates, buildCanonicalIdentity } from './trackCanonicalizer.ts';
+import { evaluateTasteAlignment, type UserTasteModel } from './userTasteProfile.ts';
 import {
   splitArtistCreditsList,
   stripTrailingCollaborationSuffix,
-} from '../utils/artistCredits';
+} from '../utils/artistCredits.ts';
 
 export interface ArtistIdentityProfile {
   displayName: string;
@@ -24,12 +27,13 @@ export interface UniversalRankingContext {
   anchorTrack?: Track | null;
   currentTrack?: Track | null;
   candidatePool: readonly Track[];
+  existingUpcomingTracks?: readonly Track[];
   historyTracks?: readonly Track[];
   recentIds?: readonly string[];
   favoriteIds?: readonly string[];
   bannedIds?: readonly string[];
   flowStats?: Record<string, FlowTrackStats>;
-  tasteModel?: unknown;
+  tasteModel?: UserTasteModel | null;
   artistKnowledge?: Record<string, ArtistKnowledgeRecord>;
   recommendationMode?: RecommendationStrategyMode;
   sessionPlayedIds?: ReadonlySet<string>;
@@ -130,7 +134,9 @@ const AI_AND_FAKE_PATTERNS: RegExp[] = [
   /\b(sonubanga|your\s*fake\s*friends)\b/i,
 ];
 
-const AI_TITLE_OR_ARTIST_PATTERNS: RegExp[] = [/\bglobal\s*music\s*catalog\b/i];
+const AI_TITLE_OR_ARTIST_PATTERNS: RegExp[] = [
+  /\bglobal\s*music\s*catalog\b/i,
+];
 
 const AI_ARTIST_NAME_PATTERNS: RegExp[] = [
   /\b(ai\s+music|ai\s+songs|ai\s+covers|ai\s+artist|ai\s+singer|ai\s+records|ai\s+lab|suno\s+ai)\b/i,
@@ -147,8 +153,104 @@ const STOCK_ALBUM_PATTERNS: RegExp[] = [
   /\b(workout\s+(?:gym\s+)?rock|sport\s+rock|gym\s+workout\s+music|royalty[\s-]*free|copyright[\s-]*free|no\s*copyright|stock\s*music|background\s*music)\b/i,
 ];
 
-export const INDIC_GENRE_OR_LANG_RX =
-  /\b(hindi|bollywood|punjabi|bhangra|sufi|qawwali|ghazal|bhajan|aarti|shabad|kirtan|desi|indian|urdu|tollywood|kollywood)\b/i;
+const GENERIC_GENRE_STOCK_TITLES = new Set<string>([
+  'alternative rock',
+  'indie rock',
+  'classic rock',
+  'hard rock',
+  'soft rock',
+  'punk rock',
+  'progressive rock',
+  'prog rock',
+  'synth pop',
+  'synthpop',
+  'indie pop',
+  'pop music',
+  'rock music',
+  'deep house',
+  'tech house',
+  'tropical house',
+  'future house',
+  'house music',
+  'electronic music',
+  'edm',
+  'heavy metal',
+  'jazz fusion',
+  'smooth jazz',
+  'lo fi',
+  'lofi',
+  'lo fi beats',
+  'lofi beats',
+  'chill beats',
+  'chillout',
+  'hip hop',
+  'hip hop music',
+  'hip hop beats',
+  'boom bap',
+  'g funk',
+  'gangsta rap',
+  'west coast hip hop',
+  'east coast hip hop',
+  'drum and bass',
+  'classical music',
+  'indian classical',
+  'sad piano',
+  'acoustic guitar',
+  'background music',
+  'workout music',
+  'study music',
+  'sleep music',
+  'meditation music',
+  'ambient music',
+  'royalty free music',
+  'no copyright music',
+]);
+
+const GENERIC_GENRE_SUFFIX_PATTERN =
+  /[\(\[]\s*(?:deep house|tech house|tropical house|future house|alternative rock|indie rock|lo[\s-]?fi(?:\s*beats?)?|chillout|royalty[\s-]?free|no\s*copyright)\s*[\)\]]\s*$/i;
+
+const GENERIC_GENRE_FILLER_TITLE_PATTERN =
+  /^(?:deep house|alternative rock|indie rock|synth[\s-]?pop|lo[\s-]?fi|chillout|ambient|techno|trap)\s+(?:resonance|vibes?|sessions?|mix|groove|beats?|instrumental|theme|loop|background)\b/i;
+
+const STYLE_KEYWORDS: readonly string[] = [
+  'gangsta',
+  'west coast',
+  'east coast',
+  'hip hop',
+  'hip-hop',
+  'rap',
+  'trap',
+  'drill',
+  'r&b',
+  'rnb',
+  'soul',
+  'pop',
+  'rock',
+  'indie',
+  'lo-fi',
+  'lofi',
+  'phonk',
+  'edm',
+  'house',
+  'techno',
+  'punjabi',
+  'bhangra',
+  'bollywood',
+  'hindi',
+  'acoustic',
+  'classical',
+  'jazz',
+  'ghazal',
+  'sufi',
+  'emo rap',
+  'cloud rap',
+  'ballad',
+  'romantic',
+  'sad',
+  'chill',
+  'party',
+  'dance',
+];
 
 const SAD_EMOTIONAL_RX =
   /\b(sad|cry|crying|tears|broken|heartbreak|alone|lonely|pain|hurt|miss you|missing|goodbye|farewell|bewafa|dard|judai|tanha|gam|roona|sorry|bleed|empty|emotional|heartbroken|melancholy)\b/i;
@@ -183,78 +285,6 @@ export interface TrackAudioSignalMeta {
   speechinessValue: number | null;
   languageHint: string;
   isInstrumentalHint: boolean | null;
-}
-
-export function normalizeArtistKey(artistName: string): string {
-  const base = stripTrailingCollaborationSuffix(artistName ?? '') || artistName || '';
-  const primary = splitArtistCreditsList(base)[0] ?? base;
-  return primary
-    .toLowerCase()
-    .replace(/[\u0900-\u097F\u0A00-\u0A7F]/g, '')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
-}
-
-export function normalizeSongTitleKey(title: string): string {
-  return (title ?? '')
-    .toLowerCase()
-    .replace(/[\(\[\{][^)\]\}]*[\)\]\}]|[-–—|].*$/g, ' ')
-    .replace(/[\u0900-\u097F\u0A00-\u0A7F]/g, '')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
-}
-
-export function hasWesternLanguageContradiction(track: Track): boolean {
-  const rec = track as unknown as Record<string, unknown>;
-  const lang = typeof rec.language === 'string' ? rec.language.toLowerCase().trim() : '';
-  const isExplicitWesternLang = ['en', 'english', 'es', 'spanish', 'fr', 'french', 'ko', 'korean'].includes(lang);
-  if (!isExplicitWesternLang) return false;
-  const combined = `${track.title ?? ''} ${track.artist ?? ''} ${track.genre ?? ''}`;
-  return /[\u0900-\u097F\u0A00-\u0A7F]/.test(combined);
-}
-
-export function inferLanguageCode(track: Track): string {
-  const rec = track as unknown as Record<string, unknown>;
-  const rawLang = typeof rec.language === 'string' ? rec.language.toLowerCase().trim() : '';
-  if (rawLang === 'hi' || rawLang === 'hindi' || rawLang === 'bollywood') return 'hi';
-  if (rawLang === 'pa' || rawLang === 'punjabi') return 'pa';
-  if (rawLang === 'ur' || rawLang === 'urdu') return 'ur';
-  if (rawLang === 'en' || rawLang === 'english') return 'en';
-
-  const combined = `${track.title ?? ''} ${track.artist ?? ''} ${track.genre ?? ''}`;
-  if (
-    /[\u0A00-\u0A7F]/.test(combined) ||
-    /\b(punjabi|bhangra|waheguru|shabad|sidhu moose wala|karan aujla|diljit dosanjh|ap dhillon)\b/i.test(
-      combined
-    )
-  ) {
-    return 'pa';
-  }
-  if (
-    /[\u0900-\u097F]/.test(combined) ||
-    /\b(hindi|bollywood|arijit singh|shreya ghoshal|atif aslam|jubin nautiyal|bhajan|aarti)\b/i.test(
-      combined
-    )
-  ) {
-    return 'hi';
-  }
-  if (/[a-zA-Z]/.test(combined) && !INDIC_GENRE_OR_LANG_RX.test(combined)) {
-    return 'en';
-  }
-  return 'unknown';
-}
-
-export function isAiOrJunkTrack(track: Track): boolean {
-  const title = (track.title ?? '').trim();
-  const artist = (track.artist ?? '').trim();
-  const album = ((track as unknown as Record<string, unknown>).album as string | undefined) ?? '';
-  const hay = `${title} ${artist} ${album}`;
-
-  if (AI_AND_FAKE_PATTERNS.some((rx) => rx.test(hay))) return true;
-  if (AI_TITLE_OR_ARTIST_PATTERNS.some((rx) => rx.test(`${title} ${artist}`))) return true;
-  if (AI_ARTIST_NAME_PATTERNS.some((rx) => rx.test(artist))) return true;
-  if (STOCK_ALBUM_PATTERNS.some((rx) => rx.test(album))) return true;
-  return false;
 }
 
 function clampUnit(val: unknown): number | null {
@@ -361,10 +391,12 @@ export function inferTrackVibe(track?: Track | null): VibeBucket {
   if (!track) return 'melodic_general';
   const meta = readOptionalTrackMeta(track);
   const genreText = Array.from(meta.genres).join(' ');
-  const metaAndGenreText = `${track.genre ?? ''} ${genreText} ${meta.moodText}`.trim();
+  // Names and titles can describe lyrics or a film, not how the recording sounds.
+  // Keep vibe inference grounded in mood/genre metadata plus measured audio features.
+  const text = `${track.genre ?? ''} ${genreText} ${meta.moodText}`;
 
-  if (DEVOTIONAL_SUFI_RX.test(metaAndGenreText)) return 'devotional_sufi';
-
+  if (DEVOTIONAL_SUFI_RX.test(text)) return 'devotional_sufi';
+  // Measured audio features take priority over broad genre and mood labels.
   if (
     meta.energyValue !== null &&
     meta.energyValue >= 0.72 &&
@@ -375,7 +407,8 @@ export function inferTrackVibe(track?: Track | null): VibeBucket {
   ) {
     return 'party_hype';
   }
-
+  // Speechiness alone is not enough to label a Punjabi/pop vocal as hip-hop.
+  // Require either explicit genre metadata or a very strong speech signal with no genre data.
   if (
     meta.speechinessValue !== null &&
     meta.speechinessValue >= 0.28 &&
@@ -383,7 +416,6 @@ export function inferTrackVibe(track?: Track | null): VibeBucket {
   ) {
     return 'hiphop_urban';
   }
-
   if (meta.acousticnessValue !== null) {
     if (
       meta.acousticnessValue >= 0.45 &&
@@ -393,52 +425,39 @@ export function inferTrackVibe(track?: Track | null): VibeBucket {
       return 'romantic';
     }
   }
-
   if (meta.valenceValue !== null && meta.energyValue !== null) {
     if (meta.valenceValue <= 0.36 && meta.energyValue <= 0.58) return 'sad';
     if (
       meta.energyValue >= 0.68 &&
-      meta.danceabilityValue !== null &&
-      meta.danceabilityValue >= 0.56 &&
+      meta.danceabilityValue !== null && meta.danceabilityValue >= 0.56 &&
       (meta.acousticnessValue === null || meta.acousticnessValue < 0.45)
     ) {
       return 'party_hype';
     }
     if (meta.energyValue <= 0.44) return 'chill_lofi';
   }
-
   if (meta.energyValue !== null) {
     if (
       meta.energyValue >= 0.72 &&
-      meta.danceabilityValue !== null &&
-      meta.danceabilityValue >= 0.55 &&
+      meta.danceabilityValue !== null && meta.danceabilityValue >= 0.55 &&
       (meta.acousticnessValue === null || meta.acousticnessValue < 0.45)
     ) {
       return 'party_hype';
     }
     if (meta.energyValue <= 0.38) return 'chill_lofi';
   }
-
   if (meta.bpmValue !== null) {
     if (meta.bpmValue >= 126 && (meta.danceabilityValue ?? 0.5) >= 0.58) return 'party_hype';
     if (meta.bpmValue <= 82) return 'chill_lofi';
   }
 
+  // Metadata labels are useful when measured features are unavailable.
   if (HIPHOP_URBAN_RX.test(genreText)) return 'hiphop_urban';
-  if (SAD_EMOTIONAL_RX.test(metaAndGenreText)) return 'sad';
-  if (ROMANTIC_RX.test(metaAndGenreText)) return 'romantic';
-  if (CHILL_LOFI_RX.test(metaAndGenreText)) return 'chill_lofi';
-  if (PARTY_HYPE_RX.test(metaAndGenreText)) return 'party_hype';
-
-  const titleText = track.title ?? '';
-  if (!/\b(remix|cover|instrumental|karaoke|slowed|sped\s*up)\b/i.test(titleText)) {
-    if (DEVOTIONAL_SUFI_RX.test(titleText)) return 'devotional_sufi';
-    if (SAD_EMOTIONAL_RX.test(titleText)) return 'sad';
-    if (ROMANTIC_RX.test(titleText)) return 'romantic';
-    if (CHILL_LOFI_RX.test(titleText)) return 'chill_lofi';
-    if (HIPHOP_URBAN_RX.test(titleText)) return 'hiphop_urban';
-    if (PARTY_HYPE_RX.test(titleText)) return 'party_hype';
-  }
+  if (SAD_EMOTIONAL_RX.test(text)) return 'sad';
+  if (ROMANTIC_RX.test(text)) return 'romantic';
+  if (CHILL_LOFI_RX.test(text)) return 'chill_lofi';
+  if (HIPHOP_URBAN_RX.test(text)) return 'hiphop_urban';
+  if (PARTY_HYPE_RX.test(text)) return 'party_hype';
 
   return 'melodic_general';
 }
@@ -498,6 +517,11 @@ function extractMoodTagSet(track: Track): Set<string> {
   return tags;
 }
 
+/**
+ * Computes a normalized [0, 1] musical & vibe similarity score strictly across
+ * available metadata and audio features. Missing features are omitted from the
+ * denominator rather than treated as zero or fabricated.
+ */
 function isAudioFeatureClash(seedMeta: TrackAudioSignalMeta, candMeta: TrackAudioSignalMeta): boolean {
   if (seedMeta.energyValue !== null && candMeta.energyValue !== null) {
     if (Math.abs(seedMeta.energyValue - candMeta.energyValue) >= 0.38) return true;
@@ -538,6 +562,11 @@ function areRelatedIndicLanguages(a: string, b: string): boolean {
   return indic.has(a) && indic.has(b);
 }
 
+/**
+ * Evaluates true musical compatibility strictly from available audio features and verified metadata.
+ * Missing features are omitted from the denominator and never invented; unknown/weakly evidenced pairs
+ * or clashing vibes are rejected rather than padded into the queue.
+ */
 export function evaluateMusicalMatch(
   seed: Track,
   candidate: Track,
@@ -559,6 +588,7 @@ export function evaluateMusicalMatch(
   let audioMatchCount = 0;
   const matchedCharacteristics: string[] = [];
 
+  // 1. Mood, emotional bucket & valence compatibility (never treat empty 'melodic_general' fallback as real mood evidence)
   const seedMoods = extractMoodTagSet(seed);
   const candMoods = extractMoodTagSet(candidate);
   const seedHasRealMood = seedVibe !== 'melodic_general' || seedMeta.moodText.trim().length > 0;
@@ -579,6 +609,7 @@ export function evaluateMusicalMatch(
     if (moodSim >= 0.6) matchedCharacteristics.push(`mood:${candVibe}`);
   }
 
+  // 2. Hierarchical genre & subgenre taxonomy compatibility
   const taxonomy = compareMusicalTaxonomy(seedProfile, candProfile);
   if (taxonomy.hasEvidence || (seedMeta.genres.size > 0 && candMeta.genres.size > 0)) {
     const legacySim =
@@ -599,6 +630,7 @@ export function evaluateMusicalMatch(
     }
   }
 
+  // 3. Energy level similarity (only when both have real energy values)
   if (seedMeta.energyValue !== null && candMeta.energyValue !== null) {
     const energySim = Math.max(0, 1 - Math.abs(seedMeta.energyValue - candMeta.energyValue));
     weightedScore += energySim * weights.energy;
@@ -607,6 +639,7 @@ export function evaluateMusicalMatch(
     if (energySim >= 0.68) matchedCharacteristics.push('energy');
   }
 
+  // 4. Tempo / BPM similarity (accounts for half-time & double-time groove equivalence)
   if (seedMeta.bpmValue !== null && candMeta.bpmValue !== null) {
     const directDiff = Math.abs(seedMeta.bpmValue - candMeta.bpmValue);
     const halfDoubleDiff = Math.min(
@@ -622,6 +655,7 @@ export function evaluateMusicalMatch(
     if (tempoSim >= 0.68) matchedCharacteristics.push('tempo');
   }
 
+  // 5. Danceability similarity
   if (seedMeta.danceabilityValue !== null && candMeta.danceabilityValue !== null) {
     const danceSim = Math.max(
       0,
@@ -633,6 +667,7 @@ export function evaluateMusicalMatch(
     if (danceSim >= 0.68) matchedCharacteristics.push('rhythm');
   }
 
+  // 6. Acousticness similarity
   if (seedMeta.acousticnessValue !== null && candMeta.acousticnessValue !== null) {
     const acousticSim = Math.max(
       0,
@@ -644,6 +679,7 @@ export function evaluateMusicalMatch(
     if (acousticSim >= 0.68) matchedCharacteristics.push('acoustic');
   }
 
+  // 7. Vocal & speechiness style alignment
   if (seedMeta.speechinessValue !== null && candMeta.speechinessValue !== null) {
     const speechSim = Math.max(
       0,
@@ -666,16 +702,18 @@ export function evaluateMusicalMatch(
     if (vocalSim >= 0.8) matchedCharacteristics.push('vocal_style');
   }
 
+  // 8. Release era & regional scene closeness when both tracks carry reliable values
   if (seedProfile.releaseYear.value !== null && candProfile.releaseYear.value !== null) {
     const yearDiff = Math.abs(seedProfile.releaseYear.value - candProfile.releaseYear.value);
     const eraSim =
-      yearDiff <= 6 ? 0.95 : yearDiff <= 12 ? 0.72 : yearDiff <= 22 ? 0.45 : 0.15;
-    const eraWeight = 0.08;
+      yearDiff <= 6 ? 0.95 : yearDiff <= 12 ? 0.72 : yearDiff <= 16 ? 0.42 : 0.1;
+    const eraWeight = yearDiff >= 16 ? 0.14 : 0.08;
     weightedScore += eraSim * eraWeight;
     weightSum += eraWeight;
     if (eraSim >= 0.72) matchedCharacteristics.push('era');
   }
 
+  // 9. Same-artist relationship (moderate weight; never overrides vibe, audio, or language clashes)
   const isSameArtist = Boolean(seedArtistKey && seedArtistKey === candArtistKey);
   if (isSameArtist) {
     const artistWeight = 0.18;
@@ -684,9 +722,17 @@ export function evaluateMusicalMatch(
     matchedCharacteristics.push('artist');
   }
 
+  // 10. Radio graph is a secondary hint only — never overrides missing musical metadata
+  const earlySeedLang = getTrackLanguage(seed);
+  const earlyCandLang = getTrackLanguage(candidate);
+  const compatibleRadioLanguage =
+    earlySeedLang !== 'unknown' &&
+    earlyCandLang !== 'unknown' &&
+    (earlySeedLang === earlyCandLang || areRelatedIndicLanguages(earlySeedLang, earlyCandLang));
   if (candidate.recommendationOrigin === 'yt_radio') {
-    const collabWeight = 0.08;
-    weightedScore += 0.65 * collabWeight;
+    const collabWeight = compatibleRadioLanguage ? 0.11 : 0.06;
+    const collabScore = compatibleRadioLanguage ? 0.74 : 0.55;
+    weightedScore += collabScore * collabWeight;
     weightSum += collabWeight;
     matchedCharacteristics.push('radio_graph');
   }
@@ -703,20 +749,30 @@ export function evaluateMusicalMatch(
     };
   }
 
+  // Metadata-only matches remain bounded even when a radio graph supplied the candidate.
   const rawSim = weightedScore / weightSum;
+  const hasMetadataOrGenreMatch =
+    taxonomy.score >= 0.42 || candMeta.genres.size > 0;
   let similarity =
     audioMatchCount === 0
       ? isSameArtist || taxonomy.exactSubgenreMatch || taxonomy.adjacentSubgenreMatch
-        ? Math.min(0.8, rawSim * 0.9)
-        : candMeta.genres.size === 0
-          ? Math.min(0.6, rawSim * 0.72)
-          : Math.min(0.74, rawSim * 0.85)
+        ? Math.min(0.78, rawSim * 0.88)
+        : candidate.recommendationOrigin === 'yt_radio' && compatibleRadioLanguage && hasMetadataOrGenreMatch
+          ? Math.min(0.72, rawSim * 0.89)
+          : candMeta.genres.size === 0
+            ? Math.min(0.5, rawSim * 0.62)
+            : Math.min(0.68, rawSim * 0.78)
       : rawSim;
 
-  if (taxonomy.hasEvidence && taxonomy.score < 0.2) {
+  // When both tracks carry explicit non-overlapping musical taxonomy & no adjacent subgenre link,
+  // prevent coarse mood/energy labels alone from overriding incompatible genres.
+  if (
+    !isSameArtist &&
+    taxonomy.hasEvidence &&
+    taxonomy.score < 0.2
+  ) {
     similarity = Math.max(0, similarity - 0.18);
   }
-
   if (isClashingVibePair(seedVibe, candVibe)) {
     const penalized = Math.max(0, similarity - 0.45);
     return {
@@ -743,7 +799,14 @@ export function evaluateMusicalMatch(
     };
   }
 
+  // A verified radio graph or matching energy must not override an explicit,
+  // high-confidence genre clash (unless hybrid same-artist catalog or verified non-extreme audio match).
+  const hasHardCrossGenreClash =
+    seedProfile.genres.value?.some((g) => /^(metal|classical|country)$/.test(g)) ||
+    candProfile.genres.value?.some((g) => /^(metal|classical|country)$/.test(g));
   if (
+    !isSameArtist &&
+    (hasHardCrossGenreClash || !(audioMatchCount >= 2 && similarity >= 0.62)) &&
     taxonomy.hasEvidence &&
     taxonomy.score <= 0.08 &&
     seedProfile.genres.confidence >= 0.8 &&
@@ -761,8 +824,9 @@ export function evaluateMusicalMatch(
   }
 
   const clampedSim = Math.max(0, Math.min(1, similarity));
-  const seedLang = inferLanguageCode(seed);
-  const candLang = inferLanguageCode(candidate);
+  const seedLang = getTrackLanguage(seed);
+  const candLang = getTrackLanguage(candidate);
+  const isSameArtistCollab = Boolean(seedArtistKey && seedArtistKey === candArtistKey);
   const languageDiffers =
     seedLang !== 'unknown' &&
     candLang !== 'unknown' &&
@@ -770,13 +834,12 @@ export function evaluateMusicalMatch(
     !areRelatedIndicLanguages(seedLang, candLang);
 
   if (languageDiffers) {
-    const hasVerifiedCrossSignal =
-      (audioMatchCount >= 2 && clampedSim >= 0.64) ||
-      (audioMatchCount === 0 &&
-        clampedSim >= 0.74 &&
-        seedVibe === candVibe &&
-        seedVibe !== 'melodic_general');
-    if (!hasVerifiedCrossSignal) {
+    // Allow cross-language matches across distinct language ecosystems ONLY for genuine
+    // instrumentals or explicit shared-artist collaborations. Related Indic languages
+    // (hi/pa/ur) are handled via areRelatedIndicLanguages().
+    const bothInstrumental =
+      seedMeta.isInstrumentalHint === true && candMeta.isInstrumentalHint === true;
+    if (!bothInstrumental && !isSameArtistCollab) {
       return {
         similarity: clampedSim,
         evidenceWeight: weightSum,
@@ -814,177 +877,911 @@ export function evaluateMusicalMatch(
   };
 }
 
-export function isMusicallyCoherent(
-  seed?: Track | null,
-  candidate?: Track | null,
-  strict = true,
-  artistKnowledge?: Record<string, ArtistKnowledgeRecord>
-): boolean {
-  if (!seed || !candidate) return true;
-  if (seed.id === candidate.id) return true;
-  if (isAiOrJunkTrack(candidate)) return false;
-
-  const evalRes = evaluateMusicalMatch(
-    seed,
-    candidate,
-    DEFAULT_VIBE_WEIGHTS,
-    strict ? DEFAULT_MIN_SIMILARITY : 0.42,
-    artistKnowledge
-  );
-
-  if (!evalRes.accepted) return false;
-  if (strict) {
-    return hasStrongMusicalEvidence(seed, candidate, evalRes);
-  }
-  return true;
-}
-
-export function scoreUniversalCandidate(
-  candidate: Track,
-  context: Omit<UniversalRankingContext, 'candidatePool'>
-): number {
-  const seed = context.currentTrack ?? context.anchorTrack;
-  if (!seed) return 50;
-  if (isAiOrJunkTrack(candidate)) return -1000;
-
-  const evalRes = evaluateMusicalMatch(
-    seed,
-    candidate,
-    DEFAULT_VIBE_WEIGHTS,
-    context.minSimilarity ?? DEFAULT_MIN_SIMILARITY,
-    context.artistKnowledge
-  );
-
-  const seedVibe = inferTrackVibe(seed);
-  const candVibe = inferTrackVibe(candidate);
-  const vibeCompat = getVibeCompatibilityScore(seedVibe, candVibe);
-  const sameArtist =
-    normalizeArtistKey(seed.artist ?? '') !== '' &&
-    normalizeArtistKey(seed.artist ?? '') === normalizeArtistKey(candidate.artist ?? '');
-
-  let score = evalRes.similarity * 100 + vibeCompat;
-  if (sameArtist) score += 14;
-  if (context.favoriteIds?.includes(candidate.id)) score += 10;
-  if (context.recentIds?.includes(candidate.id)) score -= 18;
-  if (context.sessionPlayedIds?.has(candidate.id)) score -= 35;
-  if (context.failedStreamIds?.has(candidate.id)) score -= 80;
-  if (context.bannedIds?.includes(candidate.id)) score -= 500;
-  if (!evalRes.accepted) score -= 28;
-
-  return score;
-}
-
-export function rankUniversalRecommendations(context: UniversalRankingContext): Track[] {
-  const activeSeed = context.currentTrack ?? context.anchorTrack;
-  const banned = new Set(context.bannedIds ?? []);
-  const recent = new Set(context.recentIds ?? []);
-  const sessionPlayed = context.sessionPlayedIds ?? new Set<string>();
-  const failedIds = context.failedStreamIds ?? new Set<string>();
-  const minSim = context.minSimilarity ?? DEFAULT_MIN_SIMILARITY;
-  const seedVibe = activeSeed ? inferTrackVibe(activeSeed) : 'melodic_general';
-
-  const scored: { track: Track; score: number }[] = [];
-
-  for (const cand of context.candidatePool) {
-    if (!cand?.id || (activeSeed && cand.id === activeSeed.id)) continue;
-    if (banned.has(cand.id) || failedIds.has(cand.id)) continue;
-    if (sessionPlayed.has(cand.id)) continue;
-    if (isAiOrJunkTrack(cand)) continue;
-
-    if (!activeSeed) {
-      scored.push({ track: cand, score: recent.has(cand.id) ? 20 : 50 });
-      continue;
-    }
-
-    const evalRes = evaluateMusicalMatch(
-      activeSeed,
-      cand,
-      DEFAULT_VIBE_WEIGHTS,
-      context.strictRelevance ? minSim : Math.max(0.35, minSim - 0.12),
-      context.artistKnowledge
-    );
-
-    const candMeta = readOptionalTrackMeta(cand);
-    const accepted = context.strictRelevance
-      ? evalRes.accepted && hasStrongMusicalEvidence(activeSeed, cand, evalRes)
-      : evalRes.accepted || evalRes.similarity >= 0.42;
-
-    if (!accepted && context.strictRelevance) {
-      pushRecommendationDiagnostic({
-        seedId: activeSeed.id,
-        seedTitle: activeSeed.title ?? '',
-        seedArtist: activeSeed.artist ?? '',
-        candidateId: cand.id,
-        candidateTitle: cand.title ?? '',
-        candidateArtist: cand.artist ?? '',
-        source: cand.recommendationOrigin ?? 'pool',
-        availableFeatures: readAvailableFeatureList(candMeta),
-        similarity: evalRes.similarity,
-        evidenceWeight: evalRes.evidenceWeight,
-        tier: evalRes.tier,
-        matchedCharacteristics: evalRes.matchedCharacteristics,
-        accepted: false,
-        rejectionReason: evalRes.rejectionReason ?? 'strict_relevance_rejected',
-        timestamp: Date.now(),
-      });
-      continue;
-    }
-
-    const candVibe = inferTrackVibe(cand);
-    const vibeBonus =
-      seedVibe !== 'melodic_general' && candVibe === seedVibe
-        ? 0.14
-        : getVibeCompatibilityScore(seedVibe, candVibe) / 200;
-    const recentPenalty = recent.has(cand.id) ? -0.22 : 0;
-    const finalScore = evalRes.similarity + vibeBonus + recentPenalty;
-
-    pushRecommendationDiagnostic({
-      seedId: activeSeed.id,
-      seedTitle: activeSeed.title ?? '',
-      seedArtist: activeSeed.artist ?? '',
-      candidateId: cand.id,
-      candidateTitle: cand.title ?? '',
-      candidateArtist: cand.artist ?? '',
-      source: cand.recommendationOrigin ?? 'pool',
-      availableFeatures: readAvailableFeatureList(candMeta),
-      similarity: evalRes.similarity,
-      evidenceWeight: evalRes.evidenceWeight,
-      tier: evalRes.tier,
-      matchedCharacteristics: evalRes.matchedCharacteristics,
-      accepted: true,
-      timestamp: Date.now(),
-    });
-
-    scored.push({ track: cand, score: finalScore });
-  }
-
-  scored.sort((a, b) => b.score - a.score);
-  const limit = context.limit ?? scored.length;
-  return scored.slice(0, limit).map((item) => item.track);
-}
-
 export function computeVibeSimilarityScore(
   seed: Track,
   candidate: Track,
-  weights: Readonly<VibeWeights> = DEFAULT_VIBE_WEIGHTS,
-  artistKnowledge?: Record<string, ArtistKnowledgeRecord>
+  weights: Readonly<VibeWeights> = DEFAULT_VIBE_WEIGHTS
 ): number {
-  const evaluation = evaluateMusicalMatch(seed, candidate, weights, 0, artistKnowledge);
+  const evaluation = evaluateMusicalMatch(seed, candidate, weights, 0);
   if (evaluation.tier === 'unknown') return 0.35;
   return evaluation.similarity;
 }
 
+/** Strict queues need independent musical evidence; broad genre and mood overlap alone is insufficient. */
 export function hasStrongMusicalEvidence(
-  _seed: Track,
-  _candidate: Track,
-  evaluation: MusicalMatchEvaluation
+  seed: Track,
+  candidate: Track,
+  evaluation: MusicalMatchEvaluation,
+  artistKnowledge?: Record<string, ArtistKnowledgeRecord>
 ): boolean {
+  const seedArtistKey = normalizeArtistKey(seed.artist ?? '');
+  const candidateArtistKey = normalizeArtistKey(candidate.artist ?? '');
+  const sameArtist = Boolean(seedArtistKey && seedArtistKey === candidateArtistKey);
+  const providerRadio =
+    candidate.recommendationOrigin === 'yt_radio' ||
+    candidate.smartReason === 'Related track radio' ||
+    candidate.sourceLabel === 'YouTube Music Radio';
+  const knownClash = /(?:vibe_clash|audio_feature_clash|genre_clash)/i.test(
+    evaluation.rejectionReason ?? ''
+  );
+
+  // Provider radio and same-artist links are discovery hints, not proof that
+  // two tracks sound alike. Require independent musical evidence before they
+  // can enter strict queues; otherwise unrelated/metadata-empty tracks were
+  // accepted and displayed as 0% vibe matches.
+  if (knownClash) return false;
+  if (/^language_mismatch/i.test(evaluation.rejectionReason ?? '')) return false;
   if (!evaluation.accepted) return false;
-  if (evaluation.tier === 'high') return true;
-  if (evaluation.audioMatchCount >= 1 && evaluation.similarity >= DEFAULT_MIN_SIMILARITY) {
+
+  if (
+    sameArtist &&
+    evaluation.similarity >= 0.62 &&
+    evaluation.evidenceWeight >= 0.25
+  ) {
     return true;
   }
-  return evaluation.matchedCharacteristics.some((c) =>
-    ['subgenre', 'style', 'artist', 'mood:'].some((prefix) => c.startsWith(prefix))
+
+  if (evaluation.audioMatchCount >= 2 && evaluation.similarity >= 0.62) return true;
+
+  const seedProfile = buildSongProfile(
+    seed,
+    seedArtistKey ? artistKnowledge?.[seedArtistKey] : undefined
   );
+  const candidateProfile = buildSongProfile(
+    candidate,
+    candidateArtistKey ? artistKnowledge?.[candidateArtistKey] : undefined
+  );
+  const taxonomy = compareMusicalTaxonomy(seedProfile, candidateProfile);
+  const reliableSubgenre =
+    seedProfile.subgenres.confidence >= 0.7 &&
+    candidateProfile.subgenres.confidence >= 0.7;
+  if (
+    reliableSubgenre &&
+    (taxonomy.exactSubgenreMatch || taxonomy.adjacentSubgenreMatch)
+  ) {
+    return true;
+  }
+
+  const seedLanguage = getTrackLanguage(seed);
+  const candidateLanguage = getTrackLanguage(candidate);
+  const compatibleLanguage =
+    seedLanguage !== 'unknown' &&
+    candidateLanguage !== 'unknown' &&
+    (seedLanguage === candidateLanguage || areRelatedIndicLanguages(seedLanguage, candidateLanguage));
+
+  // A YouTube Radio candidate by a different artist MUST still carry verified genre/subgenre or mood evidence
+  // (never let generic un-enriched "Worldwide" Top-40 Pop tracks sneak into niche Hip-Hop/Trap queues).
+  const reliableGenreMatch =
+    taxonomy.hasEvidence &&
+    taxonomy.score >= 0.5 &&
+    seedProfile.genres.confidence >= 0.75 &&
+    candidateProfile.genres.confidence >= 0.75;
+  if (reliableGenreMatch && compatibleLanguage && evaluation.similarity >= 0.54) {
+    return true;
+  }
+
+  const sharedMood = evaluation.matchedCharacteristics.some((item) => item.startsWith('mood:'));
+  if (
+    providerRadio &&
+    compatibleLanguage &&
+    sharedMood &&
+    evaluation.similarity >= 0.58 &&
+    evaluation.evidenceWeight >= 0.25
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function normalizeArtistKey(artist?: string): string {
+  const safe = typeof artist === 'string' ? artist : '';
+  return stripTrailingCollaborationSuffix(safe.toLowerCase())
+    .replace(/\(.*?\)|\[.*?\]/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function normalizeSongTitleKey(title?: string): string {
+  const safe = typeof title === 'string' ? title : '';
+  return safe
+    .toLowerCase()
+    .replace(/\(.*?\)|\[.*?\]|\{.*?\}/g, ' ')
+    .replace(
+      /\b(official\s*(music\s*)?(video|audio|lyric\s*video)|hd|4k|hq|explicit|clean|remix|live|ai)\b/gi,
+      ' '
+    )
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function inferLanguageCode(text?: string): string {
+  const safe = typeof text === 'string' ? text : '';
+  if (!safe.trim()) return 'unknown';
+
+  if (/[\u0900-\u097F]/.test(safe)) return 'hi';
+  if (/[\u0A00-\u0A7F]/.test(safe)) return 'pa';
+  if (/[\u0600-\u06FF]/.test(safe)) return 'ur';
+  if (/[\u0B80-\u0BFF]/.test(safe)) return 'ta';
+  if (/[\u0C00-\u0C7F]/.test(safe)) return 'te';
+  if (/[\u0C80-\u0CFF]/.test(safe)) return 'kn';
+  if (/[\u0D00-\u0D7F]/.test(safe)) return 'ml';
+  if (/[\u0980-\u09FF]/.test(safe)) return 'bn';
+  if (/[\u4E00-\u9FFF]/.test(safe)) return 'zh';
+  if (/[\u3040-\u30FF]/.test(safe)) return 'ja';
+  if (/[\uAC00-\uD7AF]/.test(safe)) return 'ko';
+
+  const lower = safe.toLowerCase();
+  if (
+    /\b(bhangra|punjabi|waheguru|shabad|jatt|gabru|pind|mutiyar|yaari|mitran|sohneya|akhiyan|patiala|chandigarh|lahore|kudi|mundey|sanu|tenu|karda|kardi|naal|qismat|pendu|patlo|sardari|wakhra|gallan|nachde|gaddi)\b/.test(
+      lower
+    )
+  ) {
+    return 'pa';
+  }
+  if (
+    /\b(bollywood|hindi|bhajan|aarti|zamana|zindagi|mohabbat|ishq|pyar|pyaar|dil|duniya|tanhai|bewafa|khwab|yaad|yaadein|safar|humdum|humdard|deewana|diwana|maahi|rabba|khuda|sanam|jaan|jaana|tera|mera|teri|meri|humko|tumko|ho\s+gaya|ho\s+gayi|nahi|kyu|karke|kehna|dhundhta|zimedari|ishqiya|fariyad|chahta|hoon|khamosh|khamoshi|alvida|dooriyan|dooriyaan|kali\s+raat|raat|awara|dhokha|barsaat|sukoon|junoon|rooh|ehsaas|arzoo|maula|duaa|sajna|naina|aankhon|chandni|kismat|kahani|saath)\b/.test(
+      lower
+    )
+  ) {
+    return 'hi';
+  }
+  if (/\b(tamil|kollywood)\b/.test(lower)) return 'ta';
+  if (/\b(telugu|tollywood)\b/.test(lower)) return 'te';
+  if (/\b(kannada|sandalwood)\b/.test(lower)) return 'kn';
+  if (/\b(malayalam|mollywood)\b/.test(lower)) return 'ml';
+  if (/\bbengali\b/.test(lower)) return 'bn';
+  if (/\b(haryanvi|rohtakiya|chhaniwala|nyoliwala|deshwal|ragni)\b/.test(lower)) return 'bgc';
+  if (/\bbhojpuri\b/.test(lower)) return 'bho';
+  if (/\bmarathi\b/.test(lower)) return 'mr';
+  if (/\bgujarati\b/.test(lower)) return 'gu';
+  if (/\brajasthani\b/.test(lower)) return 'raj';
+  if (/\burdu\b/.test(lower)) return 'ur';
+  if (
+    /\b(spanish|espanol|español|reggaeton|latin|el\s+chico|de\s+la|aventuras|canción|corazón)\b|[áéíóúñü¿¡]/i.test(
+      lower
+    )
+  ) {
+    return 'es';
+  }
+  if (/\b(french|français)\b/.test(lower)) return 'fr';
+  if (/\b(portuguese|português|funk\s+brasileiro|phonk\s+brasileiro)\b/.test(lower)) return 'pt';
+  if (/\barabic\b/.test(lower)) return 'ar';
+  return 'en';
+}
+
+const WESTERN_ENGLISH_ARTIST_RX =
+  /\b(kanye\s*west|xxxtentacion|travis\s*scott|trippie\s*redd|lyrical\s*lemonade|drake|eminem|kendrick\s*lamar|j\.?\s*cole|lil\s+(?:peep|wayne|uzi|baby|durk|yachty|tecca)|juice\s*wrld|post\s*malone|playboi\s*carti|future|metro\s*boomin|21\s*savage|snoop\s*dogg|2pac|tupac|notorious\s*b\.?i\.?g|nicki\s*minaj|cardi\s*b|tyler,?\s*the\s*creator|frank\s*ocean|a\$ap\s*rocky|asap\s*rocky|taylor\s*swift|the\s*weeknd|justin\s*bieber|ariana\s*grande|billie\s*eilish|dua\s*lipa|ed\s*sheeran|coldplay|imagine\s*dragons|bruno\s*mars|sza|doja\s*cat|olivia\s*rodrigo|daft\s*punk|tame\s*impala|mgmt|disclosure|kaytranada|foster\s*the\s*people|eazy-?e|dr\.?\s*dre|warren\s*g|50\s*cent|pop\s*smoke|kid\s*cudi|mac\s*miller|migos|offset|quavo|young\s*thug|gunna|rod\s*wave|polo\s*g|nba\s*youngboy|ski\s*mask|yeat|ken\s*carson|destroy\s*lonely|kid\s*laroi|iann\s*dior|denzel\s*curry|jack\s*harlow|central\s*cee|linkin\s*park|radiohead|nirvana|arctic\s*monkeys|chase\s+atlantic|don\s*toliver|baby\s*keem|070\s*shake|ty\s*dolla|pusha\s*t)\b/i;
+
+const WESTERN_SUBGENRE_MARKER_RX =
+  /\b(west\s*coast\s*hip[\s-]?hop|east\s*coast\s*hip[\s-]?hop|gangsta\s*rap|g[\s-]?funk|country|bluegrass|americana|grunge|heavy\s*metal|synth[\s-]?pop)\b/i;
+
+export const INDIC_GENRE_OR_LANG_RX =
+  /\b(hindi|bollywood|filmi|punjabi|bhangra|haryanvi|bhojpuri|tamil|telugu|kannada|malayalam|bengali|marathi|gujarati|rajasthani|urdu|desi)\b/i;
+
+function detectNonLatinScriptCode(text: string): string | null {
+  if (/[\u0900-\u097F]/.test(text)) return 'hi';
+  if (/[\u0A00-\u0A7F]/.test(text)) return 'pa';
+  if (/[\u0600-\u06FF]/.test(text)) return 'ur';
+  if (/[\u0B80-\u0BFF]/.test(text)) return 'ta';
+  if (/[\u0C00-\u0C7F]/.test(text)) return 'te';
+  if (/[\u0C80-\u0CFF]/.test(text)) return 'kn';
+  if (/[\u0D00-\u0D7F]/.test(text)) return 'ml';
+  if (/[\u0980-\u09FF]/.test(text)) return 'bn';
+  if (/[\u4E00-\u9FFF]/.test(text)) return 'zh';
+  if (/[\u3040-\u30FF]/.test(text)) return 'ja';
+  if (/[\uAC00-\uD7AF]/.test(text)) return 'ko';
+  return null;
+}
+
+export function hasWesternLanguageContradiction(track?: Track | null): boolean {
+  if (!track) return false;
+  const titleAlbum = `${track.title ?? ''} ${track.album ?? ''}`;
+  if (detectNonLatinScriptCode(`${titleAlbum} ${track.artist ?? ''}`)) return false;
+  const titleLang = inferLanguageCode(titleAlbum);
+  if (titleLang !== 'en' && titleLang !== 'unknown') return false;
+
+  const genreText = `${track.genre ?? ''} ${(track.genres ?? []).join(' ')}`;
+  const hasWesternEvidence =
+    WESTERN_ENGLISH_ARTIST_RX.test(track.artist ?? '') ||
+    WESTERN_SUBGENRE_MARKER_RX.test(genreText);
+  if (!hasWesternEvidence) return false;
+
+  const rawLang = (track.language ?? '').trim().toLowerCase();
+  const parsedLang = rawLang ? inferLanguageCode(rawLang) : 'unknown';
+  const hasPoisonedIndicLang = parsedLang !== 'en' && parsedLang !== 'unknown';
+  const hasPoisonedIndicGenre = INDIC_GENRE_OR_LANG_RX.test(genreText);
+  return hasPoisonedIndicLang || hasPoisonedIndicGenre;
+}
+
+function getTrackLanguage(track: Track): string {
+  const scriptLang = detectNonLatinScriptCode(
+    `${track.title ?? ''} ${track.artist ?? ''} ${track.album ?? ''}`
+  );
+  if (scriptLang) return scriptLang;
+
+  // Detect unmistakable Hinglish/Punjabi track titles/artists even when providers tag them "english"
+  const titleAlbumLang = inferLanguageCode(
+    `${track.title ?? ''} ${track.album ?? ''}`
+  );
+  if (titleAlbumLang !== 'en' && titleAlbumLang !== 'unknown') {
+    return titleAlbumLang;
+  }
+
+  const artistLang = inferLanguageCode(track.artist ?? '');
+  if (artistLang !== 'en' && artistLang !== 'unknown') {
+    return artistLang;
+  }
+
+  if (hasWesternLanguageContradiction(track)) {
+    return 'en';
+  }
+
+  const meta = readOptionalTrackMeta(track);
+  if (meta.languageHint) {
+    return inferLanguageCode(meta.languageHint);
+  }
+  const text = `${track.title ?? ''} ${track.artist ?? ''} ${track.album ?? ''} ${track.genre ?? ''}`;
+  const code = inferLanguageCode(text);
+  if (code !== 'en') return code;
+  // inferLanguageCode falls back to 'en' for any Latin text ("Channa Mereya" included),
+  // so call a Latin track with zero Indic/foreign markers English when a real Western catalog
+  // signal (artist credit, catalog genre tag, Apple catalog ID, or English phrasing) is present.
+  const combinedText = `${track.title ?? ''} ${track.artist ?? ''} ${track.album ?? ''} ${track.genre ?? ''} ${(track.genres ?? []).join(' ')}`;
+  const isAppleGlobalCatalogTrack =
+    track.id.startsWith('apple-song-') ||
+    /\b(apple\s*music|official\s*global\s*catalog)\b/i.test(track.sourceLabel ?? '');
+  const hasRealCatalogGenre =
+    Boolean(
+      track.genre &&
+        !/^(online stream|worldwide|global stream|music|unknown|single|album|youtube music|youtube music radio)$/i.test(
+          track.genre.trim()
+        )
+    ) ||
+    (track.genres ?? []).some(
+      (g) =>
+        !/^(online stream|worldwide|global stream|music|unknown|single|album|youtube music|youtube music radio)$/i.test(
+          g.trim()
+        )
+    );
+  const hasNoIndicOrForeignMarker = !INDIC_GENRE_OR_LANG_RX.test(combinedText);
+  const looksEnglish =
+    WESTERN_ENGLISH_ARTIST_RX.test(track.artist ?? '') ||
+    (hasNoIndicOrForeignMarker && (isAppleGlobalCatalogTrack || hasRealCatalogGenre)) ||
+    /\b(english|the|you|your|my|me|we|us|is|are|was|were|be|of|for|with|from|into|out|in|on|at|to|and|or|but|don'?t|can'?t|won'?t|i'?m|it'?s|that'?s|wish|robbery|goosebumps|blood|pain|life|world|time|dead|fall)\b/i.test(
+      `${track.title ?? ''} ${track.genre ?? ''}`
+    );
+  return looksEnglish ? 'en' : 'unknown';
+}
+
+export function isAiOrJunkTrack(track?: Track | null): boolean {
+  if (!track) return true;
+  const title = typeof track.title === 'string' ? track.title.trim() : '';
+  const artist = typeof track.artist === 'string' ? track.artist.trim() : '';
+  const album = typeof track.album === 'string' ? track.album.trim() : '';
+  const genre = typeof track.genre === 'string' ? track.genre.trim() : '';
+
+  if (!title || !artist) return true;
+  if (/^(unknown\s*artist|untitled\s*track|various\s*artists)$/i.test(artist)) {
+    return true;
+  }
+  if (AI_ARTIST_NAME_PATTERNS.some((rx) => rx.test(artist))) {
+    return true;
+  }
+
+  const titleAndArtist = `${title} ${artist}`;
+  if (AI_TITLE_OR_ARTIST_PATTERNS.some((rx) => rx.test(titleAndArtist))) {
+    return true;
+  }
+
+  const combined = `${title} ${artist} ${album} ${genre} ${track.sourceLabel || ''} ${track.format || ''}`;
+  if (AI_AND_FAKE_PATTERNS.some((rx) => rx.test(combined))) {
+    return true;
+  }
+
+  if (album && STOCK_ALBUM_PATTERNS.some((rx) => rx.test(album))) {
+    return true;
+  }
+
+  const normalizedBareTitle = title
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (GENERIC_GENRE_STOCK_TITLES.has(normalizedBareTitle)) {
+    return true;
+  }
+  if (GENERIC_GENRE_SUFFIX_PATTERN.test(title) || GENERIC_GENRE_FILLER_TITLE_PATTERN.test(title)) {
+    return true;
+  }
+
+  return false;
+}
+
+export function isGenericJunkTrack(track?: Track | null): boolean {
+  return isAiOrJunkTrack(track);
+}
+
+export function isOriginalSeedArtistTrack(
+  anchorTrack: Track | null | undefined,
+  candidateTrack: Track | null | undefined
+): boolean {
+  if (!candidateTrack || isAiOrJunkTrack(candidateTrack)) return false;
+  if (!anchorTrack || isAiOrJunkTrack(anchorTrack)) return true;
+
+  const anchorKey = normalizeArtistKey(anchorTrack.artist ?? '');
+  const candKey = normalizeArtistKey(candidateTrack.artist ?? '');
+  if (!anchorKey || !candKey) return false;
+
+  return anchorKey === candKey;
+}
+
+function extractTrackStyleTokens(track: Track): string[] {
+  const meta = readOptionalTrackMeta(track);
+  const text = `${track.genre ?? ''} ${track.title ?? ''} ${track.artist ?? ''} ${
+    track.album ?? ''
+  } ${meta.moodText}`.toLowerCase();
+  const tokens: string[] = [];
+  for (const kw of STYLE_KEYWORDS) {
+    if (text.includes(kw)) {
+      tokens.push(kw);
+    }
+  }
+  return tokens;
+}
+
+function extractFeaturedCollaborators(rawArtist: string, primaryKey: string): string[] {
+  if (!rawArtist) return [];
+  const parts = splitArtistCreditsList(rawArtist, {
+    includeSlash: true,
+    includeWith: true,
+    includeAnd: true,
+    includeVs: true,
+  });
+
+  const collabKeys: string[] = [];
+  for (const part of parts) {
+    const key = normalizeArtistKey(part);
+    if (key && key !== primaryKey && !collabKeys.includes(key)) {
+      collabKeys.push(key);
+    }
+  }
+  return collabKeys;
+}
+
+export function buildArtistIdentityProfile(
+  seedTrack: Track | null | undefined,
+  historyTracks: readonly Track[] = []
+): [ArtistIdentityProfile, [string, number][]] {
+  const safeSeed = seedTrack ?? null;
+  const firstHistory = historyTracks.length > 0 ? historyTracks[0] ?? null : null;
+  const primarySource = safeSeed ?? firstHistory;
+
+  const rawArtist =
+    (primarySource && typeof primarySource.artist === 'string' ? primarySource.artist : '') ||
+    'Unknown Artist';
+  const displayName = rawArtist.trim() || 'Unknown Artist';
+  const primaryKey = normalizeArtistKey(displayName);
+
+  const matchingTracks = historyTracks.filter((item) => {
+    if (!item || isAiOrJunkTrack(item)) return false;
+    const itemKey = normalizeArtistKey(item.artist ?? '');
+    return Boolean(primaryKey && itemKey && itemKey === primaryKey);
+  });
+
+  const sampleTracks: Track[] = [];
+  if (safeSeed && !isAiOrJunkTrack(safeSeed)) {
+    sampleTracks.push(safeSeed);
+  }
+  for (const item of matchingTracks) {
+    if (!sampleTracks.some((existing) => existing.id === item.id)) {
+      sampleTracks.push(item);
+    }
+    if (sampleTracks.length >= 8) break;
+  }
+
+  const styleTokens = new Map<string, number>();
+  const collabCounts = new Map<string, number>();
+
+  for (const item of sampleTracks) {
+    for (const tok of extractTrackStyleTokens(item)) {
+      styleTokens.set(tok, (styleTokens.get(tok) ?? 0) + 1);
+    }
+    for (const collab of extractFeaturedCollaborators(item.artist ?? '', primaryKey)) {
+      collabCounts.set(collab, (collabCounts.get(collab) ?? 0) + 1);
+    }
+  }
+
+  const sortedCollaborators: [string, number][] = Array.from(collabCounts.entries()).sort(
+    (a: [string, number], b: [string, number]) => b[1] - a[1]
+  );
+
+  const languageSample = [
+    safeSeed?.title ?? '',
+    safeSeed?.artist ?? '',
+    safeSeed?.album ?? '',
+    ...matchingTracks.slice(0, 4).map((t) => `${t.title ?? ''} ${t.artist ?? ''}`),
+  ]
+    .filter((part) => part.trim().length > 0)
+    .join(' ');
+
+  const primaryLanguage = inferLanguageCode(languageSample);
+
+  const profile: ArtistIdentityProfile = {
+    displayName,
+    primaryKey,
+    primaryLanguage,
+    styleTokens,
+    collaborators: sortedCollaborators,
+    sampleTracks,
+  };
+
+  return [profile, sortedCollaborators];
+}
+
+export function isMusicallyCoherent(
+  anchorTrack: Track | null | undefined,
+  candidateTrack: Track | null | undefined,
+  strictRelevance = false,
+  minSimilarity = DEFAULT_MIN_SIMILARITY
+): boolean {
+  if (!candidateTrack || isAiOrJunkTrack(candidateTrack)) return false;
+  if (!anchorTrack || isAiOrJunkTrack(anchorTrack)) return true;
+
+  const evaluation = evaluateMusicalMatch(
+    anchorTrack,
+    candidateTrack,
+    DEFAULT_VIBE_WEIGHTS,
+    strictRelevance ? minSimilarity : 0.4
+  );
+  if (strictRelevance) {
+    return hasStrongMusicalEvidence(anchorTrack, candidateTrack, evaluation);
+  }
+  return (
+    evaluation.tier !== 'unknown' &&
+    evaluation.similarity >= 0.4 &&
+    !evaluation.rejectionReason?.startsWith('vibe_clash') &&
+    !evaluation.rejectionReason?.startsWith('genre_clash') &&
+    !evaluation.rejectionReason?.startsWith('audio_feature_clash') &&
+    !evaluation.rejectionReason?.startsWith('language_mismatch')
+  );
+}
+
+export function scoreUniversalCandidate(
+  candidate: Track,
+  ctx: UniversalRankingContext
+): number {
+  if (!candidate || isAiOrJunkTrack(candidate)) return -9999;
+  if (ctx.failedStreamIds?.has(candidate.id)) return -9999;
+  if (ctx.bannedIds?.includes(candidate.id)) return -9999;
+
+  const mode = ctx.recommendationMode ?? 'auto_queue';
+  const isRadioMode = mode === 'song_radio';
+  let score = 40;
+  const seed = ctx.currentTrack ?? ctx.anchorTrack ?? null;
+  const candTitleKey = normalizeSongTitleKey(candidate.title ?? '');
+  const candArtistKey = normalizeArtistKey(candidate.artist ?? '');
+  const candProfile = buildSongProfile(
+    candidate,
+    candArtistKey ? ctx.artistKnowledge?.[candArtistKey] : undefined
+  );
+
+  if (seed) {
+    const seedArtistKey = normalizeArtistKey(seed.artist ?? '');
+    const seedProfile = buildSongProfile(
+      seed,
+      seedArtistKey ? ctx.artistKnowledge?.[seedArtistKey] : undefined
+    );
+    const evaluation = evaluateMusicalMatch(
+      seed,
+      candidate,
+      DEFAULT_VIBE_WEIGHTS,
+      isRadioMode ? 0.5 : DEFAULT_MIN_SIMILARITY,
+      ctx.artistKnowledge
+    );
+    const similarity = evaluation.tier === 'unknown' ? 0.35 : evaluation.similarity;
+
+    // Primary driver: Auto Queue leans slightly closer on direct similarity; Song Radio blends musical discovery
+    score += similarity * (isRadioMode ? 76 : 90);
+
+    const taxonomy = compareMusicalTaxonomy(seedProfile, candProfile);
+    if (taxonomy.exactSubgenreMatch) {
+      score += 10;
+    } else if (taxonomy.adjacentSubgenreMatch) {
+      score += isRadioMode ? 10 : 5;
+    }
+
+    if (
+      seedProfile.regionalScene.value &&
+      candProfile.regionalScene.value &&
+      seedProfile.regionalScene.value === candProfile.regionalScene.value
+    ) {
+      score += 6;
+    }
+
+    if (seedProfile.releaseYear.value !== null && candProfile.releaseYear.value !== null) {
+      const yrDiff = Math.abs(seedProfile.releaseYear.value - candProfile.releaseYear.value);
+      if (yrDiff <= 6) score += 10;
+      else if (yrDiff <= 12) score += 3;
+      else if (yrDiff >= 16) score -= 18;
+    }
+
+    const seedMeta = readOptionalTrackMeta(seed);
+    const candMeta = readOptionalTrackMeta(candidate);
+    const seedVibe = inferTrackVibe(seed);
+    const candVibe = inferTrackVibe(candidate);
+    const clashes = isClashingVibePair(seedVibe, candVibe) || isAudioFeatureClash(seedMeta, candMeta);
+    if (clashes) {
+      score -= strictPenalty(ctx.strictRelevance);
+    }
+
+    // In Song Radio, favor discovering compatible related/new artists over same-artist dominance
+    if (seedArtistKey && candArtistKey === seedArtistKey) {
+      score += isRadioMode ? 1 : ctx.preferDiscovery ? 2 : 5;
+    } else if (candArtistKey && isRadioMode && !clashes) {
+      score += 8;
+    }
+
+    // Gentle language continuity when compatible; reward strong cross-language vibe matches
+    const seedLang = getTrackLanguage(seed);
+    const candLang = getTrackLanguage(candidate);
+    if (!clashes && seedLang !== 'unknown' && candLang !== 'unknown') {
+      if (seedLang === candLang) {
+        score += 6;
+      } else if (similarity >= 0.62) {
+        score += 4;
+      }
+    }
+
+    if (candidate.recommendationOrigin === 'yt_radio') {
+      score += 5;
+    }
+
+    if (ctx.strictRelevance && !evaluation.accepted) {
+      score -= 25;
+    }
+  }
+
+  const tasteEval = evaluateTasteAlignment(candProfile, ctx.tasteModel, ctx.flowStats);
+  if (tasteEval.score > 0) {
+    score += tasteEval.score * (isRadioMode ? 14 : 18);
+  } else if (tasteEval.isRepeatedlySkipped) {
+    score -= 28;
+  }
+
+  if (ctx.favoriteIds?.includes(candidate.id)) {
+    score += 12;
+  }
+
+  const stats = ctx.flowStats?.[candidate.id];
+  if (stats && !ctx.tasteModel) {
+    score += Math.min(18, (stats.plays ?? 0) * 2.5);
+    score -= Math.min(45, (stats.skips ?? 0) * 14);
+  }
+
+  const recentIndex = ctx.recentIds ? ctx.recentIds.indexOf(candidate.id) : -1;
+  if (recentIndex >= 0) {
+    score -= Math.max(10, 26 - recentIndex * 2);
+  }
+
+  if (ctx.sessionPlayedIds?.has(candidate.id)) {
+    score -= 70;
+  }
+  if (candTitleKey && ctx.sessionPlayedTitles?.has(candTitleKey)) {
+    score -= 60;
+  }
+  if (candArtistKey && ctx.sessionPlayedArtists?.has(candArtistKey)) {
+    score -= isRadioMode ? 14 : ctx.preferDiscovery ? 10 : 5;
+  }
+
+  if (candidate.audioUrl?.startsWith('http') || candidate.ytVideoId) {
+    score += 5;
+  }
+
+  return score;
+}
+
+function strictPenalty(strictRelevance?: boolean): number {
+  return strictRelevance ? 45 : 28;
+}
+
+function formatRecommendationExplanation(
+  evaluation: MusicalMatchEvaluation,
+  seed: Track,
+  candidate: Track,
+  seedProfile: SongProfile,
+  candProfile: SongProfile,
+  ctx: UniversalRankingContext
+): string {
+  const mode = ctx.recommendationMode ?? 'auto_queue';
+  const tags: string[] = [];
+
+  if (evaluation.matchedCharacteristics.includes('subgenre')) {
+    const sg = candProfile.subgenres.value?.[0];
+    tags.push(sg ? `Similar subgenre (${sg})` : 'Similar subgenre');
+  } else if (evaluation.matchedCharacteristics.includes('style')) {
+    tags.push('Similar musical style');
+  }
+  if (evaluation.audioMatchCount >= 2) {
+    tags.push('Similar audio characteristics');
+  }
+  if (evaluation.matchedCharacteristics.some((c) => c.startsWith('mood:'))) {
+    tags.push('Similar mood');
+  }
+  if (evaluation.matchedCharacteristics.includes('era') && candProfile.era.value) {
+    tags.push(`Same musical era (${candProfile.era.value})`);
+  }
+
+  const seedArtist = normalizeArtistKey(seed.artist ?? '');
+  const candArtist = normalizeArtistKey(candidate.artist ?? '');
+  if (seedArtist && candArtist && seedArtist !== candArtist) {
+    const tasteEval = evaluateTasteAlignment(candProfile, ctx.tasteModel, ctx.flowStats);
+    if (tasteEval.hasStrongPositiveAffinity) {
+      tags.push('Based on listening history');
+    } else if (
+      candProfile.subgenres.value &&
+      seedProfile.subgenres.value &&
+      mode === 'song_radio'
+    ) {
+      tags.push('Related artist');
+    }
+  }
+
+  if (tags.length === 0) {
+    if (evaluation.matchedCharacteristics.includes('radio_graph')) {
+      tags.push(mode === 'song_radio' ? 'Discover related music' : 'Related track radio');
+    } else if (evaluation.matchedCharacteristics.includes('genre')) {
+      tags.push('Similar musical style');
+    }
+  }
+
+  const pct = Math.round(evaluation.similarity * 100);
+  return tags.length > 0 ? `${tags.slice(0, 2).join(' • ')} (${pct}%)` : `${pct}% vibe match`;
+}
+
+export function learnArtistKnowledgeFromTracks(
+  tracks: readonly Track[],
+  existing: Record<string, ArtistKnowledgeRecord> = {}
+): ArtistKnowledgeRecord[] {
+  const updated = new Map<string, ArtistKnowledgeRecord>();
+  const now = Date.now();
+
+  for (const tr of tracks) {
+    if (!tr || isAiOrJunkTrack(tr)) continue;
+    const key = normalizeArtistKey(tr.artist ?? '');
+    if (!key) continue;
+
+    const profile = buildSongProfile(tr, existing[key]);
+    const prev = updated.get(key) ?? existing[key];
+    const genreSet = new Set<string>([
+      ...(prev?.genres ?? []),
+      ...(profile.genres.value ?? []),
+    ]);
+    const subSet = new Set<string>([
+      ...(prev?.subgenres ?? []),
+      ...(profile.subgenres.value ?? []),
+    ]);
+    const relatedSet = new Set<string>([
+      ...(prev?.relatedArtists ?? []),
+      ...profile.featuredArtists,
+    ]);
+
+    const nextSamples = (prev?.sampleCount ?? 0) + 1;
+    updated.set(key, {
+      artistKey: key,
+      displayName: prev?.displayName || tr.artist,
+      genres: [...genreSet].slice(0, 8),
+      subgenres: [...subSet].slice(0, 10),
+      regionalScene: prev?.regionalScene || profile.regionalScene.value || undefined,
+      language: prev?.language || profile.language.value || undefined,
+      relatedArtists: [...relatedSet].slice(0, 16),
+      sampleCount: nextSamples,
+      confidence: Math.min(0.92, 0.45 + nextSamples * 0.08),
+      updatedAt: now,
+    });
+  }
+
+  return [...updated.values()];
+}
+
+export function rankUniversalRecommendations(ctx: UniversalRankingContext): Track[] {
+  const limit = ctx.limit ?? 12;
+  const mode = ctx.recommendationMode ?? 'auto_queue';
+  const seed = ctx.currentTrack ?? ctx.anchorTrack ?? null;
+  const minSimilarity = ctx.minSimilarity ?? (mode === 'song_radio' ? 0.5 : DEFAULT_MIN_SIMILARITY);
+  const seedTitleKey = seed ? normalizeSongTitleKey(seed.title ?? '') : '';
+  const seedArtistKey = seed ? normalizeArtistKey(seed.artist ?? '') : '';
+  const seedProfile = seed
+    ? buildSongProfile(seed, seedArtistKey ? ctx.artistKnowledge?.[seedArtistKey] : undefined)
+    : null;
+
+  const seenIds = new Set<string>();
+  const acceptedCanonicalTracks: Track[] = [];
+  const seenCanonicalKeys = new Set<string>();
+  const primaryPool: Track[] = [];
+  const fallbackPool: Track[] = [];
+  const now = Date.now();
+
+  for (const item of ctx.candidatePool) {
+    if (!item || !item.id || isAiOrJunkTrack(item)) continue;
+    if (seed && (item.id === seed.id || areCanonicalDuplicates(seed, item))) continue;
+    if (ctx.failedStreamIds?.has(item.id) || ctx.bannedIds?.includes(item.id)) continue;
+    if (seenIds.has(item.id)) continue;
+
+    const canonical = buildCanonicalIdentity(item);
+    const titleKey = normalizeSongTitleKey(item.title ?? '');
+    if (seedTitleKey && titleKey && titleKey === seedTitleKey && canonical.version === seedProfile?.version) {
+      continue;
+    }
+    if (seenCanonicalKeys.has(canonical.canonicalKey)) continue;
+    if (acceptedCanonicalTracks.some((ex) => areCanonicalDuplicates(item, ex))) continue;
+
+    seenIds.add(item.id);
+    seenCanonicalKeys.add(canonical.canonicalKey);
+
+    const alreadyPlayed =
+      Boolean(ctx.sessionPlayedIds?.has(item.id)) ||
+      Boolean(titleKey && ctx.sessionPlayedTitles?.has(titleKey));
+    if (alreadyPlayed) {
+      if (seed) {
+        pushRecommendationDiagnostic({
+          seedId: seed.id,
+          seedTitle: seed.title,
+          seedArtist: seed.artist,
+          candidateId: item.id,
+          candidateTitle: item.title,
+          candidateArtist: item.artist,
+          source: item.sourceLabel || item.genre || 'catalog',
+          availableFeatures: readAvailableFeatureList(readOptionalTrackMeta(item)),
+          similarity: 0,
+          evidenceWeight: 0,
+          tier: 'unknown',
+          matchedCharacteristics: [],
+          accepted: false,
+          rejectionReason: 'duplicate_or_recently_played',
+          timestamp: now,
+        });
+      }
+      continue;
+    }
+
+    if (seed && seedProfile) {
+      const candArtistKey = normalizeArtistKey(item.artist ?? '');
+      const candProfile = buildSongProfile(
+        item,
+        candArtistKey ? ctx.artistKnowledge?.[candArtistKey] : undefined
+      );
+      const evaluation = evaluateMusicalMatch(
+        seed,
+        item,
+        DEFAULT_VIBE_WEIGHTS,
+        minSimilarity,
+        ctx.artistKnowledge
+      );
+      // Guard session continuity against jarring swings from original user anchor
+      const anchorClash =
+        ctx.anchorTrack && ctx.anchorTrack.id !== seed.id
+          ? isClashingVibePair(inferTrackVibe(ctx.anchorTrack), inferTrackVibe(item)) ||
+            isAudioFeatureClash(readOptionalTrackMeta(ctx.anchorTrack), readOptionalTrackMeta(item))
+          : false;
+      const directMusicalClash = /(?:vibe_clash|audio_feature_clash|genre_clash)/i.test(
+        evaluation.rejectionReason ?? ''
+      );
+
+      const hasIndependentEvidence =
+        !ctx.strictRelevance ||
+        hasStrongMusicalEvidence(seed, item, evaluation, ctx.artistKnowledge);
+      const accepted = hasIndependentEvidence && !anchorClash && !directMusicalClash;
+      const reason = anchorClash
+        ? 'session_anchor_vibe_clash'
+        : directMusicalClash
+          ? evaluation.rejectionReason
+        : !hasIndependentEvidence
+          ? 'insufficient_independent_similarity_evidence'
+          : evaluation.rejectionReason;
+
+      pushRecommendationDiagnostic({
+        seedId: seed.id,
+        seedTitle: seed.title,
+        seedArtist: seed.artist,
+        candidateId: item.id,
+        candidateTitle: item.title,
+        candidateArtist: item.artist,
+        source: item.sourceLabel || item.genre || 'catalog',
+        availableFeatures: readAvailableFeatureList(readOptionalTrackMeta(item)),
+        similarity: Number(evaluation.similarity.toFixed(3)),
+        evidenceWeight: Number(evaluation.evidenceWeight.toFixed(3)),
+        tier: evaluation.tier,
+        matchedCharacteristics: evaluation.matchedCharacteristics,
+        accepted,
+        rejectionReason: accepted ? undefined : reason,
+        timestamp: now,
+      });
+
+      if (!accepted) {
+        if (
+          !ctx.strictRelevance &&
+          !anchorClash &&
+          !reason?.startsWith('vibe_clash') &&
+          !reason?.startsWith('genre_clash') &&
+          !reason?.startsWith('audio_feature_clash') &&
+          !reason?.startsWith('language_mismatch') &&
+          !reason?.startsWith('unknown_similarity')
+        ) {
+          fallbackPool.push(item);
+        }
+        continue;
+      }
+
+      acceptedCanonicalTracks.push(item);
+      const reasonSummary = formatRecommendationExplanation(
+        evaluation,
+        seed,
+        item,
+        seedProfile,
+        candProfile,
+        ctx
+      );
+      primaryPool.push({
+        ...item,
+        smartReason: reasonSummary || item.smartReason,
+      });
+    } else {
+      acceptedCanonicalTracks.push(item);
+      primaryPool.push(item);
+    }
+  }
+
+  primaryPool.sort((a, b) => scoreUniversalCandidate(b, ctx) - scoreUniversalCandidate(a, ctx));
+
+  // Quality over quantity: never pad strict recommendations with rejected or repeated songs
+  const sourceList = ctx.strictRelevance
+    ? primaryPool
+    : primaryPool.length > 0
+      ? primaryPool
+      : fallbackPool.sort((a, b) => scoreUniversalCandidate(b, ctx) - scoreUniversalCandidate(a, ctx));
+
+  // Enforce per-artist variety cap, honor already-queued upcoming artists, and prevent back-to-back artist streaks
+  const diversified: Track[] = [];
+  const artistCounts = new Map<string, number>(seedArtistKey ? [[seedArtistKey, 1]] : []);
+  let lastPickedArtistKey = seedArtistKey;
+  for (const existingTrack of ctx.existingUpcomingTracks ?? []) {
+    const existingArtistKey = normalizeArtistKey(existingTrack.artist ?? '');
+    if (existingArtistKey) {
+      artistCounts.set(existingArtistKey, (artistCounts.get(existingArtistKey) ?? 0) + 1);
+      lastPickedArtistKey = existingArtistKey;
+    }
+  }
+  const hasDifferentArtistCandidate = sourceList.some((item) => {
+    const k = normalizeArtistKey(item.artist ?? '') || item.id;
+    return Boolean(k && k !== seedArtistKey);
+  });
+  const maxArtistCap = 2;
+  const seedArtistCap = hasDifferentArtistCandidate ? maxArtistCap : maxArtistCap + 1;
+  const remaining = [...sourceList];
+
+  while (remaining.length > 0 && diversified.length < limit) {
+    let pickIdx = remaining.findIndex((item) => {
+      const aKey = normalizeArtistKey(item.artist ?? '') || item.id;
+      const cap = aKey === seedArtistKey ? seedArtistCap : maxArtistCap;
+      return (artistCounts.get(aKey) ?? 0) < cap && aKey !== lastPickedArtistKey;
+    });
+    if (pickIdx === -1) {
+      pickIdx = remaining.findIndex((item) => {
+        const aKey = normalizeArtistKey(item.artist ?? '') || item.id;
+        const cap = aKey === seedArtistKey ? seedArtistCap : maxArtistCap;
+        return (artistCounts.get(aKey) ?? 0) < cap;
+      });
+    }
+    if (pickIdx === -1) break;
+
+    const [picked] = remaining.splice(pickIdx, 1);
+    const pickedArtistKey = normalizeArtistKey(picked.artist ?? '') || picked.id;
+    artistCounts.set(pickedArtistKey, (artistCounts.get(pickedArtistKey) ?? 0) + 1);
+    lastPickedArtistKey = pickedArtistKey;
+    diversified.push(picked);
+  }
+
+  return diversified.slice(0, limit);
 }

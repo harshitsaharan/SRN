@@ -8,10 +8,7 @@ import { getArtworkFallbackUrls, upgradeArtworkUrl } from '../utils/artworkEngin
 import {
   clearRecommendationDiagnostics,
   computeVibeSimilarityScore,
-  detectKnownIndicArtistLanguage,
   evaluateMusicalMatch,
-  hasWesternLanguageContradiction,
-  inferLanguageCode,
   getRecentRecommendationDiagnostics,
   inferTrackVibe,
   isAiOrJunkTrack,
@@ -796,6 +793,7 @@ test('SongProfile & taxonomy engine dynamically match Eazy-E "It\'s On" with Wes
   assert.ok(ids.includes(gFunkMatch.id), 'Adjacent G-Funk from same era should qualify');
   assert.ok(!ids.includes(modernPopClash.id), 'Unrelated modern Synth-Pop must be rejected');
 });
+
 test('canonical track deduplication merges cross-provider duplicates safely while keeping distinct versions separate', () => {
   const saavnOrig = track('saavn-abc', 'Daft Punk', {
     title: 'Get Lucky (feat. Pharrell Williams)',
@@ -1489,163 +1487,4 @@ test('hybrid Alternative seed ("JASIAH - IMAGINATION") without ReccoBeats still 
   assert.ok(ids.includes(jasiahFdd.id), 'Same-artist Hip-Hop/Rap track should qualify for Alternative seed');
   assert.ok(ids.includes(denzelPeer.id), 'Hip-Hop/Rap peer should qualify for hybrid Alternative seed');
   assert.ok(!ids.includes(hindiClash.id), 'Unrelated Hindi track must stay blocked');
-});
-
-
-test('blocks rap instrumentals, beatmaker uploads, and kids songs across junk filters', () => {
-  const futureInstrumental = track('audius-future-inst', 'Zws Beats', {
-    title: 'Future (Rap Instrumental)',
-    album: 'One Second (Rap Instrumental)',
-    genre: 'Hip-Hop/Rap',
-    genres: ['Hip-Hop/Rap'],
-  });
-  const beatmakerOfficial = track('audius-zws-official', 'Zws Beats Official', {
-    title: 'One Second',
-    genre: 'Hip-Hop/Rap',
-  });
-  const beatmakerTypo = track('audius-zws-beeats', 'Zws Beeats', {
-    title: 'Dark Trap Loop',
-    genre: 'Hip-Hop/Rap',
-  });
-  const abcKids = track('yt-abc-kids', 'TickleCake', {
-    title: 'ABC Song for Kids',
-    album: 'Global Music Catalog',
-    genre: 'Worldwide',
-  });
-  const legitFuture = track('apple-future-mask-off', 'Future', {
-    title: 'Mask Off',
-    album: 'FUTURE',
-    genre: 'Hip-Hop/Rap',
-    genres: ['Hip-Hop/Rap'],
-  });
-
-  assert.equal(isAiOrJunkTrack(futureInstrumental), true);
-  assert.equal(isAiOrJunkTrack(beatmakerOfficial), true);
-  assert.equal(isAiOrJunkTrack(beatmakerTypo), true);
-  assert.equal(isAiOrJunkTrack(abcKids), true);
-  assert.equal(
-    isCompilationOrJunkVideo(abcKids.title, abcKids.duration, abcKids.artist, ''),
-    true
-  );
-  assert.equal(
-    isCompilationOrJunkVideo(futureInstrumental.title, futureInstrumental.duration, futureInstrumental.artist, ''),
-    true
-  );
-  assert.equal(isAiOrJunkTrack(legitFuture), false);
-});
-
-test('keeps Punjabi/Haryanvi/Hindi artists with English titles out of English Hip-Hop Smart Shuffle while keeping Hanumankind', () => {
-  const kanyeSeed = track('apple-kanye-true-love', 'Kanye West', {
-    title: 'True Love',
-    album: 'Donda 2',
-    genre: 'Hip-Hop/Rap',
-    genres: ['Hip-Hop/Rap'],
-    language: 'punjabi',
-    sourceLabel: 'Official Global Catalog',
-  });
-
-  const shubhOneLove = track('apple-song-shubh-one-love', 'Shubh', {
-    title: 'One Love',
-    album: 'One Love - Single',
-    genre: 'Hip-Hop/Rap',
-    genres: ['Hip-Hop/Rap'],
-    language: '',
-    sourceLabel: 'Official Global Catalog',
-  });
-
-  const moosewala295 = track('apple-song-smw-295', 'Sidhu Moose Wala', {
-    title: '295',
-    album: 'Moosetape',
-    genre: 'Hip-Hop/Rap',
-    genres: ['Hip-Hop/Rap'],
-    language: '',
-    sourceLabel: 'Official Global Catalog',
-  });
-
-  const sadhuLife = track('saavn-sandeep-sadhu', 'Sandeep Pandit Rohtakiya', {
-    title: 'Sadhu Life',
-    genre: 'Haryanvi',
-    language: 'haryanvi',
-  });
-
-  const eightParche = track('saavn-8-parche', 'Baani Sandhu, Gur Sidhu', {
-    title: '8 Parche',
-    genre: 'Punjabi',
-    language: 'punjabi',
-  });
-
-  const hanumankind = track('apple-song-big-dawgs', 'Hanumankind', {
-    title: 'Big Dawgs',
-    album: 'Big Dawgs - Single',
-    genre: 'Hip-Hop/Rap',
-    genres: ['Hip-Hop/Rap'],
-    language: '',
-    sourceLabel: 'Official Global Catalog',
-  });
-
-  const juicePeer = track('apple-song-lucid', 'Juice WRLD', {
-    title: 'Lucid Dreams',
-    album: 'Goodbye & Good Riddance',
-    genre: 'Hip-Hop/Rap',
-    genres: ['Hip-Hop/Rap'],
-    language: '',
-    sourceLabel: 'Official Global Catalog',
-  });
-
-  assert.equal(hasWesternLanguageContradiction(kanyeSeed), true);
-  assert.equal(detectKnownIndicArtistLanguage('Shubh'), 'pa');
-  assert.equal(inferLanguageCode('Sidhu Moose Wala'), 'pa');
-  assert.equal(inferLanguageCode('Hanumankind'), 'en');
-
-  const ranked = rankUniversalRecommendations({
-    anchorTrack: kanyeSeed,
-    currentTrack: kanyeSeed,
-    candidatePool: [shubhOneLove, moosewala295, sadhuLife, eightParche, hanumankind, juicePeer],
-    strictRelevance: true,
-    limit: 6,
-  });
-
-  const ids = ranked.map((t) => t.id);
-  assert.ok(!ids.includes(shubhOneLove.id), 'Shubh - One Love must NOT leak into Kanye West English rap queue');
-  assert.ok(!ids.includes(moosewala295.id), 'Sidhu Moose Wala - 295 must NOT leak into Kanye West queue');
-  assert.ok(!ids.includes(sadhuLife.id), 'Sandeep Pandit Haryanvi track must NOT leak into Kanye West queue');
-  assert.ok(!ids.includes(eightParche.id), '8 Parche must NOT leak into Kanye West queue');
-  assert.ok(ids.includes(hanumankind.id), 'English rap track Hanumankind - Big Dawgs should qualify');
-  assert.ok(ids.includes(juicePeer.id), 'Western rap peer Juice WRLD should qualify');
-});
-
-test('heals poisoned IndexedDB ArtistKnowledge records for Western English artists', () => {
-  const poisonedKanyeKnowledge = {
-    'kanye west': {
-      artistKey: 'kanye west',
-      displayName: 'Kanye West',
-      genres: ['punjabi', 'hip-hop'],
-      subgenres: ['punjabi pop', 'trap'],
-      regionalScene: 'punjabi_scene',
-      language: 'punjabi',
-      relatedArtists: [],
-      sampleCount: 2,
-      confidence: 0.75,
-      updatedAt: 1000,
-    },
-  };
-
-  const kanyeTrack = track('apple-kanye-heartless', 'Kanye West', {
-    title: 'Heartless',
-    album: '808s & Heartbreak',
-    genre: 'Hip-Hop/Rap',
-    genres: ['Hip-Hop/Rap'],
-    language: 'punjabi',
-  });
-
-  const profile = buildSongProfile(kanyeTrack, poisonedKanyeKnowledge['kanye west']);
-  assert.equal(profile.language.value, 'english');
-  assert.ok(!profile.genres.value?.includes('punjabi'));
-
-  const updated = learnArtistKnowledgeFromTracks([kanyeTrack], poisonedKanyeKnowledge);
-  assert.equal(updated.length, 1);
-  assert.equal(updated[0].language, 'english');
-  assert.equal(updated[0].regionalScene, undefined);
-  assert.ok(!updated[0].genres.includes('punjabi'));
-  assert.ok(!updated[0].subgenres.includes('punjabi pop'));
 });

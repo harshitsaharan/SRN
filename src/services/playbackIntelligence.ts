@@ -26,13 +26,10 @@ import {
   evaluateMusicalMatch,
   hasStrongMusicalEvidence,
   hasWesternLanguageContradiction,
-  INDIC_GENRE_OR_LANG_RX,
-  inferLanguageCode,
   inferTrackVibe,
   isAiOrJunkTrack,
   learnArtistKnowledgeFromTracks,
   rankUniversalRecommendations,
-  WESTERN_ENGLISH_ARTIST_RX,
   type RecommendationStrategyMode,
 } from './universalRecommendationEngine';
 import {
@@ -70,59 +67,29 @@ function normalizeTitleKey(title: string): string {
     .trim();
 }
 
-export function buildVibeQuery(track: Track): string {
-  const poisonedIndic = hasWesternLanguageContradiction(track);
-  const cleanGenres = [...(track.genres ?? []), track.genre]
-    .map((value) => (value || '').trim())
-    .filter(
-      (value) =>
-        Boolean(value) &&
-        !/^(online stream|worldwide|global stream|official global catalog|youtube music|youtube music radio|jiosaavn|unknown|album|music|single|song|general|english)$/i.test(
-          value
-        ) &&
-        !(poisonedIndic && INDIC_GENRE_OR_LANG_RX.test(value))
-    );
-  const rawLang = poisonedIndic
+function buildVibeQuery(track: Track): string {
+  const rawLang = hasWesternLanguageContradiction(track)
     ? 'english'
     : (track.language || '').trim().toLowerCase();
-  const haystack = poisonedIndic
-    ? (track.moodTags ?? []).join(' ').toLowerCase()
-    : `${cleanGenres.join(' ')} ${(track.moodTags ?? []).join(' ')}`.toLowerCase();
-  const titleArtistCode = inferLanguageCode(`${track.title ?? ''} ${track.artist ?? ''} ${track.album ?? ''}`);
-  const isPunjabi =
-    !poisonedIndic &&
-    (titleArtistCode === 'pa' || /\b(punjabi|bhangra|jatt|gabru|pind|yaari|mitran|akhiyan|qismat)\b/.test(haystack));
-  const isHaryanvi = !poisonedIndic && (titleArtistCode === 'bgc' || /\bharyanvi\b/.test(haystack));
-  const isHindi =
-    !poisonedIndic &&
-    (titleArtistCode === 'hi' ||
-      /\b(hindi|bollywood|zamana|zindagi|mohabbat|ishq|pyaar|pyar|dil|tanhai|bewafa|yaad|safar|ho\s+gaya)\b/.test(
-        haystack
-      ));
-  const isEnglish =
-    poisonedIndic ||
-    rawLang === 'english' ||
-    rawLang === 'en' ||
-    (!isPunjabi && !isHindi && !isHaryanvi && WESTERN_ENGLISH_ARTIST_RX.test(track.artist ?? ''));
-
+  const haystack = `${track.genre} ${(track.genres ?? []).join(' ')} ${(track.moodTags ?? []).join(' ')}`.toLowerCase();
+  const isPunjabi = /\b(punjabi|bhangra|jatt|gabru|pind|yaari|mitran|akhiyan|qismat)\b/.test(haystack);
+  const isHindi = /\b(hindi|bollywood|zamana|zindagi|mohabbat|ishq|pyaar|pyar|dil|tanhai|bewafa|yaad|safar|ho\s+gaya)\b/.test(haystack);
   const langPrefix = isPunjabi
     ? 'punjabi '
-    : isHaryanvi
-      ? 'haryanvi '
-      : isHindi
-        ? 'hindi '
-        : isEnglish
-          ? 'english '
-          : rawLang && !['unknown', 'instrumental', 'none'].includes(rawLang)
-            ? `${rawLang} `
-            : '';
+    : isHindi
+      ? 'hindi '
+      : rawLang && !['unknown', 'english', 'instrumental', 'none'].includes(rawLang)
+        ? `${rawLang} `
+        : '';
   const primaryArtist = extractPrimaryArtistName(track.artist);
   const cleanArtist =
     primaryArtist && !['artist', 'unknown artist', 'local library'].includes(primaryArtist.toLowerCase())
       ? primaryArtist
       : '';
 
-  const genre = cleanGenres[0];
+  const genre = [...(track.genres ?? []), track.genre]
+    .map((value) => value.trim())
+    .find((value) => value && !/^(online stream|worldwide|global stream|unknown|album|music)$/i.test(value));
   const vibeQueryByBucket = {
     sad: 'sad emotional songs',
     romantic: 'romantic love songs',
@@ -132,15 +99,9 @@ export function buildVibeQuery(track: Track): string {
     devotional_sufi: 'devotional sufi songs',
     melodic_general: '',
   } as const;
-  const vibeBucket = inferTrackVibe(track);
-  const inferredVibe = vibeQueryByBucket[vibeBucket];
-  const genreOverlapsVibe =
-    Boolean(genre) &&
-    vibeBucket === 'hiphop_urban' &&
-    /\b(hip[\s-]?hop|rap|trap|drill)\b/i.test(genre ?? '');
-  const effectiveGenre = genreOverlapsVibe ? '' : genre;
-  const queryParts = [langPrefix.trim(), effectiveGenre, inferredVibe].filter(Boolean);
-  if (inferredVibe || effectiveGenre) return queryParts.join(' ').trim();
+  const inferredVibe = vibeQueryByBucket[inferTrackVibe(track)];
+  const queryParts = [langPrefix.trim(), genre, inferredVibe].filter(Boolean);
+  if (inferredVibe || genre) return queryParts.join(' ').trim();
   return `${langPrefix}${cleanArtist || track.title} songs`.trim();
 }
 
