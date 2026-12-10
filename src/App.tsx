@@ -1377,9 +1377,12 @@ export function App() {
 
       if (!resolvedUrl) {
         if (isStale()) return;
+        // With no YouTube id to fall back on, this lookup is the only way to find audio,
+        // so give it time instead of failing on a slow network.
+        const altWaitMs = track.ytVideoId ? 2200 : 7000;
         const [altRes, altStreamRes] = await Promise.allSettled([
-          withTimeout(resolveAlternateTrackSource(track, controller.signal), 2200, null),
-          withTimeout(resolveAlternateTrackStream(track, controller.signal), 2200, null),
+          withTimeout(resolveAlternateTrackSource(track, controller.signal), altWaitMs, null),
+          withTimeout(resolveAlternateTrackStream(track, controller.signal), altWaitMs, null),
         ]);
         if (isStale()) return;
 
