@@ -2645,6 +2645,34 @@ export async function fetchSmartShuffleRecommendations(
     const mergedGlobal = enrichWithYt([...extraGlobalTracks, ...appleArtistRes, ...globalArtistRes]);
     pool = [...pool, ...mergedGlobal];
 
+    // Songs from other sources carry no genre. If the official catalog told us this artist's genre
+    // (from any of its songs fetched above), use that: it is the artist's own evidence, not the seed's.
+    const artistGenreVotes = new Map<string, Map<string, number>>();
+    for (const t of [...appleArtistRes, ...extraGlobalTracks]) {
+      const g = (t.genre || '').trim();
+      if (!g || GENERIC_CATALOG_GENRES.has(g.toLowerCase())) continue;
+      for (const credit of splitArtistCredits(t.artist)) {
+        const key = normalizeTitleKey(credit);
+        if (!key) continue;
+        const votes = artistGenreVotes.get(key) ?? new Map<string, number>();
+        votes.set(g, (votes.get(g) ?? 0) + 1);
+        artistGenreVotes.set(key, votes);
+      }
+    }
+    pool = pool.map((t) => {
+      const hasOwn =
+        (t.genres ?? []).some((g) => g && !GENERIC_CATALOG_GENRES.has(g.toLowerCase())) ||
+        (t.genre && !GENERIC_CATALOG_GENRES.has(t.genre.toLowerCase()));
+      if (hasOwn) return t;
+      for (const credit of splitArtistCredits(t.artist)) {
+        const votes = artistGenreVotes.get(normalizeTitleKey(credit));
+        if (!votes) continue;
+        const best = [...votes.entries()].sort((a, b) => b[1] - a[1])[0][0];
+        return { ...t, genre: best, genres: [best] };
+      }
+      return t;
+    });
+
     // Only query Audius if non-spam pool is still sparse; searchAudiusCatalog itself strips generic beat spam
     const cleanNonSpamCount = pool.filter((t) => !isLowQualityVariant(t, seedTrack)).length;
     if (cleanNonSpamCount < 8 && !signal?.aborted) {

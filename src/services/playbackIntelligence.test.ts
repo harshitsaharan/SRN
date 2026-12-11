@@ -556,3 +556,21 @@ test('a metal seed excludes pop songs and keeps rock and metal', () => {
   assert.ok(!queue.some((t) => t.id.startsWith('p-')));
   assert.ok(queue.length >= 6);
 });
+
+test('collab credits do not override real tags, and untagged pop/dance/rock acts are kept out of a rap queue', () => {
+  assert.equal(inferGenreFamily({ artist: 'Jung Kook, Latto', genre: 'Pop', genres: ['Pop'] }), 'pop');
+  assert.equal(inferGenreFamily({ artist: 'Jason Derulo, Nicki Minaj, Ty Dolla $ign', genre: 'Pop' }), 'pop');
+  assert.equal(inferGenreFamily({ artist: 'Lil Peep', genre: 'Alternative', genres: ['Alternative'] }), 'hiphop');
+
+  const seed = track('ok', 'Kanye West, Ye, Don Toliver', { title: 'OK', genre: 'Worldwide', language: 'english' });
+  const rap = ['Travis Scott', 'Future', 'Drake', 'Kendrick Lamar'].map((a, i) => rapPeer(`rap-${i}`, a, { radioRank: i }));
+  const intruders = [
+    track('i-1', 'Tame Impala', { title: 'Dracula', genre: 'Worldwide', language: 'english' }),
+    track('i-2', 'Hugel, SOLTO (FR)', { title: 'Jamaican Love', genre: 'Worldwide', language: 'english' }),
+    track('i-3', 'Martin Garrix, Aitana', { title: 'Not Giving In', genre: 'Worldwide', language: 'english' }),
+    track('i-4', 'Jung Kook, Latto', { title: 'Seven', genre: 'Pop', genres: ['Pop'], language: 'english' }),
+    track('i-5', 'Jason Derulo, Nicki Minaj', { title: 'Swalla', genre: 'Pop', genres: ['Pop'], language: 'english' }),
+  ];
+  const queue = recommendCandidates(seed, [...intruders, ...rap], [], [], 10, 5000, [], [], seed);
+  assert.deepEqual(queue.map((t) => t.id).sort(), ['rap-0', 'rap-1', 'rap-2', 'rap-3']);
+});

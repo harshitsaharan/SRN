@@ -450,7 +450,7 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
   const confirmedGenreCount = allCandidates.filter(
     (c) => c.genreRelation === 'same' || c.genreRelation === 'near'
   ).length;
-  const keepUnknownGenre = confirmedGenreCount < Math.min(targetLength, 6);
+  const keepUnknownGenre = confirmedGenreCount < Math.min(targetLength, 3);
   const pool = allCandidates.filter(
     (c) => c.genreRelation !== 'conflict' && (keepUnknownGenre || c.genreRelation !== 'unknown')
   );

@@ -50,6 +50,14 @@ const KNOWN_RAP_ARTIST_RX = new RegExp(
   'i'
 );
 
+/** Mainstream pop / dance / rock acts, used only when a song carries no genre tag at all. */
+const KNOWN_OTHER_ARTISTS: Array<[GenreFamily, RegExp]> = [
+  ['electronic', /\b(?:hugel|martin garrix|david guetta|calvin harris|avicii|alan walker|marshmello|skrillex|zedd|kygo|tiesto|tiësto|swedish house mafia|the chainsmokers|diplo|major lazer|armin van buuren|afrojack|steve aoki|deadmau5|illenium|seven lions|odesza|flume)\b/i],
+  ['pop', /\b(?:ed sheeran|taylor swift|dua lipa|ariana grande|billie eilish|olivia rodrigo|justin bieber|harry styles|selena gomez|katy perry|lady gaga|bruno mars|jason derulo|jung ?kook|bts|blackpink|shawn mendes|charlie puth|sabrina carpenter|miley cyrus|rihanna|britney spears|halsey|maroon 5|imagine dragons|onerepublic|sam smith|adele|lizzo|doja cat|tate mcrae|ava max|camila cabello|demi lovato|jonas brothers|one direction|5 seconds of summer|meghan trainor)\b/i],
+  ['rock', /\b(?:tame impala|nirvana|coldplay|radiohead|arctic monkeys|the strokes|foo fighters|green day|red hot chili peppers|u2|queen|the beatles|led zeppelin|pink floyd|ac\/dc|guns n' roses|linkin park|fall out boy|paramore|my chemical romance|blink-182|twenty one pilots|the killers|muse)\b/i],
+  ['metal', /\b(?:metallica|slipknot|iron maiden|megadeth|slayer|pantera|black sabbath|judas priest|system of a down|korn|disturbed|avenged sevenfold|bring me the horizon)\b/i],
+];
+
 const FAMILY_RULES: Array<[GenreFamily, RegExp]> = [
   ['hiphop', /hip[\s-]?hop|\brap\b|\btrap\b|\bdrill\b|grime|gangsta|boom[\s-]?bap/],
   ['rnb', /r\s?&\s?b|\brnb\b|\bsoul\b|neo[\s-]?soul|\bfunk\b/],
@@ -95,7 +103,6 @@ export function inferGenreFamilies(
   track: Pick<Track, 'artist' | 'genre' | 'genres'>
 ): GenreFamily[] {
   const found: GenreFamily[] = [];
-  if (KNOWN_RAP_ARTIST_RX.test(track.artist ?? '')) found.push('hiphop');
   // The detailed `genres` list is checked before the single `genre` label.
   const tags = [...(track.genres ?? []), track.genre ?? '']
     .map((value) => value.trim().toLocaleLowerCase())
@@ -103,6 +110,21 @@ export function inferGenreFamilies(
   for (const tag of tags) {
     const family = familyFromGenreText(tag);
     if (family && !found.includes(family)) found.push(family);
+  }
+  const artist = track.artist ?? '';
+  // Artist names only fill gaps: they never override what the song's own tags say
+  // ("Seven" by Jung Kook ft. Latto is pop, not rap).
+  const tagsAreCatchAll = !found.some((f) => f !== 'alt');
+  if (tagsAreCatchAll) {
+    if (KNOWN_RAP_ARTIST_RX.test(artist)) found.unshift('hiphop');
+    else if (found.length === 0) {
+      for (const [family, rx] of KNOWN_OTHER_ARTISTS) {
+        if (rx.test(artist)) {
+          found.push(family);
+          break;
+        }
+      }
+    }
   }
   return found;
 }
