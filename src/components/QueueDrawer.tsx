@@ -12,6 +12,7 @@ import {
   Save,
   Shuffle,
   Sparkles,
+  ThumbsDown,
   Trash2,
   X,
 } from 'lucide-react';
@@ -31,6 +32,8 @@ interface QueuePanelProps {
   onPlayAtIndex: (idx: number) => void;
   onReorderQueue: (fromIdx: number, toIdx: number) => void;
   onRemoveAtIndex: (idx: number) => void;
+  /** Never play this song again (also drops it from the queue). */
+  onBanTrack?: (trackId: string) => void;
   onClearUpcoming: () => void;
   onShuffleUpcoming: () => void;
   onSaveQueue?: (name: string) => void;
@@ -52,6 +55,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
   onPlayAtIndex,
   onReorderQueue,
   onRemoveAtIndex,
+  onBanTrack,
   onClearUpcoming,
   onShuffleUpcoming,
   onSaveQueue,
@@ -337,6 +341,16 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
                       >
                         <ArrowDown className="w-3.5 h-3.5" />
                       </button>
+                      {onBanTrack && (
+                        <button
+                          onClick={() => onBanTrack(track.id)}
+                          className="p-1 rounded-md hover:bg-red-500/20 hover:text-red-400 transition"
+                          title="Don't play this song"
+                          aria-label="Don't play this song"
+                        >
+                          <ThumbsDown className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                       <button
                         onClick={() => onRemoveAtIndex(absIdx)}
                         className="p-1 rounded-md hover:bg-red-500/20 hover:text-red-400 transition"

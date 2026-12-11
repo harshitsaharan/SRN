@@ -1747,16 +1747,24 @@ export function App() {
           })
           .filter(Boolean)
       );
-      const recs = await getRecommendedTracks({
-        userId: stateRef.current.telemetryUserId,
-        currentTrackId: seedTrack.id,
-        currentTrack: seedTrack,
-        previousTrack: tailTrack ?? seedTrack,
-        excludeTrackIds: [...excludeIds],
-        excludeTrackTitles: [...excludeTitles],
-        limit: 10,
-        historyTracks: Object.values(stateRef.current.tracksById),
-      });
+      const fetchFor = (seed: Track) =>
+        getRecommendedTracks({
+          userId: stateRef.current.telemetryUserId,
+          currentTrackId: seed.id,
+          currentTrack: seed,
+          previousTrack: tailTrack ?? seed,
+          excludeTrackIds: [...excludeIds],
+          excludeTrackTitles: [...excludeTitles],
+          limit: 10,
+          historyTracks: Object.values(stateRef.current.tracksById),
+        });
+      // Stay anchored to the song the user actually chose: when the playing song is itself a smart pick,
+      // extend from the chosen song first, so a long autoplay does not drift away song by song.
+      const anchorTrack = radioSeedTrackRef.current;
+      const anchored =
+        anchorTrack && seedTrack.isSmartPick && anchorTrack.id !== seedTrack.id ? anchorTrack : null;
+      let recs = anchored ? await fetchFor(anchored) : [];
+      if (recs.length === 0) recs = await fetchFor(seedTrack);
       if (recs.length === 0) return;
 
       const latest = stateRef.current;
@@ -4891,6 +4899,7 @@ export function App() {
                 onPlayAtIndex={(idx) => void playAtQueueIndex(idx, false)}
                 onReorderQueue={handleReorderQueue}
                 onRemoveAtIndex={handleRemoveQueueIndex}
+                onBanTrack={handleBanTrack}
                 onClearUpcoming={handleClearUpcoming}
                 onShuffleUpcoming={handleShuffleUpcoming}
                 onSaveQueue={handleSaveQueueAsPlaylist}
