@@ -33,6 +33,8 @@ export interface Track {
   radioRank?: number;
   /** Picked by the YouTube Music radio mix for the playing song. */
   fromRadio?: boolean;
+  /** Short reason shown in the queue: why this song was picked. */
+  smartReason?: string;
   artistId?: string;
   albumId?: string;
   genres?: string[];

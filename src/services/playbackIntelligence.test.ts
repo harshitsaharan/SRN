@@ -693,3 +693,27 @@ test('with a full radio mix, rap-tagged outsiders are left out; with a thin radi
   const thin = recommendCandidates(seed, [...outsiders, ownArtist, ...radio.slice(0, 3)], [], [], 20, 5000, [], [], seed).map((t) => t.id);
   assert.ok(thin.includes('out-2'), 'with a thin radio, genre matches fill the queue');
 });
+
+test('an artist skipped early twice in the last 30 minutes is left out; older or single skips are not blocked', () => {
+  const now = 10_000_000;
+  const seed = rapPeer('seed', 'Travis Scott', { title: 'SICKO MODE' });
+  const skipped1 = rapPeer('sk-1', 'Skipped Guy', { title: 'Skipped One' });
+  const skipped2 = rapPeer('sk-2', 'Skipped Guy', { title: 'Skipped Two' });
+  const fresh = rapPeer('sk-3', 'Skipped Guy', { title: 'Another Skipped Guy Song', radioRank: 1 });
+  const others = ['Future', 'Drake', 'Kendrick Lamar', 'Playboi Carti'].map((a, i) => rapPeer(`o-${i}`, a, { radioRank: i }));
+  const history = [skipped1, skipped2, seed];
+
+  const recent = [event('sk-1', 'skip_early', now - 5 * 60_000), event('sk-2', 'skip_early', now - 8 * 60_000)];
+  const blocked = recommendCandidates(seed, [fresh, ...others], recent, [], 10, now, history, [], seed).map((t) => t.id);
+  assert.ok(!blocked.includes('sk-3'), 'artist skipped twice should be left out');
+  assert.equal(blocked.length, 4);
+
+  const old = [event('sk-1', 'skip_early', now - 60 * 60_000), event('sk-2', 'skip_early', now - 70 * 60_000)];
+  const notBlocked = recommendCandidates(seed, [fresh, ...others], old, [], 10, now, history, [], seed).map((t) => t.id);
+  assert.ok(notBlocked.includes('sk-3'), 'skips older than 30 minutes do not block');
+
+  const single = [event('sk-1', 'skip_early', now - 5 * 60_000)];
+  const oneSkip = recommendCandidates(seed, [fresh, ...others], single, [], 10, now, history, [], seed).map((t) => t.id);
+  assert.ok(oneSkip.includes('sk-3'), 'one early skip only lowers the rank');
+  assert.ok(oneSkip.indexOf('sk-3') > 0, 'and the skipped artist is not first');
+});

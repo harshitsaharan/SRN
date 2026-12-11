@@ -2415,6 +2415,17 @@ const GENERIC_CATALOG_GENRES = new Set(['', 'worldwide', 'unknown', 'online stre
 const seedGenreCache = new Map<string, string>();
 
 /** Genre found for a playing song by the last recommendation lookup (used to rank the same candidates). */
+function describePickReason(seed: Track, candidate: Track): string {
+  if (candidate.fromRadio) return 'YouTube radio';
+  if (normalizeTitleKey(splitArtistCredits(candidate.artist)[0] ?? '') === normalizeTitleKey(splitArtistCredits(seed.artist)[0] ?? '')) {
+    return 'Same artist';
+  }
+  const relation = compareGenres(seed, candidate);
+  if (relation === 'same') return 'Same genre';
+  if (relation === 'near') return 'Close genre';
+  return 'Search match';
+}
+
 export function getResolvedSeedGenre(seedId: string): string {
   return seedGenreCache.get(seedId) ?? '';
 }
@@ -2782,6 +2793,7 @@ export async function fetchSmartShuffleRecommendations(
       ...candidate,
       language: candLang,
       radioRank: rank,
+      smartReason: describePickReason(seedWithGenre, candidate),
       isSmartPick: true,
       smartSeedTitle: seedTrack.title,
       sourceLabel: `${langLabel} • ${primaryArtist || seedTrack.genre}`,

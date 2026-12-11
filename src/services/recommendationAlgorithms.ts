@@ -278,11 +278,30 @@ export function recommendCandidates(
     }
   }
 
+  // Learn within the session: an artist whose songs were skipped early twice in the last 30 minutes is left
+  // out of this queue (unless it is the artist being played); one early skip only lowers that artist's rank.
+  const SESSION_MS = 30 * 60 * 1000;
+  const sessionSkipCounts = new Map<string, number>();
+  for (const event of skippedEvents) {
+    if (event.created_at < now - SESSION_MS) continue;
+    const skippedTrack = historyById.get(event.track_id);
+    if (!skippedTrack) continue;
+    const key = artistKey(skippedTrack);
+    if (key) sessionSkipCounts.set(key, (sessionSkipCounts.get(key) ?? 0) + 1);
+  }
+  const seedArtist = artistKey(seed);
+  const notSkippedAway = filtered.filter((track) => {
+    const key = artistKey(track);
+    return key === seedArtist || (sessionSkipCounts.get(key) ?? 0) < 2;
+  });
+  const usable = notSkippedAway.length >= 3 ? notSkippedAway : filtered;
+
   const coldStart = events.length < 5;
-  const scoredInputs: QueueCandidateInput[] = filtered.map((track) => {
+  const scoredInputs: QueueCandidateInput[] = usable.map((track) => {
     const artist = artistKey(track);
     const genres = stringSet(track, 'genres');
-    const contentScore = contentSimilarity(seed, track);
+    const recentSkipPenalty = Math.min(0.4, (sessionSkipCounts.get(artist) ?? 0) * 0.2);
+    const contentScore = Math.max(0, contentSimilarity(seed, track) - recentSkipPenalty);
     const skipPenalty =
       Math.min(artistSkipCounts.get(artist) ?? 0, 3) * 0.12 +
       [...genres].reduce(

@@ -307,6 +307,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
                     <div
                       className="min-w-0 flex-1 cursor-pointer"
                       onClick={() => onPlayAtIndex(absIdx)}
+                      title={track.smartSeedTitle ? `Picked because of "${track.smartSeedTitle}"` : undefined}
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="text-xs font-semibold truncate">{track.title}</span>
@@ -319,7 +320,11 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
                       </div>
                       <div className="text-[11px] opacity-65 truncate">
                         {track.artist}
-                        {track.smartSeedTitle ? ` • Like "${track.smartSeedTitle}"` : ''}
+                        {track.smartReason
+                          ? ` • ${track.smartReason}`
+                          : track.smartSeedTitle
+                            ? ` • Like "${track.smartSeedTitle}"`
+                            : ''}
                       </div>
                     </div>
                     <div className="flex items-center gap-0.5 shrink-0">
