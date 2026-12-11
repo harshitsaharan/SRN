@@ -119,7 +119,7 @@ export function canonicalTrackTitle(title: string, artist?: string): string {
     .replace(/\((?:feat|ft)\.?\s+[^)]*\)|\[(?:feat|ft)\.?\s+[^\]]*\]/gi, ' ')
     .replace(/\s+\b(?:feat|ft)\.?\s+[^-|•(]+$/i, ' ')
     .replace(TRAILING_NOISE_RX, ' ')
-    .replace(/\s*\([^)]*(?:version|mix|edit|remaster|audio|video|lyric|explicit|clean)[^)]*\)\s*/gi, ' ')
+    .replace(/\s*\([^)]*(?:version|mix|edit|remaster|audio|video|lyric|explicit|clean|from\s|performed by|soundtrack|motion picture|the movie|original score)[^)]*\)\s*/gi, ' ')
     .replace(/\s*\[[^\]]*(?:version|mix|edit|remaster|audio|video|lyric|explicit|clean)[^\]]*\]\s*/gi, ' ');
 
   const primaryArtist = normalizeCanonicalArtist(artist);
@@ -205,6 +205,7 @@ export function dedupeCanonicalTracks(
   const seenVideoIds = new Set<string>();
   const seenPairs = new Set<string>();
   const seenChannelStems = new Set<string>();
+  const seenCoreDurations = new Map<string, number[]>();
   const excludedTitleKeys = new Set<string>();
 
   if (options.seedTrack) {
@@ -241,6 +242,15 @@ export function dedupeCanonicalTracks(
     const pairKey = titleKey ? `${titleKey}::${artistKey}` : '';
     if (pairKey && seenPairs.has(pairKey)) continue;
 
+    // Same artist, same title before any bracket/dash, nearly the same length: the same song uploaded twice
+    // under different bracket text ("(from the movie)", "(feat. X)").
+    const coreTitle = norm(track.title.split(/[(\[\-–—]/)[0]).replace(/[^a-z0-9\u0900-\u097f\u0a00-\u0a7f\uac00-\ud7af\u3040-\u30ff\u0600-\u06ff]+/g, ' ').trim();
+    const coreKey = coreTitle.length >= 3 ? `${artistKey}::${coreTitle}` : '';
+    if (coreKey && Number.isFinite(track.duration) && track.duration > 0) {
+      const seen = seenCoreDurations.get(coreKey);
+      if (seen?.some((d) => Math.abs(d - track.duration) <= 15)) continue;
+    }
+
     if (options.suppressChannelStemSpam !== false && titleKey) {
       const deNumberedStem = titleKey.replace(/\b(?:pt|part|vol|v)?\s*\d+\b/g, '').trim();
       const firstWord = titleKey.split(' ')[0] || '';
@@ -260,6 +270,9 @@ export function dedupeCanonicalTracks(
     seenIds.add(track.id);
     if (track.ytVideoId) seenVideoIds.add(track.ytVideoId);
     if (pairKey) seenPairs.add(pairKey);
+    if (coreKey && Number.isFinite(track.duration) && track.duration > 0) {
+      seenCoreDurations.set(coreKey, [...(seenCoreDurations.get(coreKey) ?? []), track.duration]);
+    }
     out.push(track);
   }
 

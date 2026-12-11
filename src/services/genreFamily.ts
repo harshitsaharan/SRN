@@ -116,15 +116,19 @@ export function inferGenreFamilies(
   // ("Seven" by Jung Kook ft. Latto is pop, not rap).
   const tagsAreCatchAll = !found.some((f) => f !== 'alt');
   if (tagsAreCatchAll) {
-    if (KNOWN_RAP_ARTIST_RX.test(artist)) found.unshift('hiphop');
-    else if (found.length === 0) {
-      for (const [family, rx] of KNOWN_OTHER_ARTISTS) {
-        if (rx.test(artist)) {
-          found.push(family);
-          break;
-        }
+    const rapAt = artist.search(KNOWN_RAP_ARTIST_RX);
+    let otherAt = -1;
+    let otherFamily: GenreFamily | '' = '';
+    for (const [family, rx] of KNOWN_OTHER_ARTISTS) {
+      const at = artist.search(rx);
+      if (at >= 0 && (otherAt < 0 || at < otherAt)) {
+        otherAt = at;
+        otherFamily = family;
       }
     }
+    // When a credit line mixes both ("Jung Kook, Latto"), the lead artist decides.
+    if (rapAt >= 0 && (otherAt < 0 || rapAt < otherAt)) found.unshift('hiphop');
+    else if (otherFamily && found.length === 0) found.push(otherFamily);
   }
   return found;
 }

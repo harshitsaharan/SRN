@@ -636,3 +636,20 @@ test('a radio pick from a clearly different genre is still rejected', () => {
   const queue = recommendCandidates(seed, [popRadio, ...rap], [], [], 8, 5000, [], [], seed);
   assert.ok(!queue.some((t) => t.id === 'radio-pop'));
 });
+
+test('credit lines that mix a pop act and a rapper follow the lead artist when untagged', () => {
+  assert.equal(inferGenreFamily({ artist: 'Jung Kook, Latto', genre: 'Worldwide' }), 'pop');
+  assert.equal(inferGenreFamily({ artist: 'Benny Blanco, BTS, Snoop Dogg', genre: 'Worldwide' }), 'pop');
+  assert.equal(inferGenreFamily({ artist: 'Metro Boomin, Future', genre: 'Worldwide' }), 'hiphop');
+  assert.equal(inferGenreFamily({ artist: 'Megan Thee Stallion, Dua Lipa', genre: 'Worldwide' }), 'hiphop');
+  assert.equal(inferGenreFamily({ artist: 'Cold Hart & Lil Peep', genre: 'Worldwide' }), 'hiphop');
+});
+
+test('dedupe collapses one song listed twice with different bracket text but keeps other versions', () => {
+  const a = track('d-a', 'Don Toliver', { title: 'Lose My Mind (from F1 The Movie)', duration: 195 });
+  const b = track('d-b', 'Don Toliver', { title: 'Lose My Mind (feat. Doechii)', duration: 198 });
+  const c = track('d-c', 'Don Toliver', { title: 'Lose My Mind - Extended', duration: 260 });
+  const d = track('d-d', 'Don Toliver', { title: 'Another Song', duration: 200 });
+  const out = dedupeCanonicalTracks([a, b, c, d]);
+  assert.deepEqual(out.map((t) => t.id), ['d-a', 'd-c', 'd-d']);
+});
