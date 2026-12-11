@@ -29,6 +29,8 @@ export interface Track {
   sourceLabel?: string;
   isSmartPick?: boolean;
   smartSeedTitle?: string;
+  /** Position of this track in the source-ordered candidate list (0 = best source match). */
+  radioRank?: number;
   artistId?: string;
   albumId?: string;
   genres?: string[];

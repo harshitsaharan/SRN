@@ -1,10 +1,13 @@
 import type { Track } from '../types/music';
+import { compareGenres, type GenreRelation } from './genreFamily.ts';
 
 export interface QueueCandidateInput {
   track: Track;
   contentScore: number;
   behaviorScore: number;
   explorationScore: number;
+  /** Extra penalty for songs already suggested in recent queue builds (keeps queues from repeating). */
+  repeatPenalty?: number;
 }
 
 export interface ComposeSmartQueueOptions {
@@ -411,6 +414,7 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
     language: string;
     languageMismatch: boolean;
     clash: boolean;
+    genreRelation: GenreRelation;
   }
 
   const sameLangCount = seedLang
@@ -421,12 +425,13 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
     : dedupedTracks.length;
   const enforceLangCompat = Boolean(seedLang) && sameLangCount >= Math.min(targetLength, 3);
 
-  const pool: EnrichedCandidate[] = dedupedTracks.map((track) => {
+  const allCandidates: EnrichedCandidate[] = dedupedTracks.map((track) => {
     const meta = entryById.get(track.id)!;
     const artist = primaryArtistKey(track);
     const channel = canonicalChannelKey(track);
     const lang = normalizedLanguage(track);
     const languageMismatch = Boolean(enforceLangCompat && lang && seedLang && lang !== seedLang);
+    const genreRelation = compareGenres(seedTrack, track);
     const clash = hasEnergyMoodClash(seedTrack, track) || languageMismatch;
     return {
       ...meta,
@@ -436,8 +441,20 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
       language: lang,
       languageMismatch,
       clash,
+      genreRelation,
     };
   });
+
+  // 2b. Genre gate: a song from a clearly different genre family never enters the queue.
+  // When enough songs have confirmed matching genre, songs with no genre evidence are left out too.
+  const confirmedGenreCount = allCandidates.filter(
+    (c) => c.genreRelation === 'same' || c.genreRelation === 'near'
+  ).length;
+  const keepUnknownGenre = confirmedGenreCount < Math.min(targetLength, 6);
+  const pool = allCandidates.filter(
+    (c) => c.genreRelation !== 'conflict' && (keepUnknownGenre || c.genreRelation !== 'unknown')
+  );
+  if (pool.length === 0) return [];
 
   // 3. Anti-Repetition & Caps
   const uniqueArtistsCount = new Set(pool.map((c) => c.artist)).size;
@@ -485,6 +502,10 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
       const flow = transitionSmoothness(prevTrack, cand.track);
       const clashPenalty = cand.clash ? -0.55 : 0;
       const langPenalty = cand.languageMismatch ? -0.45 : 0;
+      // Confirmed same-genre songs outrank songs with no genre evidence; recent repeats sink.
+      const evidence =
+        cand.genreRelation === 'same' ? 0.12 : cand.genreRelation === 'near' ? 0.02 : cand.genreRelation === 'unknown' ? -0.06 : 0;
+      const repeat = -(cand.repeatPenalty ?? 0);
 
       if (stage === 1) {
         // Stage 1: Tightest match to seed vibe/subgenre/language (max 1-2 seed artist hits)
@@ -492,6 +513,8 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
           cand.contentScore * 0.72 +
           cand.behaviorScore * 0.24 +
           flow * 0.08 +
+          evidence +
+          repeat +
           clashPenalty +
           langPenalty
         );
@@ -505,6 +528,8 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
           cand.behaviorScore * 0.24 +
           flow * 0.20 +
           peerBonus +
+          evidence +
+          repeat +
           clashPenalty * 1.1 +
           langPenalty
         );
@@ -513,11 +538,13 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
       // Stage 3: Natural flow + user taste affinity boost + fresh discovery
       const peerBonus = cand.isSeedArtist ? -0.25 : 0.08;
       return (
-        cand.behaviorScore * 0.42 +
-        cand.explorationScore * 0.28 +
-        cand.contentScore * 0.16 +
+        cand.behaviorScore * 0.3 +
+        cand.explorationScore * 0.14 +
+        cand.contentScore * 0.36 +
         flow * 0.14 +
         peerBonus +
+        evidence +
+        repeat +
         clashPenalty +
         langPenalty * 0.85
       );

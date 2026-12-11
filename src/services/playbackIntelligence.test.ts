@@ -12,6 +12,7 @@ import {
   dedupeCanonicalTracks,
   isGenericBeatOrCompilation,
 } from './queueComposer.ts';
+import { compareGenres, inferGenreFamilies, inferGenreFamily } from './genreFamily.ts';
 import { formatTime, parseLrc } from '../utils/lrcParser.ts';
 import { decryptSaavnMediaUrl } from '../utils/saavnCrypto.ts';
 import { cleanPrimaryArtist, cleanSongTitle, pickFromLrcLib } from './lyricsUtils.ts';
@@ -483,3 +484,75 @@ test('lyricsUtils preserves words like Musical Youth while cleaning ft., Topic, 
   assert.equal(picked?.source, 'LRCLIB Synced');
 });
 
+
+const rapPeer = (id: string, artist: string, extra: Partial<Track> = {}) =>
+  track(id, artist, { genre: 'Hip-Hop/Rap', genres: ['Hip-Hop/Rap'], language: 'english', releaseYear: 2018, ...extra });
+
+test('genre family: own tags and known rap artists are recognised, borrowed or generic tags are not', () => {
+  assert.equal(inferGenreFamily({ artist: 'Kanye West', genre: 'Worldwide' }), 'hiphop');
+  assert.equal(inferGenreFamily({ artist: 'Ed Sheeran', genre: 'Pop', genres: ['Pop'] }), 'pop');
+  assert.equal(inferGenreFamily({ artist: 'Hugel', genre: 'Dance', genres: ['Dance'] }), 'electronic');
+  assert.equal(inferGenreFamily({ artist: 'Someone', genre: 'Worldwide', genres: ['English'] }), '');
+  assert.deepEqual(inferGenreFamilies({ artist: 'Marshmello', genre: 'Dance', genres: ['Electronic', 'Hip-Hop/Rap'] }), ['electronic', 'hiphop']);
+  assert.equal(compareGenres({ artist: 'Kanye West', genre: 'Worldwide' }, { artist: 'Ed Sheeran', genre: 'Pop' }), 'conflict');
+  assert.equal(compareGenres({ artist: 'Lil Peep', genre: 'Alternative' }, { artist: 'Trippie Redd', genre: 'Worldwide' }), 'same');
+  assert.equal(compareGenres({ artist: 'Kanye West', genre: 'Worldwide' }, { artist: 'Nobody', genre: 'Worldwide' }), 'unknown');
+});
+
+test('rap seed with no genre tag never gets pop or dance songs, even with a pop-heavy liked history', () => {
+  const seed = track('ok', 'Kanye West, Ye, Don Toliver', { title: 'OK', genre: 'Worldwide', language: 'english', releaseYear: 2025 });
+  const rapPool = ['Future', 'Travis Scott', 'Kendrick Lamar', 'Drake', 'Playboi Carti', 'Lil Uzi Vert', 'Metro Boomin', 'Young Thug', 'Don Toliver', 'A$AP Rocky'].map(
+    (a, i) => rapPeer(`rap-${i}`, a, { title: `Rap Song ${i}`, radioRank: i, releaseYear: 2020 + (i % 5) })
+  );
+  const offGenre = [
+    track('pop-1', 'Doja Cat', { title: 'Kiss Me More', genre: 'Pop', genres: ['Pop'], language: 'english', radioRank: 0 }),
+    track('pop-2', 'Ariana Grande', { title: 'hate that i made you love me', genre: 'Pop', genres: ['Pop'], language: 'english', radioRank: 1 }),
+    track('dance-1', 'Hugel', { title: 'Jamaican Love', genre: 'Dance', genres: ['Dance'], language: 'english', radioRank: 2 }),
+    track('pop-3', 'Ed Sheeran', { title: 'Shape of You', genre: 'Pop', genres: ['Pop'], language: 'english', radioRank: 3 }),
+    track('unknown-1', 'Tame Impala', { title: 'Dracula', genre: 'Worldwide', language: 'english', radioRank: 4 }),
+  ];
+  // The listener liked and completed the pop songs before, which must not drag them into a rap queue.
+  const events = [event('pop-1', 'like'), event('pop-2', 'like'), event('pop-3', 'play_completed'), event('dance-1', 'like'), event('pop-1', 'play_completed'), event('pop-2', 'play_completed')];
+  const queue = recommendCandidates(seed, [...offGenre, ...rapPool], events, [], 14, 5000, [], [], seed);
+  assert.ok(queue.length >= 8, `expected a full queue, got ${queue.length}`);
+  for (const item of queue) {
+    assert.ok(item.id.startsWith('rap-'), `${item.title} (${item.genre}) does not belong in a rap queue`);
+  }
+});
+
+test('songs tagged only with the playing song genre by mistake are not trusted: untagged songs rank after confirmed ones', () => {
+  const seed = rapPeer('seed', 'Lil Peep', { title: 'Life is Beautiful', genre: 'Hip-Hop/Rap' });
+  const confirmed = ['Trippie Redd', 'Juice WRLD', 'Ski Mask', 'XXXTENTACION', 'Lil Tracy', 'Bones', 'Denzel Curry', 'Lil Uzi Vert'].map(
+    (a, i) => rapPeer(`c-${i}`, a, { title: `Confirmed ${i}`, radioRank: 10 + i })
+  );
+  const untagged = track('u-1', 'Some Singer', { title: 'Unknown Vibe', genre: 'Worldwide', language: 'english', radioRank: 0 });
+  const queue = recommendCandidates(seed, [untagged, ...confirmed], [], [], 8, 5000, [], [], seed);
+  assert.ok(!queue.some((t) => t.id === 'u-1'), 'untagged song should be left out when enough confirmed songs exist');
+});
+
+test('songs suggested in earlier queues rank lower so different songs by one artist get different follow-ups', () => {
+  const seedA = rapPeer('seed-a', 'Lil Peep', { title: 'Life is Beautiful' });
+  const seedB = rapPeer('seed-b', 'Lil Peep', { title: 'haunt u' });
+  const peers = Array.from({ length: 16 }, (_, i) =>
+    rapPeer(`peer-${i}`, `Rap Artist ${i}`, { title: `Peer ${i}`, releaseYear: 2018, radioRank: i })
+  );
+  const first = recommendCandidates(seedA, peers, [], [], 6, 5000, [], [], seedA);
+  const counts = new Map(first.map((t) => [t.id, 1]));
+  const second = recommendCandidates(seedB, peers, [], [], 6, 5000, [], [], seedB, counts);
+  const overlapTop3 = second.slice(0, 3).filter((t) => first.slice(0, 3).some((f) => f.id === t.id)).length;
+  assert.equal(overlapTop3, 0, 'the next queue should open with fresh songs');
+  assert.equal(second.length, 6);
+});
+
+test('a metal seed excludes pop songs and keeps rock and metal', () => {
+  const seed = track('metal-seed', 'Metallica', { title: 'Enter Sandman', genre: 'Metal', genres: ['Metal'], language: 'english' });
+  const pool = [
+    ...['Iron Maiden', 'Megadeth', 'Slayer', 'Pantera', 'Black Sabbath', 'Judas Priest'].map((a, i) => track(`m-${i}`, a, { genre: 'Metal', genres: ['Metal'], language: 'english' })),
+    track('r-1', 'Nirvana', { genre: 'Rock', genres: ['Rock'], language: 'english' }),
+    track('p-1', 'Dua Lipa', { genre: 'Pop', genres: ['Pop'], language: 'english' }),
+    track('p-2', 'Ed Sheeran', { genre: 'Pop', genres: ['Pop'], language: 'english' }),
+  ];
+  const queue = recommendCandidates(seed, pool, [], [], 8, 5000, [], [], seed);
+  assert.ok(!queue.some((t) => t.id.startsWith('p-')));
+  assert.ok(queue.length >= 6);
+});

@@ -4,6 +4,7 @@ import {
   normalizeCanonicalArtist,
   type QueueCandidateInput,
 } from './queueComposer.ts';
+import { compareGenres, inferGenreFamily } from './genreFamily.ts';
 
 type RandomSource = () => number;
 
@@ -182,13 +183,23 @@ function contentSimilarity(seed: Track, candidate: Track): number {
     typeof seed.tempo === 'number' && typeof candidate.tempo === 'number'
       ? Math.max(0, 1 - Math.abs(seed.tempo - candidate.tempo) / 120)
       : 0;
+  const relation = compareGenres(seed, candidate);
+  // Real genre evidence from both sides. A source-order prior only helps songs that carry no tags,
+  // and never beats a confirmed genre match.
+  const familyScore = relation === 'same' ? 1 : relation === 'near' ? 0.4 : 0;
+  const sourcePrior =
+    !inferGenreFamily(candidate) && typeof candidate.radioRank === 'number'
+      ? Math.max(0, 1 - candidate.radioRank / 30) * 0.35
+      : 0;
   const baseScore =
-    genreScore * 0.35 +
-    moodScore * 0.25 +
-    sameArtist * 0.2 +
-    yearScore * 0.1 +
+    genreScore * 0.2 +
+    familyScore * 0.3 +
+    moodScore * 0.15 +
+    sameArtist * 0.12 +
+    yearScore * 0.15 +
     energyScore * 0.05 +
     tempoScore * 0.05 +
+    sourcePrior * 0.15 +
     languageAdjustment;
   return Math.max(0, Math.min(1, baseScore));
 }
@@ -202,7 +213,8 @@ export function recommendCandidates(
   now = Date.now(),
   historyTracks: Track[] = candidates,
   excludeTrackTitles: string[] = [],
-  previousTrack?: Track
+  previousTrack?: Track,
+  recentSuggestions?: ReadonlyMap<string, number>
 ): Track[] {
   if (limit <= 0) return [];
   const excluded = new Set([seed.id, ...excludeTrackIds]);
@@ -281,7 +293,10 @@ export function recommendCandidates(
       Math.log1p(Math.max(0, track.playCount ?? 0) + (localPlayCounts.get(track.id) ?? 0)) / 12,
       0.25
     );
-    const behaviorScore = coldStart
+    // Taste history only helps songs that actually fit the playing song's genre.
+    const relation = compareGenres(seed, track);
+    const tasteFit = relation === 'same' || !inferGenreFamily(seed) ? 1 : relation === 'near' ? 0.6 : 0.3;
+    const rawBehaviorScore = coldStart
       ? popularityBoost
       : Math.max(
           0,
@@ -294,6 +309,9 @@ export function recommendCandidates(
               skipPenalty
           )
         );
+    const behaviorScore = rawBehaviorScore * tasteFit;
+    const timesSuggested = recentSuggestions?.get(track.id) ?? 0;
+    const repeatPenalty = Math.min(0.6, timesSuggested * 0.2);
     const explorationScore = Math.min(
       1,
       (!playedArtists.has(artist) ? 0.65 : 0) +
@@ -305,6 +323,7 @@ export function recommendCandidates(
       contentScore,
       behaviorScore,
       explorationScore,
+      repeatPenalty,
     };
   });
 

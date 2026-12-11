@@ -14,6 +14,7 @@ import {
   isGenericBeatOrCompilation,
   isInstrumentalOrLofiSeed,
 } from './queueComposer';
+import { compareGenres, familySearchTerm, inferGenreFamily } from './genreFamily';
 
 export interface ArtistMatch {
   id: string;
@@ -2363,6 +2364,42 @@ function isCredibleSeedMatch(cand: Track, seedTitleKey: string, seedArtistKey: s
  * Spotify-style Smart Shuffle discovery: analyzes the seed track's language,
  * artist scene, moods, and collaborating artists to assemble a diverse online radio pool.
  */
+const GENERIC_CATALOG_GENRES = new Set(['', 'worldwide', 'unknown', 'online stream', 'global stream', 'album', 'single', 'soundtrack']);
+const seedGenreCache = new Map<string, string>();
+
+/** Genre found for a playing song by the last recommendation lookup (used to rank the same candidates). */
+export function getResolvedSeedGenre(seedId: string): string {
+  return seedGenreCache.get(seedId) ?? '';
+}
+
+function resolveSeedGenreFromCatalog(seed: Track, artistSongs: Track[], primaryArtist: string): string {
+  const usable = (value?: string) => {
+    const v = (value ?? '').trim();
+    return v && !GENERIC_CATALOG_GENRES.has(v.toLowerCase()) ? v : '';
+  };
+  const own = usable(seed.genres?.find((g) => usable(g))) || usable(seed.genre);
+  if (own) return own;
+  const seedTitleKey = stripTrackVariantKey(seed.title);
+  const exact = artistSongs.find((t) => usable(t.genre) && stripTrackVariantKey(t.title) === seedTitleKey);
+  if (exact) return usable(exact.genre);
+  const artistKey = normalizeTitleKey(primaryArtist);
+  const counts = new Map<string, number>();
+  for (const t of artistSongs) {
+    const genre = usable(t.genre);
+    if (!genre || !normalizeTitleKey(t.artist).includes(artistKey)) continue;
+    counts.set(genre, (counts.get(genre) ?? 0) + 1);
+  }
+  let best = '';
+  let bestCount = 0;
+  for (const [genre, count] of counts) {
+    if (count > bestCount) {
+      best = genre;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
 export async function fetchSmartShuffleRecommendations(
   seedTrack: Track,
   excludeIds: Set<string>,
@@ -2381,7 +2418,7 @@ export async function fetchSmartShuffleRecommendations(
   const cleanTitleQuery = stripTrackVariantKey(seedTrack.title);
   const seedArtistKey = normalizeTitleKey(primaryArtist);
 
-  const [artistCtxInitial, exactSeedSearch] = await Promise.all([
+  const [artistCtxInitial, exactSeedSearch, appleArtistRes] = await Promise.all([
     hasValidArtist ? fetchArtistRadioContext(primaryArtist, signal) : Promise.resolve(null),
     !initialLanguage && seedTrack.title
       ? fetchSaavnSongsPage(
@@ -2393,8 +2430,18 @@ export async function fetchSmartShuffleRecommendations(
           signal
         )
       : Promise.resolve({ tracks: [] as Track[], total: 0 }),
+    hasValidArtist ? searchAppleOfficialSongs(primaryArtist, 25, signal) : Promise.resolve([] as Track[]),
   ]);
   if (signal?.aborted) return [];
+
+  // Real genre of the playing song: its own tag, else the official catalog's tag for this exact song,
+  // else the most common tag among this artist's catalog songs. Never guessed from language alone.
+  const seedGenre = resolveSeedGenreFromCatalog(seedTrack, appleArtistRes, primaryArtist);
+  if (seedGenre) seedGenreCache.set(seedTrack.id, seedGenre);
+  const seedWithGenre: Track = seedGenre
+    ? { ...seedTrack, genre: seedGenre, genres: seedTrack.genres?.length ? seedTrack.genres : [seedGenre] }
+    : seedTrack;
+  const seedFamily = inferGenreFamily(seedWithGenre);
 
   const matchedSeedTrack = exactSeedSearch.tracks.find(
     (t) =>
@@ -2473,7 +2520,7 @@ export async function fetchSmartShuffleRecommendations(
 
   // Build targeted discovery queries
   const sceneQueries: string[] = [];
-  if (effectiveLanguage) {
+  if (effectiveLanguage && !seedFamily) {
     const moodPart = effectiveMoods[0] || 'top hits';
     sceneQueries.push(`${effectiveLanguage} ${moodPart}`);
   }
@@ -2515,7 +2562,7 @@ export async function fetchSmartShuffleRecommendations(
   );
 
   // Global Apple + YouTube enrichment for international or sparse-JioSaavn tracks (never promote generic lo-fi/beat spam)
-  const needsGlobalPool = pool.length < 12 || (artistCtx?.topSongs.length ?? 0) === 0;
+  const needsGlobalPool = pool.length < 12 || (artistCtx?.topSongs.length ?? 0) === 0 || Boolean(seedFamily);
   if (needsGlobalPool && !signal?.aborted) {
     const seedGenreHint =
       seedTrack.genre && !['Online Stream', 'Worldwide', 'Unknown', 'Album', 'Single'].includes(seedTrack.genre)
@@ -2525,37 +2572,44 @@ export async function fetchSmartShuffleRecommendations(
       ? `${resolvedArtist} k-pop hits`
       : `${resolvedArtist || cleanTitleQuery || seedTrack.title} ${effectiveLanguage || effectiveMoods[0] || ''}`.trim();
 
-    const [appleArtistRes, globalArtistRes] = await Promise.all([
-      hasValidArtist ? searchAppleOfficialSongs(resolvedArtist, 14, signal) : Promise.resolve([] as Track[]),
-      searchGlobalMusicProviders(artistRadioQuery, Math.max(12, limit), signal),
-    ]);
+    const globalArtistRes = await searchGlobalMusicProviders(artistRadioQuery, Math.max(12, limit), signal);
 
-    // Extract collaborating & scene peer artists from Apple official catalog before building peer queries
-    const discoveredPeers = new Set<string>(coArtists);
-    for (const song of appleArtistRes) {
+    // Collaborators on this song's own album come first, so different songs lead to different peers.
+    const seedAlbumKey = normalizeTitleKey(seedTrack.album || '');
+    const albumMates = seedAlbumKey && !['single', 'online stream'].includes(seedAlbumKey)
+      ? appleArtistRes.filter((t) => normalizeTitleKey(t.album) === seedAlbumKey)
+      : [];
+    const discoveredPeers = new Set<string>();
+    for (const song of [...albumMates, ...appleArtistRes]) {
       for (const credit of splitArtistCredits(song.artist)) {
         const creditKey = normalizeTitleKey(credit);
-        if (creditKey && creditKey !== normalizeTitleKey(resolvedArtist)) {
-          discoveredPeers.add(credit);
-        }
+        if (creditKey && creditKey !== normalizeTitleKey(resolvedArtist)) discoveredPeers.add(credit);
       }
-      if (discoveredPeers.size >= 4) break;
+      if (discoveredPeers.size >= 3) break;
     }
-
+    for (const co of coArtists) {
+      if (discoveredPeers.size >= 4) break;
+      discoveredPeers.add(co);
+    }
+    // Genre peers are searched by the song's real genre, so a rap song never gets "english hits".
     const inferredGlobalGenre =
+      familySearchTerm(seedFamily) ||
       seedGenreHint ||
-      appleArtistRes.find((t) => t.genre && !['Worldwide', 'Unknown'].includes(t.genre))?.genre ||
       effectiveLanguage ||
       effectiveMoods[0] ||
       '';
-    const genreAppleQuery = inferredGlobalGenre
-      ? `${inferredGlobalGenre} ${effectiveMoods[0] && !inferredGlobalGenre.toLowerCase().includes(effectiveMoods[0]) ? effectiveMoods[0] : 'hits'}`.trim()
-      : '';
+    const genreMood = effectiveMoods.find(
+      (m) => m !== 'hip hop' && !inferredGlobalGenre.toLowerCase().includes(m)
+    );
+    const genreAppleQueries = inferredGlobalGenre
+      ? [...new Set([`${inferredGlobalGenre} ${genreMood ?? 'hits'}`.trim(), `${inferredGlobalGenre} hits`])]
+      : [];
 
     const peerFetchTasks: Promise<Track[]>[] = [...discoveredPeers]
-      .slice(0, 2)
+      .slice(0, 3)
       .map((peer) => searchAppleOfficialSongs(peer, 8, signal));
-    if (genreAppleQuery && genreAppleQuery.toLowerCase() !== artistRadioQuery.toLowerCase()) {
+    for (const genreAppleQuery of genreAppleQueries) {
+      if (genreAppleQuery.toLowerCase() === artistRadioQuery.toLowerCase()) continue;
       peerFetchTasks.push(searchAppleOfficialSongs(genreAppleQuery, 12, signal));
       peerFetchTasks.push(searchGlobalMusicProviders(genreAppleQuery, 10, signal));
     }
@@ -2617,24 +2671,17 @@ export async function fetchSmartShuffleRecommendations(
     ? `${effectiveLanguage.charAt(0).toUpperCase()}${effectiveLanguage.slice(1)} Radio`
     : 'Smart Radio';
 
-  const annotated: Track[] = deduped.map((candidate) => {
+  // A candidate keeps only its own genre and mood tags. Copying the playing song's tags onto it would
+  // make every unrelated song look like a perfect match.
+  const annotated: Track[] = deduped
+    .filter((candidate) => compareGenres(seedWithGenre, candidate) !== 'conflict')
+    .map((candidate, rank) => {
     const candLang = candidate.language || effectiveLanguage || undefined;
-    const candGenres =
-      candidate.genres && candidate.genres.length > 0
-        ? candidate.genres
-        : candLang
-          ? [candLang.charAt(0).toUpperCase() + candLang.slice(1)]
-          : seedTrack.genres;
-    const candMoods =
-      candidate.moodTags && candidate.moodTags.length > 0
-        ? candidate.moodTags
-        : effectiveMoods;
 
     return {
       ...candidate,
       language: candLang,
-      genres: candGenres,
-      moodTags: candMoods,
+      radioRank: rank,
       isSmartPick: true,
       smartSeedTitle: seedTrack.title,
       sourceLabel: `${langLabel} • ${primaryArtist || seedTrack.genre}`,

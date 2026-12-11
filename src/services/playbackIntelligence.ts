@@ -5,11 +5,37 @@ import {
   savePlaybackEvent,
 } from '../storage/indexedDb';
 import { loadSavedOnlineTracks } from '../storage/localSettings';
-import { fetchSmartShuffleRecommendations } from './ytMusicCatalog';
+import { fetchSmartShuffleRecommendations, getResolvedSeedGenre } from './ytMusicCatalog';
+import { inferGenreFamily } from './genreFamily';
 import { recommendCandidates } from './recommendationAlgorithms';
 
 const EVENT_DEBOUNCE_MS = 500;
 const recentEventWrites = new Map<string, number>();
+
+// Songs suggested in earlier queue builds are ranked lower next time, so playing several songs
+// by one artist does not produce the same follow-up songs every time.
+const SUGGESTION_MEMORY_MS = 2 * 60 * 60 * 1000;
+const recentSuggestionLog = new Map<string, { count: number; at: number }>();
+
+function currentSuggestionCounts(now: number): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const [id, entry] of recentSuggestionLog) {
+    if (now - entry.at > SUGGESTION_MEMORY_MS) recentSuggestionLog.delete(id);
+    else counts.set(id, entry.count);
+  }
+  return counts;
+}
+
+function rememberSuggestions(tracks: Track[], now: number): void {
+  for (const t of tracks) {
+    const prev = recentSuggestionLog.get(t.id);
+    recentSuggestionLog.set(t.id, { count: (prev?.count ?? 0) + 1, at: now });
+  }
+  if (recentSuggestionLog.size > 600) {
+    const oldest = [...recentSuggestionLog.entries()].sort((a, b) => a[1].at - b[1].at).slice(0, 200);
+    for (const [id] of oldest) recentSuggestionLog.delete(id);
+  }
+}
 
 export async function getRecommendedTracks({
   userId,
@@ -50,17 +76,27 @@ export async function getRecommendedTracks({
     ),
   ]);
   const recentEvents = events.filter((event) => event.created_at >= since);
-  return recommendCandidates(
-    currentTrack,
+  const now = Date.now();
+  // If the playing song has no usable genre of its own, rank with the genre the catalog lookup found.
+  const resolvedGenre = getResolvedSeedGenre(currentTrack.id);
+  const rankingSeed: Track =
+    resolvedGenre && !inferGenreFamily(currentTrack)
+      ? { ...currentTrack, genre: resolvedGenre, genres: [resolvedGenre] }
+      : currentTrack;
+  const picked = recommendCandidates(
+    rankingSeed,
     candidates,
     recentEvents,
     [...excluded],
     limit,
-    Date.now(),
+    now,
     historyTracks.length > 0 ? historyTracks : candidates,
     excludeTrackTitles,
-    previousTrack
+    previousTrack,
+    currentSuggestionCounts(now)
   );
+  rememberSuggestions(picked, now);
+  return picked;
 }
 
 export function recordPlaybackEvent(
