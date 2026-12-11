@@ -15,6 +15,7 @@ import {
   isInstrumentalOrLofiSeed,
 } from './queueComposer';
 import { compareGenres, familySearchTerm, inferGenreFamily } from './genreFamily';
+import { parseYtNextResponse } from './ytNextParser';
 
 export interface ArtistMatch {
   id: string;
@@ -2364,6 +2365,52 @@ function isCredibleSeedMatch(cand: Track, seedTitleKey: string, seedArtistKey: s
  * Spotify-style Smart Shuffle discovery: analyzes the seed track's language,
  * artist scene, moods, and collaborating artists to assemble a diverse online radio pool.
  */
+/**
+ * YouTube Music radio for one video: the songs YouTube plays after it. This is a hint about what sounds
+ * alike; it is unofficial, so any failure just returns an empty list.
+ */
+export async function fetchYtNextMix(videoId: string, limit = 30, signal?: AbortSignal): Promise<Track[]> {
+  if (!videoId || signal?.aborted) return [];
+  try {
+    let data: unknown;
+    if (Capacitor.isNativePlatform()) {
+      const res = await CapacitorHttp.post({
+        url: 'https://www.youtube.com/youtubei/v1/next?prettyPrint=false',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        },
+        data: {
+          context: { client: { clientName: 'WEB', clientVersion: '2.20250227.01.00', hl: 'en', gl: 'US' } },
+          videoId,
+          playlistId: `RD${videoId}`,
+        },
+        connectTimeout: 4200,
+        readTimeout: 4200,
+      });
+      data = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
+    } else {
+      data = await httpGetJson<unknown>(`/api/yt-next?v=${encodeURIComponent(videoId)}`, 4800, signal);
+    }
+    if (signal?.aborted) return [];
+    return parseYtNextResponse(data, videoId, limit).map((item, radioRank) => ({
+      ...makeYtGlobalTrack({
+        videoId: item.videoId,
+        title: item.title,
+        artist: item.artist,
+        duration: item.duration,
+        thumbnail: item.thumbnail,
+        sourceLabel: 'YouTube Music Radio',
+      }),
+      radioRank,
+      fromRadio: true,
+    }));
+  } catch {
+    return [];
+  }
+}
+
 const GENERIC_CATALOG_GENRES = new Set(['', 'worldwide', 'unknown', 'online stream', 'global stream', 'album', 'single', 'soundtrack']);
 const seedGenreCache = new Map<string, string>();
 
@@ -2418,7 +2465,27 @@ export async function fetchSmartShuffleRecommendations(
   const cleanTitleQuery = stripTrackVariantKey(seedTrack.title);
   const seedArtistKey = normalizeTitleKey(primaryArtist);
 
-  const [artistCtxInitial, exactSeedSearch, appleArtistRes] = await Promise.all([
+  // The seed's YouTube video: its own id, or the best credible match for artist + title.
+  const seedVideoIdPromise: Promise<string> = seedTrack.ytVideoId
+    ? Promise.resolve(seedTrack.ytVideoId)
+    : hasValidArtist
+      ? searchGlobalMusicProviders(`${primaryArtist} ${cleanTitleQuery || seedTrack.title}`.trim(), 8, signal)
+          .then(
+            (found) =>
+              found.find(
+                (t) =>
+                  t.ytVideoId &&
+                  !isLowQualityVariant(t, seedTrack) &&
+                  isCredibleSeedMatch(t, cleanTitleQuery, seedArtistKey)
+              )?.ytVideoId ?? ''
+          )
+          .catch(() => '')
+      : Promise.resolve('');
+  const radioPromise = seedVideoIdPromise.then((id) =>
+    id ? fetchYtNextMix(id, 30, signal) : ([] as Track[])
+  );
+
+  const [artistCtxInitial, exactSeedSearch, appleArtistRes, radioTracks] = await Promise.all([
     hasValidArtist ? fetchArtistRadioContext(primaryArtist, signal) : Promise.resolve(null),
     !initialLanguage && seedTrack.title
       ? fetchSaavnSongsPage(
@@ -2431,6 +2498,7 @@ export async function fetchSmartShuffleRecommendations(
         )
       : Promise.resolve({ tracks: [] as Track[], total: 0 }),
     hasValidArtist ? searchAppleOfficialSongs(primaryArtist, 25, signal) : Promise.resolve([] as Track[]),
+    radioPromise,
   ]);
   if (signal?.aborted) return [];
 
@@ -2549,6 +2617,7 @@ export async function fetchSmartShuffleRecommendations(
 
   // Interleave multi-artist playlist radio, co-artist queries, and seed artist's top hits
   let pool: Track[] = [
+    ...radioTracks,
     ...(playlistBatches[0] ?? []),
     ...(queryBatches[0] ?? []),
     ...(playlistBatches[1] ?? []),

@@ -31,6 +31,8 @@ export interface Track {
   smartSeedTitle?: string;
   /** Position of this track in the source-ordered candidate list (0 = best source match). */
   radioRank?: number;
+  /** Picked by the YouTube Music radio mix for the playing song. */
+  fromRadio?: boolean;
   artistId?: string;
   albumId?: string;
   genres?: string[];

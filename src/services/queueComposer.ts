@@ -452,7 +452,9 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
   ).length;
   const keepUnknownGenre = confirmedGenreCount < Math.min(targetLength, 3);
   const pool = allCandidates.filter(
-    (c) => c.genreRelation !== 'conflict' && (keepUnknownGenre || c.genreRelation !== 'unknown')
+    (c) =>
+      c.genreRelation !== 'conflict' &&
+      (keepUnknownGenre || c.genreRelation !== 'unknown' || Boolean(c.track.fromRadio))
   );
   if (pool.length === 0) return [];
 
@@ -504,7 +506,15 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
       const langPenalty = cand.languageMismatch ? -0.45 : 0;
       // Confirmed same-genre songs outrank songs with no genre evidence; recent repeats sink.
       const evidence =
-        cand.genreRelation === 'same' ? 0.12 : cand.genreRelation === 'near' ? 0.02 : cand.genreRelation === 'unknown' ? -0.06 : 0;
+        cand.genreRelation === 'same'
+          ? 0.12
+          : cand.genreRelation === 'near'
+            ? 0.02
+            : cand.genreRelation === 'unknown'
+              ? cand.track.fromRadio
+                ? 0.12
+                : -0.06
+              : 0;
       const repeat = -(cand.repeatPenalty ?? 0);
 
       if (stage === 1) {

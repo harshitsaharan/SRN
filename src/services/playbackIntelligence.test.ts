@@ -13,6 +13,7 @@ import {
   isGenericBeatOrCompilation,
 } from './queueComposer.ts';
 import { compareGenres, inferGenreFamilies, inferGenreFamily } from './genreFamily.ts';
+import { parseYtNextResponse } from './ytNextParser.ts';
 import { formatTime, parseLrc } from '../utils/lrcParser.ts';
 import { decryptSaavnMediaUrl } from '../utils/saavnCrypto.ts';
 import { cleanPrimaryArtist, cleanSongTitle, pickFromLrcLib } from './lyricsUtils.ts';
@@ -573,4 +574,65 @@ test('collab credits do not override real tags, and untagged pop/dance/rock acts
   ];
   const queue = recommendCandidates(seed, [...intruders, ...rap], [], [], 10, 5000, [], [], seed);
   assert.deepEqual(queue.map((t) => t.id).sort(), ['rap-0', 'rap-1', 'rap-2', 'rap-3']);
+});
+
+const nextEntry = (videoId: string, title: string, byline: string, length: string) => ({
+  playlistPanelVideoRenderer: {
+    videoId,
+    title: { runs: [{ text: title }] },
+    shortBylineText: { runs: [{ text: byline }] },
+    lengthText: { simpleText: length },
+    thumbnail: { thumbnails: [{ url: '//i.ytimg.com/a.jpg' }, { url: `https://i.ytimg.com/vi/${videoId}/big.jpg` }] },
+  },
+});
+
+test('YouTube Music radio response is parsed; the playing video, duplicates, junk and odd lengths are skipped', () => {
+  const data = {
+    contents: {
+      twoColumnWatchNextResults: {
+        playlist: {
+          playlist: {
+            contents: [
+              nextEntry('SEED', 'Hide', 'Juice WRLD', '3:25'),
+              nextEntry('a1', 'Lucid Dreams', 'Juice WRLD - Topic', '3:59'),
+              nextEntry('a1', 'Lucid Dreams', 'Juice WRLD - Topic', '3:59'),
+              nextEntry('a2', 'Star Shopping', 'Lil Peep', '2:20'),
+              nextEntry('a3', 'Rap Mix 1 Hour Jukebox', 'Mix Channel', '3:10'),
+              nextEntry('a4', 'Intro', 'Someone', '0:20'),
+              nextEntry('a5', 'Podcast Length', 'Someone', '1:02:10'),
+              { notASong: true },
+            ],
+          },
+        },
+      },
+    },
+  };
+  const items = parseYtNextResponse(data, 'SEED', 10);
+  assert.deepEqual(items.map((i) => i.videoId), ['a1', 'a2']);
+  assert.equal(items[0].artist, 'Juice WRLD');
+  assert.equal(items[0].duration, 239);
+  assert.equal(items[0].thumbnail, 'https://i.ytimg.com/vi/a1/big.jpg');
+  assert.deepEqual(parseYtNextResponse({}, 'SEED'), []);
+  assert.deepEqual(parseYtNextResponse(null, 'SEED'), []);
+});
+
+test('radio picks with no genre tag stay and lead; the same untagged song from another source is dropped', () => {
+  const seed = rapPeer('seed', 'Juice WRLD', { title: 'Hide' });
+  const confirmed = ['Trippie Redd', 'Lil Uzi Vert', 'Ski Mask', 'Bones'].map((a, i) =>
+    rapPeer(`c-${i}`, a, { title: `Confirmed ${i}`, radioRank: 20 + i })
+  );
+  const radioUntagged = track('radio-1', 'Nick Mira', { title: 'Radio Pick', genre: 'Worldwide', language: 'english', radioRank: 0, fromRadio: true });
+  const otherUntagged = track('other-1', 'Nobody Known', { title: 'Search Pick', genre: 'Worldwide', language: 'english', radioRank: 1 });
+  const queue = recommendCandidates(seed, [otherUntagged, ...confirmed, radioUntagged], [], [], 8, 5000, [], [], seed);
+  assert.ok(queue.some((t) => t.id === 'radio-1'), 'radio pick should stay in the queue');
+  assert.ok(!queue.some((t) => t.id === 'other-1'), 'untagged non-radio song should be dropped');
+  assert.ok(queue.slice(0, 3).some((t) => t.id === 'radio-1'), 'radio pick should rank near the top');
+});
+
+test('a radio pick from a clearly different genre is still rejected', () => {
+  const seed = rapPeer('seed', 'Juice WRLD', { title: 'Hide' });
+  const rap = ['Trippie Redd', 'Lil Uzi Vert', 'Ski Mask'].map((a, i) => rapPeer(`c-${i}`, a, { radioRank: 10 + i }));
+  const popRadio = track('radio-pop', 'Ed Sheeran', { title: 'Shape of You', genre: 'Worldwide', language: 'english', radioRank: 0, fromRadio: true });
+  const queue = recommendCandidates(seed, [popRadio, ...rap], [], [], 8, 5000, [], [], seed);
+  assert.ok(!queue.some((t) => t.id === 'radio-pop'));
 });

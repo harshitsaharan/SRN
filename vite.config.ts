@@ -54,6 +54,42 @@ function extractYtInitialDataJson(html: string): Record<string, unknown> | null 
 }
 
 function attachSrnMiddlewares(middlewares: Connect.Server) {
+  // YouTube Music radio ("what plays after this song") for one video id; parsed in the app.
+  middlewares.use('/api/yt-next', async (req, res) => {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    try {
+      const urlObj = new URL(req.url || '/', 'http://localhost');
+      const videoId = (urlObj.searchParams.get('v') || '').replace(/[^a-zA-Z0-9_-]/g, '');
+      if (!videoId) {
+        res.end('{}');
+        return;
+      }
+      const upstream = await fetch('https://www.youtube.com/youtubei/v1/next?prettyPrint=false', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        },
+        body: JSON.stringify({
+          context: { client: { clientName: 'WEB', clientVersion: '2.20250227.01.00', hl: 'en', gl: 'US' } },
+          videoId,
+          playlistId: `RD${videoId}`,
+        }),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!upstream.ok) {
+        res.statusCode = upstream.status;
+        res.end('{}');
+        return;
+      }
+      res.end(await upstream.text());
+    } catch {
+      res.statusCode = 502;
+      res.end('{}');
+    }
+  });
+
   middlewares.use('/api/yt-search', async (req, res) => {
     try {
       const urlObj = new URL(req.url || '/', 'http://localhost');

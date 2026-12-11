@@ -187,10 +187,10 @@ function contentSimilarity(seed: Track, candidate: Track): number {
   // Real genre evidence from both sides. A source-order prior only helps songs that carry no tags,
   // and never beats a confirmed genre match.
   const familyScore = relation === 'same' ? 1 : relation === 'near' ? 0.4 : 0;
+  // Position in the YouTube Music radio mix counts as a hint; for other untagged songs only a small prior.
+  const priorWeight = candidate.fromRadio ? 2.5 : inferGenreFamily(candidate) ? 0 : 0.15;
   const sourcePrior =
-    !inferGenreFamily(candidate) && typeof candidate.radioRank === 'number'
-      ? Math.max(0, 1 - candidate.radioRank / 30) * 0.35
-      : 0;
+    typeof candidate.radioRank === 'number' ? Math.max(0, 1 - candidate.radioRank / 30) * 0.35 : 0;
   const baseScore =
     genreScore * 0.2 +
     familyScore * 0.3 +
@@ -199,7 +199,7 @@ function contentSimilarity(seed: Track, candidate: Track): number {
     yearScore * 0.15 +
     energyScore * 0.05 +
     tempoScore * 0.05 +
-    sourcePrior * 0.15 +
+    sourcePrior * priorWeight +
     languageAdjustment;
   return Math.max(0, Math.min(1, baseScore));
 }
