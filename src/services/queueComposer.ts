@@ -483,11 +483,27 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
     (c) => c.genreRelation === 'same' || c.genreRelation === 'near'
   ).length;
   const keepUnknownGenre = confirmedGenreCount < Math.min(targetLength, 3);
-  const pool = allCandidates.filter(
+  const genrePool = allCandidates.filter(
     (c) =>
       c.genreRelation !== 'conflict' &&
       (keepUnknownGenre || c.genreRelation !== 'unknown' || Boolean(c.track.fromRadio))
   );
+
+  // 2c. When the YouTube Music radio gave enough songs, it decides who counts as similar: other songs must
+  // come from the seed's own artist, from an artist the radio itself picked, or share a credit with the seed.
+  // A genre tag alone (novelty or outsider artists tagged "Hip-Hop/Rap") is not enough then.
+  const radioPicks = genrePool.filter((c) => c.track.fromRadio);
+  let pool = genrePool;
+  if (radioPicks.length >= 8) {
+    const radioArtists = new Set(radioPicks.map((c) => c.artist));
+    pool = genrePool.filter(
+      (c) =>
+        c.track.fromRadio ||
+        c.isSeedArtist ||
+        radioArtists.has(c.artist) ||
+        hasSharedCredit(seedTrack, c.track)
+    );
+  }
   if (pool.length === 0) return [];
 
   // 3. Anti-Repetition & Caps

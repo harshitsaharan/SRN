@@ -674,3 +674,22 @@ test('kids and science-class songs tagged as rap never enter a music queue, unle
   assert.equal(isGenericBeatOrCompilation(track('y', 'Kid Cudi', { title: 'Day N Nite' }), rapSeed), false);
   assert.equal(isGenericBeatOrCompilation(track('z', 'MGMT', { title: 'Kids' }), rapSeed), false);
 });
+
+test('with a full radio mix, rap-tagged outsiders are left out; with a thin radio they are kept as fill', () => {
+  const seed = rapPeer('seed', 'Eazy-E', { title: 'Nutz on Ya Chin', releaseYear: 1993 });
+  const radio = ['N.W.A', 'Dr. Dre', 'Ice Cube', 'Snoop Dogg', 'DMX', 'Eminem', '50 Cent', '2Pac', 'MC Ren', 'Warren G'].map((a, i) =>
+    track(`rad-${i}`, a, { title: `Radio ${i}`, genre: 'Worldwide', language: 'english', radioRank: i, fromRadio: true })
+  );
+  const outsiders = [
+    rapPeer('out-1', 'Wesley Willis', { title: 'Dave Grohl', radioRank: 30 }),
+    rapPeer('out-2', 'Chance the Rapper', { title: 'Blessings', radioRank: 31 }),
+  ];
+  const ownArtist = rapPeer('own-1', 'Eazy-E', { title: 'Real Muthaphuckkin Gs', radioRank: 32 });
+  const full = recommendCandidates(seed, [...outsiders, ownArtist, ...radio], [], [], 20, 5000, [], [], seed).map((t) => t.id);
+  assert.ok(!full.includes('out-1') && !full.includes('out-2'), 'outsiders must be dropped when radio is rich');
+  assert.ok(full.includes('own-1'), "the seed artist's own songs stay");
+  assert.equal(full.filter((id) => id.startsWith('rad-')).length, 10);
+
+  const thin = recommendCandidates(seed, [...outsiders, ownArtist, ...radio.slice(0, 3)], [], [], 20, 5000, [], [], seed).map((t) => t.id);
+  assert.ok(thin.includes('out-2'), 'with a thin radio, genre matches fill the queue');
+});
