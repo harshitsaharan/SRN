@@ -57,6 +57,18 @@ const GENERIC_BEAT_TITLE_RX =
 const GENERIC_BEAT_CHANNEL_RX =
   /\b(?:lo[\s-]?fi|lofi|chillhop|chill[\s-]?hop|coffe(?:e)?\s*lo[\s-]?fi|lofi\s*japan|lofi\s*hip[\s-]?hop|beats?\s+(?:de|da|do|for|to|para|channel|maker|lab)|type\s*beats?|free\s*beats?|beatmaker|instrumental\s*beats?|study\s*beats?|sleep\s*music|relaxing\s*music|top\s*\d+|jukebox|songs?\s*collection|lyrical\s*world|8d\s*audio)\b/i;
 
+/** Kids / classroom / "learn science with a song" channels and titles. Tagged as rap or pop, but never wanted in a music queue. */
+const EDUCATIONAL_CHANNEL_RX =
+  /\b(?:kids|children'?s?|learning|academy|science|study\s*songz?|education(?:al)?|campus|cocomelon|pinkfong|numberock|hourglass|fundamental\s*raps|super\s*simple|nursery)\b/i;
+const EDUCATIONAL_TITLE_RX =
+  /\b(?:mitosis|meiosis|periodic\s*table|multiplication|times\s*tables?|human\s*body|solar\s*system|alphabet|phonics|skip\s*counting|muscles?\s*song|skeletal|bones?\s*song|parts\s+of\s+the\s+(?:brain|body|cell)|nursery\s*rhymes?|photosynthesis|neurons?|molecules?|(?:song|rap)\s+for\s+(?:kids|students)|for\s+kids|study\s+(?:song|rap)|science\s+(?:song|rap)|educational)\b/i;
+
+function looksEducational(t: Pick<Track, 'title' | 'artist' | 'album'>): boolean {
+  return (
+    EDUCATIONAL_CHANNEL_RX.test(`${t.artist ?? ''} ${t.album ?? ''}`) || EDUCATIONAL_TITLE_RX.test(t.title ?? '')
+  );
+}
+
 const ALT_EDIT_RX =
   /\b(?:slowed|reverb|sped\s*up|nightcore|8d\s*audio|techno\s*remix|dj\s*remix|mash[\s-]?up)\b/i;
 
@@ -179,6 +191,13 @@ export function isGenericBeatOrCompilation(
   if (!seedAllowsAltEdit && (ALT_EDIT_RX.test(title) || ALT_EDIT_RX.test(artist))) {
     return true;
   }
+
+  // Kids / science-class songs stay out unless the playing song is one itself.
+  const seedIsEducational =
+    typeof seedOrQuery === 'string'
+      ? EDUCATIONAL_TITLE_RX.test(seedOrQuery) || /\b(?:kids?|learning|science|study)\b/i.test(seedOrQuery)
+      : Boolean(seedOrQuery) && looksEducational(seedOrQuery as Pick<Track, 'title' | 'artist' | 'album'>);
+  if (!seedIsEducational && looksEducational(track)) return true;
 
   if (!seedAllowsLofi) {
     if (GENERIC_BEAT_TITLE_RX.test(title)) return true;

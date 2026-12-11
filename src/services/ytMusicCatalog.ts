@@ -2773,7 +2773,10 @@ export async function fetchSmartShuffleRecommendations(
   const annotated: Track[] = deduped
     .filter((candidate) => compareGenres(seedWithGenre, candidate) !== 'conflict')
     .map((candidate, rank) => {
-    const candLang = candidate.language || effectiveLanguage || undefined;
+    // A candidate's language comes from its own data. Only radio picks, which YouTube chose as
+    // similar to the playing song, may inherit the song's language.
+    const candLang =
+      candidate.language || inferTrackLanguageHint(candidate) || (candidate.fromRadio ? effectiveLanguage : '') || undefined;
 
     return {
       ...candidate,

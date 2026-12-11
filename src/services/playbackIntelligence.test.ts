@@ -653,3 +653,24 @@ test('dedupe collapses one song listed twice with different bracket text but kee
   const out = dedupeCanonicalTracks([a, b, c, d]);
   assert.deepEqual(out.map((t) => t.id), ['d-a', 'd-c', 'd-d']);
 });
+
+test('kids and science-class songs tagged as rap never enter a music queue, unless the playing song is one', () => {
+  const rapSeed = rapPeer('seed', '2pac', { title: 'All Eyez On Me' });
+  const edu = [
+    rapPeer('e-1', 'Fundamental Raps', { title: 'MUSCLE SONG' }),
+    rapPeer('e-2', 'AsapSCIENCE', { title: 'Mitosis vs Meiosis' }),
+    rapPeer('e-3', 'Neural Academy', { title: 'Parts of the Brain Song' }),
+    rapPeer('e-4', 'Someone', { title: 'The Periodic Table Song' }),
+  ];
+  const rap = ['DMX', 'Eminem', 'Ice Cube', 'Snoop Dogg'].map((a, i) => rapPeer(`r-${i}`, a, { radioRank: i }));
+  const queue = recommendCandidates(rapSeed, [...edu, ...rap], [], [], 10, 5000, [], [], rapSeed);
+  assert.deepEqual(queue.map((t) => t.id).sort(), ['r-0', 'r-1', 'r-2', 'r-3']);
+
+  const eduSeed = rapPeer('edu-seed', 'Kids Learning Tube', { title: 'Uranus' });
+  const eduQueue = recommendCandidates(eduSeed, edu, [], [], 10, 5000, [], [], eduSeed);
+  assert.ok(eduQueue.length >= 3, 'an educational seed keeps its own kind of songs');
+
+  assert.equal(isGenericBeatOrCompilation(track('x', 'Study Songz', { title: 'Skeletal Bones' }), rapSeed), true);
+  assert.equal(isGenericBeatOrCompilation(track('y', 'Kid Cudi', { title: 'Day N Nite' }), rapSeed), false);
+  assert.equal(isGenericBeatOrCompilation(track('z', 'MGMT', { title: 'Kids' }), rapSeed), false);
+});
