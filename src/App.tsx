@@ -4670,6 +4670,7 @@ export function App() {
               onDownloadTrack={handleDownloadSong}
               onOpenTrackMenu={setActionModalTrack}
               userName={userProfile?.name}
+              userId={telemetryUserId}
               favoriteArtists={settings.favoriteArtists}
               followedArtists={followedArtists}
               onToggleFollowArtist={handleToggleFollowArtist}
