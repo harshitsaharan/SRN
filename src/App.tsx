@@ -266,6 +266,7 @@ export function App() {
 
   const isOnline = useOnlineStatus();
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastAction, setToastAction] = useState<{ label: string; run: () => void } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const hiddenYtRef = useRef<HiddenYtHandle | null>(null);
@@ -489,16 +490,18 @@ export function App() {
 
   const handleOpenCustomisation = useCallback(() => setCustomDrawerOpen(true), []);
 
-  const showToast = useCallback((msg: string) => {
+  const showToast = useCallback((msg: string, action?: { label: string; run: () => void }) => {
     if (!msg.trim()) return;
     setToastMessage(msg);
+    setToastAction(action ?? null);
     if (toastTimerRef.current) {
       window.clearTimeout(toastTimerRef.current);
     }
     toastTimerRef.current = window.setTimeout(() => {
       setToastMessage(null);
+      setToastAction(null);
       toastTimerRef.current = null;
-    }, 2800);
+    }, action ? 7000 : 2800);
   }, []);
 
   useEffect(() => {
@@ -934,7 +937,10 @@ export function App() {
           return;
         }
         setIsPlaying(false);
-        showToast('No playable audio stream available for this track');
+        showToast("Couldn't load audio for this song. Check your connection.", {
+          label: 'Retry',
+          run: () => void playAtQueueIndex(idx, false),
+        });
         return;
       }
 
@@ -1027,7 +1033,10 @@ export function App() {
           return;
         }
         setIsPlaying(false);
-        showToast(`Could not play "${track.title}" — check internet connection`);
+        showToast(`Could not play "${track.title}" — check internet connection`, {
+          label: 'Retry',
+          run: () => void playAtQueueIndex(idx, false),
+        });
       }
     },
     [persistCurrentPlaybackState, recordPlaySession, showToast]
@@ -5116,7 +5125,21 @@ export function App() {
               aria-live="polite"
               className="rounded-full border border-white/15 bg-zinc-950/92 px-4 py-2 text-center text-xs font-semibold text-white shadow-2xl backdrop-blur-xl srn-fade-in"
             >
-              {toastMessage}
+              <span>{toastMessage}</span>
+              {toastAction && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const action = toastAction;
+                    setToastMessage(null);
+                    setToastAction(null);
+                    action.run();
+                  }}
+                  className="pointer-events-auto ml-3 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-extrabold text-white hover:bg-white/25"
+                >
+                  {toastAction.label}
+                </button>
+              )}
             </div>
           )}
         </div>

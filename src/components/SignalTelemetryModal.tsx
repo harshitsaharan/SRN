@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Activity, Cpu, Disc3, Headphones, Radio, ShieldCheck, Sliders, X } from 'lucide-react';
 import { dspPipeline } from '../audio/dspPipeline';
 import { SignalTelemetry, Track } from '../types/music';
+import { getStreamHealth, successRate } from '../services/streamHealth';
 
 interface SignalTelemetryModalProps {
   isOpen: boolean;
@@ -230,6 +231,39 @@ export const SignalTelemetryModal: React.FC<SignalTelemetryModalProps> = ({
                 </div>
               );
             })}
+          </div>
+
+          <div className="mt-5 rounded-2xl border border-white/10 bg-white/[0.03] p-3.5">
+            <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-400 mb-2">
+              Audio sources this session
+            </div>
+            {getStreamHealth().length === 0 ? (
+              <div className="text-xs text-zinc-500">
+                Nothing looked up yet. Play an online song and the sources it tried will be listed here.
+              </div>
+            ) : (
+              <ul className="space-y-1.5">
+                {getStreamHealth().map((entry) => {
+                  const pct = Math.round(successRate(entry) * 100);
+                  return (
+                    <li key={entry.source} className="flex items-center justify-between gap-3 text-xs">
+                      <span className="truncate text-zinc-200">{entry.source}</span>
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[11px] ${
+                          entry.ok === 0
+                            ? 'bg-rose-500/20 text-rose-300'
+                            : pct >= 60
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : 'bg-amber-500/20 text-amber-300'
+                        }`}
+                      >
+                        {entry.ok} ok · {entry.fail} failed
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
         </div>
       </div>

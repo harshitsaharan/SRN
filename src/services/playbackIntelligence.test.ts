@@ -14,6 +14,7 @@ import {
 } from './queueComposer.ts';
 import { compareGenres, inferGenreFamilies, inferGenreFamily } from './genreFamily.ts';
 import { parseYtNextResponse } from './ytNextParser.ts';
+import { getStreamHealth, hostLabel, recordStreamAttempt, resetStreamHealth, successRate } from './streamHealth.ts';
 import { formatTime, parseLrc } from '../utils/lrcParser.ts';
 import { decryptSaavnMediaUrl } from '../utils/saavnCrypto.ts';
 import { cleanPrimaryArtist, cleanSongTitle, pickFromLrcLib } from './lyricsUtils.ts';
@@ -751,4 +752,39 @@ test('queue modes: strict allows more songs by the playing artist than explore',
     recommendCandidates(seed, [...own, ...others], [], [], 12, 5000, [], [], seed, undefined, mode).filter((t) => t.artist === 'Juice WRLD').length;
   assert.ok(count('explore') <= 1 + 1, 'explore: at most about one song of the playing artist');
   assert.ok(count('strict') >= count('explore'), 'strict never has fewer of them than explore');
+});
+
+test('stream health counts successes and failures per source and lists the most reliable first', () => {
+  resetStreamHealth();
+  assert.deepEqual(getStreamHealth(), []);
+  recordStreamAttempt('Piped a', false, 1);
+  recordStreamAttempt('Piped a', false, 2);
+  recordStreamAttempt('Catalog', true, 3);
+  recordStreamAttempt('Catalog', false, 4);
+  recordStreamAttempt('YouTube (app)', true, 5);
+  recordStreamAttempt('   ', true);
+  const health = getStreamHealth();
+  assert.deepEqual(health.map((h) => h.source), ['YouTube (app)', 'Catalog', 'Piped a']);
+  const catalog = health.find((h) => h.source === 'Catalog')!;
+  assert.equal(catalog.ok, 1);
+  assert.equal(catalog.fail, 1);
+  assert.equal(catalog.lastOkAt, 3);
+  assert.equal(catalog.lastFailAt, 4);
+  assert.equal(successRate(catalog), 0.5);
+  assert.equal(successRate({ ok: 0, fail: 0 }), 0);
+  assert.equal(hostLabel('https://pipedapi.kavin.rocks/streams/x'), 'pipedapi.kavin.rocks');
+  assert.equal(hostLabel('not a url'), 'not a url');
+  // returned rows are copies
+  health[0].ok = 99;
+  assert.notEqual(getStreamHealth()[0].ok, 99);
+  resetStreamHealth();
+});
+
+test('an old song (before 2005) prefers songs from its own era over modern ones of the same genre', () => {
+  const seed = rapPeer('seed', 'Eazy-E', { title: 'Nutz on Ya Chin', releaseYear: 1993 });
+  const oldies = ['Ice Cube', 'Dr. Dre', 'DMX', 'Snoop Dogg'].map((a, i) => rapPeer(`old-${i}`, a, { releaseYear: 1993 + i }));
+  const modern = ['Drake', 'Travis Scott', 'Lil Baby', 'Gunna'].map((a, i) => rapPeer(`new-${i}`, a, { releaseYear: 2019 + i }));
+  const queue = recommendCandidates(seed, [...modern, ...oldies], [], [], 8, 5000, [], [], seed).map((t) => t.id);
+  const firstFour = queue.slice(0, 4);
+  assert.ok(firstFour.every((id) => id.startsWith('old-')), `expected old songs first, got ${firstFour}`);
 });

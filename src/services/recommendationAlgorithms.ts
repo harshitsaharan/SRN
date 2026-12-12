@@ -173,7 +173,7 @@ function contentSimilarity(seed: Track, candidate: Track): number {
       : 0;
   const yearScore =
     seed.releaseYear && candidate.releaseYear
-      ? Math.max(0, 1 - Math.abs(seed.releaseYear - candidate.releaseYear) / 30)
+      ? Math.max(0, 1 - Math.abs(seed.releaseYear - candidate.releaseYear) / (seed.releaseYear <= 2005 ? 15 : 22))
       : 0;
   const energyScore =
     typeof seed.energy === 'number' && typeof candidate.energy === 'number'

@@ -16,6 +16,7 @@ import {
 } from './queueComposer';
 import { compareGenres, familySearchTerm, inferGenreFamily } from './genreFamily';
 import { parseYtNextResponse } from './ytNextParser';
+import { hostLabel, recordStreamAttempt } from './streamHealth';
 
 export interface ArtistMatch {
   id: string;
@@ -1363,12 +1364,25 @@ export async function resolveTrackStreamUrl(
       }
     })();
 
+    // Record which sources delivered a URL, so a dead source shows up in Signal Telemetry.
+    const tracked = (label: string, promise: Promise<string | null>): Promise<string | null> =>
+      promise.then(
+        (url) => {
+          recordStreamAttempt(label, Boolean(url));
+          return url;
+        },
+        () => {
+          recordStreamAttempt(label, false);
+          return null;
+        }
+      );
     const bestUrl = await raceFirstTruthy([
-      directCatalogPromise,
-      nativeYtPromise,
-      ...pipedTasks,
-      ...invidiousTasks,
+      tracked('Catalog (JioSaavn / Audius)', directCatalogPromise),
+      Capacitor.isNativePlatform() ? tracked('YouTube (app)', nativeYtPromise) : nativeYtPromise,
+      ...pipedTasks.map((t, i) => tracked(`Piped ${hostLabel(PIPED_INSTANCES[i])}`, t)),
+      ...invidiousTasks.map((t, i) => tracked(`Invidious ${hostLabel(INVIDIOUS_INSTANCES[i])}`, t)),
     ]);
+    recordStreamAttempt('Any source (per song)', Boolean(bestUrl));
     if (bestUrl) {
       resolvedStreamCache.set(videoId, {
         url: bestUrl,
