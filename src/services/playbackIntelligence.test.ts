@@ -717,3 +717,38 @@ test('an artist skipped early twice in the last 30 minutes is left out; older or
   assert.ok(oneSkip.includes('sk-3'), 'one early skip only lowers the rank');
   assert.ok(oneSkip.indexOf('sk-3') > 0, 'and the skipped artist is not first');
 });
+
+test('queue modes: strict keeps only same-genre songs, explore keeps outsiders and neighbours, all reject conflicts', () => {
+  const seed = rapPeer('seed', 'Eazy-E', { title: 'Nutz on Ya Chin', releaseYear: 1993 });
+  const radio = ['N.W.A', 'Dr. Dre', 'Ice Cube', 'Snoop Dogg', 'DMX', 'Eminem', '50 Cent', '2Pac', 'MC Ren', 'Warren G'].map((a, i) =>
+    track(`rad-${i}`, a, { title: `Radio ${i}`, genre: 'Worldwide', language: 'english', radioRank: i, fromRadio: true })
+  );
+  const outsider = rapPeer('out-1', 'Chance the Rapper', { title: 'Blessings', radioRank: 30 });
+  const neighbour = track('rnb-1', 'Daniel Caesar', { title: 'Best Part', genre: 'R&B/Soul', genres: ['R&B/Soul'], language: 'english', radioRank: 31 });
+  const pop = track('pop-1', 'Ed Sheeran', { title: 'Shape of You', genre: 'Pop', genres: ['Pop'], language: 'english', radioRank: 32 });
+  const pool = [outsider, neighbour, pop, ...radio];
+  const run = (mode: 'strict' | 'balanced' | 'explore') =>
+    recommendCandidates(seed, pool, [], [], 20, 5000, [], [], seed, undefined, mode).map((t) => t.id);
+
+  const strict = run('strict');
+  const balanced = run('balanced');
+  const explore = run('explore');
+
+  for (const q of [strict, balanced, explore]) assert.ok(!q.includes('pop-1'), 'pop never enters a rap queue');
+  assert.ok(!strict.includes('out-1') && !strict.includes('rnb-1'), 'strict: radio plus own artist only');
+  assert.ok(!balanced.includes('out-1'), 'balanced: radio decides when it is rich');
+  assert.ok(explore.includes('out-1') && explore.includes('rnb-1'), 'explore: outsiders and neighbouring genres allowed');
+  assert.equal(strict.filter((id) => id.startsWith('rad-')).length, 10);
+});
+
+test('queue modes: strict allows more songs by the playing artist than explore', () => {
+  const seed = rapPeer('seed', 'Juice WRLD', { title: 'Hide' });
+  const own = Array.from({ length: 6 }, (_, i) => rapPeer(`own-${i}`, 'Juice WRLD', { title: `Own ${i}`, radioRank: i }));
+  const others = ['Trippie Redd', 'Lil Uzi Vert', 'Ski Mask', 'Bones', 'Denzel Curry', 'Lil Tracy', 'Future', 'Drake'].map((a, i) =>
+    rapPeer(`oth-${i}`, a, { title: `Other ${i}`, radioRank: 10 + i })
+  );
+  const count = (mode: 'strict' | 'explore') =>
+    recommendCandidates(seed, [...own, ...others], [], [], 12, 5000, [], [], seed, undefined, mode).filter((t) => t.artist === 'Juice WRLD').length;
+  assert.ok(count('explore') <= 1 + 1, 'explore: at most about one song of the playing artist');
+  assert.ok(count('strict') >= count('explore'), 'strict never has fewer of them than explore');
+});

@@ -85,6 +85,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   shuffleEnabled: true,
   smartShuffleEnabled: true,
   autoplaySimilar: true,
+  queueMode: 'balanced',
   clickWheelSound: true,
   aiStrictMode: false,
   listenBrainzToken: '',
@@ -125,6 +126,10 @@ export function loadSettings(): AppSettings {
       typeof parsed.autoplaySimilar === 'boolean'
         ? parsed.autoplaySimilar
         : DEFAULT_SETTINGS.autoplaySimilar,
+    queueMode:
+      parsed.queueMode === 'strict' || parsed.queueMode === 'explore' || parsed.queueMode === 'balanced'
+        ? parsed.queueMode
+        : DEFAULT_SETTINGS.queueMode,
     manualInk: {
       ...DEFAULT_SETTINGS.manualInk,
       ...(parsed.manualInk ?? {}),

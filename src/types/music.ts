@@ -172,11 +172,15 @@ export interface AppSettings {
   shuffleEnabled: boolean;
   smartShuffleEnabled: boolean;
   autoplaySimilar: boolean;
+  /** How closely the smart queue sticks to the playing song: strict, balanced or explore. */
+  queueMode: QueueMode;
   clickWheelSound: boolean;
   aiStrictMode: boolean;
   listenBrainzToken: string;
   flowTuner: FlowTunerConfig;
 }
+
+export type QueueMode = 'strict' | 'balanced' | 'explore';
 
 export interface SignalTelemetry {
   sampleRate: number;

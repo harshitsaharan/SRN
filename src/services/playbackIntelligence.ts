@@ -1,4 +1,4 @@
-import { PlaybackEvent, Track } from '../types/music';
+import { PlaybackEvent, QueueMode, Track } from '../types/music';
 import {
   loadImportedTrackMetadata,
   loadPlaybackEvents,
@@ -46,6 +46,7 @@ export async function getRecommendedTracks({
   currentTrack: providedTrack,
   historyTracks = [],
   previousTrack,
+  queueMode = 'balanced',
 }: {
   userId: string;
   currentTrackId: string;
@@ -55,6 +56,7 @@ export async function getRecommendedTracks({
   currentTrack?: Track;
   historyTracks?: Track[];
   previousTrack?: Track;
+  queueMode?: QueueMode;
 }): Promise<Track[]> {
   if (!userId || limit <= 0) return [];
   const savedTrack = loadSavedOnlineTracks()[currentTrackId];
@@ -93,7 +95,8 @@ export async function getRecommendedTracks({
     historyTracks.length > 0 ? historyTracks : candidates,
     excludeTrackTitles,
     previousTrack,
-    currentSuggestionCounts(now)
+    currentSuggestionCounts(now),
+    queueMode
   );
   rememberSuggestions(picked, now);
   return picked;

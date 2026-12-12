@@ -1205,6 +1205,7 @@ export function App() {
             excludeTrackTitles: [...excludeTitles],
             limit: 10,
             historyTracks: Object.values(stateRef.current.tracksById),
+            queueMode: stateRef.current.settings.queueMode,
           })
             .then(async (recs) => {
               let resolvedRecs = recs;
@@ -1672,6 +1673,7 @@ export function App() {
           excludeTrackTitles: [...excludeTitles],
           limit: 12,
           historyTracks: Object.values(stateRef.current.tracksById),
+          queueMode: stateRef.current.settings.queueMode,
         });
         if (recs.length === 0) {
           smartSeedRef.current = null;
@@ -1757,6 +1759,7 @@ export function App() {
           excludeTrackTitles: [...excludeTitles],
           limit: 10,
           historyTracks: Object.values(stateRef.current.tracksById),
+          queueMode: stateRef.current.settings.queueMode,
         });
       // Stay anchored to the song the user actually chose: when the playing song is itself a smart pick,
       // extend from the chosen song first, so a long autoplay does not drift away song by song.

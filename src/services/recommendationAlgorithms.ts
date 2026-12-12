@@ -1,4 +1,4 @@
-import type { PlaybackEvent, Track } from '../types/music';
+import type { PlaybackEvent, QueueMode, Track } from '../types/music';
 import {
   composeSmartQueue,
   normalizeCanonicalArtist,
@@ -214,7 +214,8 @@ export function recommendCandidates(
   historyTracks: Track[] = candidates,
   excludeTrackTitles: string[] = [],
   previousTrack?: Track,
-  recentSuggestions?: ReadonlyMap<string, number>
+  recentSuggestions?: ReadonlyMap<string, number>,
+  queueMode: QueueMode = 'balanced'
 ): Track[] {
   if (limit <= 0) return [];
   const excluded = new Set([seed.id, ...excludeTrackIds]);
@@ -353,5 +354,6 @@ export function recommendCandidates(
     excludeTrackIds: excluded,
     excludeTrackTitles,
     limit,
+    mode: queueMode,
   });
 }

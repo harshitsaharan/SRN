@@ -290,6 +290,40 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 {settings.autoplaySimilar ? 'ON' : 'OFF'}
               </span>
             </button>
+            <div className="px-4 py-3.5 border-t border-white/10 space-y-2.5">
+              <div className="min-w-0">
+                <div className="text-sm font-semibold">Queue style</div>
+                <div className="text-[11px] text-white/50">
+                  How closely smart picks stay with the song you are playing. Applies to new picks; use the
+                  refresh button in the queue to rebuild now.
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Queue style">
+                {(
+                  [
+                    ['strict', 'Strict', 'Same vibe only'],
+                    ['balanced', 'Balanced', 'Default'],
+                    ['explore', 'Explore', 'Nearby styles, new artists'],
+                  ] as const
+                ).map(([mode, label, hint]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="radio"
+                    aria-checked={settings.queueMode === mode}
+                    onClick={() => onUpdateSettings({ queueMode: mode })}
+                    className={`rounded-2xl px-2 py-2.5 text-center transition border ${
+                      settings.queueMode === mode
+                        ? 'bg-[var(--ink-primary)] text-white border-transparent'
+                        : 'bg-white/[0.05] text-white/70 border-white/10 hover:bg-white/[0.09]'
+                    }`}
+                  >
+                    <div className="text-xs font-extrabold">{label}</div>
+                    <div className="text-[10px] opacity-75 leading-tight mt-0.5">{hint}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         </section>
 

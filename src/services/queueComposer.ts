@@ -1,4 +1,4 @@
-import type { Track } from '../types/music';
+import type { QueueMode, Track } from '../types/music';
 import { compareGenres, type GenreRelation } from './genreFamily.ts';
 
 export interface QueueCandidateInput {
@@ -17,6 +17,8 @@ export interface ComposeSmartQueueOptions {
   excludeTrackIds?: Iterable<string>;
   excludeTrackTitles?: Iterable<string>;
   limit?: number;
+  /** strict: same vibe only; balanced: default; explore: neighbouring styles and new artists too. */
+  mode?: QueueMode;
 }
 
 const KNOWN_LANGUAGES = [
@@ -389,6 +391,7 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
     excludeTrackIds = [],
     excludeTrackTitles = [],
     limit = 15,
+    mode = 'balanced',
   } = options;
 
   if (limit <= 0 || candidates.length === 0) return [];
@@ -482,10 +485,12 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
   const confirmedGenreCount = allCandidates.filter(
     (c) => c.genreRelation === 'same' || c.genreRelation === 'near'
   ).length;
-  const keepUnknownGenre = confirmedGenreCount < Math.min(targetLength, 3);
+  const keepUnknownGenre = confirmedGenreCount < Math.min(targetLength, mode === 'strict' ? 2 : 3);
   const genrePool = allCandidates.filter(
     (c) =>
       c.genreRelation !== 'conflict' &&
+      // Strict mode keeps only the same genre (or what the radio picked); neighbouring genres need explore/balanced.
+      !(mode === 'strict' && c.genreRelation === 'near' && !c.track.fromRadio) &&
       (keepUnknownGenre || c.genreRelation !== 'unknown' || Boolean(c.track.fromRadio))
   );
 
@@ -494,7 +499,8 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
   // A genre tag alone (novelty or outsider artists tagged "Hip-Hop/Rap") is not enough then.
   const radioPicks = genrePool.filter((c) => c.track.fromRadio);
   let pool = genrePool;
-  if (radioPicks.length >= 8) {
+  const radioPruneAt = mode === 'strict' ? 5 : mode === 'explore' ? Number.POSITIVE_INFINITY : 8;
+  if (radioPicks.length >= radioPruneAt) {
     const radioArtists = new Set(radioPicks.map((c) => c.artist));
     pool = genrePool.filter(
       (c) =>
@@ -518,9 +524,13 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
   const maxSeedArtist =
     uniqueArtistsCount <= 1
       ? targetLength
-      : targetLength >= 6
-        ? 2
-        : 1;
+      : mode === 'explore'
+        ? 1
+        : targetLength >= 6
+          ? mode === 'strict'
+            ? 3
+            : 2
+          : 1;
 
   // 4. 3-Stage Queue Flow boundaries
   const stage1Count =
@@ -595,10 +605,12 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
 
       // Stage 3: Natural flow + user taste affinity boost + fresh discovery
       const peerBonus = cand.isSeedArtist ? -0.25 : 0.08;
+      const explorationWeight = mode === 'explore' ? 0.3 : mode === 'strict' ? 0.06 : 0.14;
+      const contentWeight = mode === 'explore' ? 0.24 : mode === 'strict' ? 0.48 : 0.36;
       return (
         cand.behaviorScore * 0.3 +
-        cand.explorationScore * 0.14 +
-        cand.contentScore * 0.36 +
+        cand.explorationScore * explorationWeight +
+        cand.contentScore * contentWeight +
         flow * 0.14 +
         peerBonus +
         evidence +
