@@ -276,7 +276,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
         <img
           src={track.coverUrl}
           alt=""
-          className="w-full h-full object-cover scale-105 opacity-[0.14]"
+          className="w-full h-full object-cover scale-125 opacity-[0.38] blur-3xl"
         />
         <div
           className="absolute inset-0"
@@ -334,7 +334,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
 
       {/* Mobile Full Lyrics / Queue Sub-Pane */}
       {mobileSubPane !== 'none' && (
-        <div className="lg:hidden relative z-10 flex-1 min-h-0 px-4 pb-[max(1.2rem,env(safe-area-inset-bottom))] pt-2 flex flex-col">
+        <div className="lg:hidden relative z-10 flex-1 min-h-0 min-w-0 px-4 pb-[max(1.2rem,env(safe-area-inset-bottom))] pt-2 flex flex-col">
           <div className="flex items-center gap-2 pb-3">
             <button
               onClick={() => setMobileSubPane('lyrics')}
@@ -353,7 +353,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
               Up Next Queue ({queueIds.length})
             </button>
           </div>
-          <div className="flex-1 min-h-0 rounded-3xl bg-white/[0.06] border border-white/12 p-4">
+          <div className="flex-1 min-h-0 min-w-0 overflow-hidden rounded-3xl bg-white/[0.06] border border-white/12 p-4">
             {mobileSubPane === 'lyrics' ? (
               <SyncedLyricsPanel
                 track={track}
@@ -404,7 +404,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
         {/* Left: Framed Rounded-3xl Artwork + Spectrum + Transport */}
         <div className="lg:col-span-5 flex flex-col justify-center gap-3.5 sm:gap-4 min-h-0">
           {/* Classic Rounded-3xl Framed Album Artwork (Double-tap to Love) */}
-          <div className="relative mx-auto w-full max-w-[270px] sm:max-w-[330px]">
+          <div className="relative mx-auto w-full max-w-[360px] sm:max-w-[400px]">
             {isPlaying && (
               <div
                 className="absolute -inset-4 rounded-[2rem] blur-2xl pointer-events-none srn-breath-glow"
@@ -427,7 +427,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                   : undefined
               }
               title="Swipe artwork to skip • Double-tap to favorite"
-              className="relative aspect-square rounded-3xl overflow-hidden shadow-2xl border border-white/15 cursor-pointer select-none srn-card-interactive touch-pan-y"
+              className="relative aspect-square rounded-2xl overflow-hidden shadow-[0_20px_55px_rgba(0,0,0,0.6)] cursor-pointer select-none srn-card-interactive touch-pan-y"
             >
               <img
                 src={track.coverUrl}
@@ -458,7 +458,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
           </div>
 
           {/* Live Compact Spectrum */}
-          <div className="mx-auto w-full max-w-[330px]">
+          <div className="hidden lg:block mx-auto w-full max-w-[330px]">
             <SpectrumVisualizer isPlaying={isPlaying} height={28} barCount={32} />
           </div>
 
@@ -478,72 +478,31 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                       OFFLINE
                     </span>
                   )}
-                  <h1 className="text-xl sm:text-2xl font-black tracking-tight truncate">
+                  <h1 className="text-2xl font-bold tracking-tight truncate">
                     {track.title}
                   </h1>
                 </div>
-                <p className="text-sm text-white/65 truncate font-medium">{track.artist}</p>
+                <p className="text-lg text-white/60 truncate">{track.artist}</p>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
-                {(onSaveOffline || onRemoveOffline) && (track.audioUrl || track.ytVideoId || track.isBuiltIn) && (
-                  <button
-                    onClick={() => {
-                      if (isSavingOffline) return;
-                      if (track.cachedOffline && onRemoveOffline) {
-                        onRemoveOffline(track.id);
-                      } else if (onSaveOffline) {
-                        void onSaveOffline(track);
-                      }
-                    }}
-                    disabled={isSavingOffline}
-                    className={`p-2.5 rounded-full active:scale-90 transition shrink-0 disabled:opacity-60 ${
-                      track.cachedOffline
-                        ? 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
-                        : 'bg-white/10 hover:bg-white/20'
-                    }`}
-                    title={
-                      isSavingOffline
-                        ? 'Saving offline...'
-                        : track.cachedOffline
-                        ? 'Saved Offline (Tap to Remove)'
-                        : 'Save Offline in App'
-                    }
-                    aria-label="Save offline in app"
-                  >
-                    {isSavingOffline ? (
-                      <Loader2 className="w-5 h-5 animate-spin text-[var(--ink-primary)]" />
-                    ) : track.cachedOffline ? (
-                      <CheckCircle2 className="w-5 h-5" />
-                    ) : (
-                      <CloudDownload className="w-5 h-5" />
-                    )}
-                  </button>
-                )}
-                {onDownloadTrack && (
-                  <button
-                    onClick={() => void handleDownloadNow()}
-                    disabled={downloading}
-                    className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 active:scale-90 transition shrink-0 disabled:opacity-60"
-                    title="Download Song to Device"
-                    aria-label="Download song to device"
-                  >
-                    {downloading ? (
-                      <Loader2 className="w-5 h-5 animate-spin text-[var(--ink-primary)]" />
-                    ) : (
-                      <ArrowDownToLine className="w-5 h-5" />
-                    )}
-                  </button>
-                )}
                 <button
                   onClick={() => onToggleLike(track.id)}
-                  className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 active:scale-90 transition shrink-0"
+                  className="p-2.5 rounded-full hover:bg-white/10 active:scale-90 transition shrink-0"
                   title={isLiked ? 'Favorited' : 'Favorite track'}
                   aria-label="Favorite track"
                 >
                   <Heart
-                    className="w-5 h-5"
+                    className="w-6 h-6"
                     style={isLiked ? { fill: 'var(--ink-primary)', color: 'var(--ink-primary)' } : undefined}
                   />
+                </button>
+                <button
+                  onClick={() => setMoreMenuOpen(true)}
+                  className="p-2.5 rounded-full hover:bg-white/10 active:scale-90 transition shrink-0"
+                  aria-label="Song options"
+                  title="Song options"
+                >
+                  <MoreHorizontal className="w-6 h-6" />
                 </button>
               </div>
             </div>
@@ -551,7 +510,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             {/* Live Active Lyric Preview Strip (tap to open full synced lyrics) */}
             <button
               onClick={() => setMobileSubPane('lyrics')}
-              className="lg:hidden w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/[0.06] border border-white/10 text-left text-xs font-medium text-white/85"
+              className="lg:hidden w-full flex items-center justify-between gap-2 py-1 text-left text-sm font-medium text-white/80"
             >
               <span className="truncate">
                 {lyricsLoading
@@ -583,76 +542,36 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             </div>
           </div>
 
-          {/* Full 5-Button Transport Controls (Shuffle · Prev · Play/Pause · Next · Repeat) */}
-          <div className="flex items-center justify-between mx-auto w-full max-w-[340px]">
-            <button
-              onClick={onToggleShuffle}
-              className={`flex items-center gap-1 px-2.5 py-2 rounded-full transition text-[11px] font-bold ${
-                settings.shuffleEnabled
-                  ? 'text-[var(--ink-primary)] bg-white/10'
-                  : 'text-white/60 hover:text-white'
-              }`}
-              title={
-                settings.shuffleEnabled
-                  ? settings.smartShuffleEnabled
-                    ? 'Smart Shuffle ON'
-                    : 'Shuffle ON'
-                  : 'Shuffle OFF'
-              }
-              aria-label="Shuffle"
-            >
-              <Shuffle className="w-4 h-4" />
-              {settings.shuffleEnabled && settings.smartShuffleEnabled && (
-                <Sparkles className="w-3 h-3" />
-              )}
-            </button>
-
+          {/* Transport: Previous, Play/Pause, Next */}
+          <div className="flex items-center justify-center gap-12 mx-auto w-full max-w-[340px] py-1">
             <button
               onClick={onPrev}
-              className="p-2.5 rounded-full hover:bg-white/10 active:scale-90 transition"
+              className="p-3 rounded-full active:scale-90 transition"
               aria-label="Previous track"
             >
-              <SkipBack className="w-6 h-6 fill-white" />
+              <SkipBack className="w-9 h-9 fill-white" />
             </button>
 
             <button
               onClick={onTogglePlay}
-              className="relative w-14 h-14 rounded-full flex items-center justify-center shadow-2xl transition transform active:scale-95"
-              style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
+              className="relative w-16 h-16 rounded-full flex items-center justify-center transition transform active:scale-95"
               aria-label={isPlaying ? 'Pause' : 'Play'}
             >
               {isBuffering ? (
-                <Loader2 className="w-6 h-6 animate-spin" />
+                <Loader2 className="w-10 h-10 animate-spin" />
               ) : isPlaying ? (
-                <Pause className="w-6 h-6 fill-current" />
+                <Pause className="w-11 h-11 fill-white" />
               ) : (
-                <Play className="w-6 h-6 fill-current ml-0.5" />
+                <Play className="w-11 h-11 fill-white ml-1" />
               )}
             </button>
 
             <button
               onClick={onNext}
-              className="p-2.5 rounded-full hover:bg-white/10 active:scale-90 transition"
+              className="p-3 rounded-full active:scale-90 transition"
               aria-label="Next track"
             >
-              <SkipForward className="w-6 h-6 fill-white" />
-            </button>
-
-            <button
-              onClick={cycleRepeat}
-              className={`p-2.5 rounded-full transition ${
-                settings.repeatMode !== 'off'
-                  ? 'text-[var(--ink-primary)] bg-white/10'
-                  : 'text-white/60 hover:text-white'
-              }`}
-              title={`Repeat: ${settings.repeatMode}`}
-              aria-label="Repeat mode"
-            >
-              {settings.repeatMode === 'one' ? (
-                <Repeat1 className="w-4 h-4" />
-              ) : (
-                <Repeat className="w-4 h-4" />
-              )}
+              <SkipForward className="w-9 h-9 fill-white" />
             </button>
           </div>
 
@@ -688,59 +607,49 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             />
           </div>
 
-          {/* Quick Feature Pills: Lyrics | Sing | Automix | Queue */}
-          <div className="flex flex-wrap items-center justify-center gap-2 mx-auto w-full max-w-[380px]">
+          {/* Bottom icon row: Lyrics, Shuffle, Repeat, Queue */}
+          <div className="flex items-center justify-between mx-auto w-full max-w-[360px] px-2 pt-1">
             <button
               onClick={() => {
                 setMobileSubPane('lyrics');
                 setRightPane('lyrics');
               }}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition ${
-                rightPane === 'lyrics'
-                  ? 'lg:bg-white lg:text-black lg:border-white border-white/20 bg-white/10'
-                  : 'border-white/20 bg-white/5 hover:bg-white/15'
+              className="p-3 rounded-full text-white/75 hover:text-white active:scale-90 transition"
+              aria-label="Lyrics"
+              title="Lyrics"
+            >
+              <MessageSquareQuote className="w-6 h-6" />
+            </button>
+
+            <button
+              onClick={onToggleShuffle}
+              className={`relative p-3 rounded-full active:scale-90 transition ${
+                settings.shuffleEnabled ? 'text-[var(--ink-primary)] bg-white/10' : 'text-white/75 hover:text-white'
               }`}
+              title={
+                settings.shuffleEnabled
+                  ? settings.smartShuffleEnabled
+                    ? 'Smart Shuffle ON'
+                    : 'Shuffle ON'
+                  : 'Shuffle OFF'
+              }
+              aria-label="Shuffle"
             >
-              <MessageSquareQuote className="w-3.5 h-3.5" />
-              Lyrics
+              <Shuffle className="w-6 h-6" />
+              {settings.shuffleEnabled && settings.smartShuffleEnabled && (
+                <Sparkles className="absolute top-1.5 right-1.5 w-3 h-3" />
+              )}
             </button>
 
             <button
-              onClick={onCycleSing}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition"
-              style={
-                settings.singMode !== 'off'
-                  ? {
-                      background: 'var(--ink-primary)',
-                      color: 'var(--ink-on-primary)',
-                      borderColor: 'var(--ink-primary)',
-                    }
-                  : { borderColor: 'rgba(255,255,255,0.2)', backgroundColor: 'rgba(255,255,255,0.05)' }
-              }
+              onClick={cycleRepeat}
+              className={`p-3 rounded-full active:scale-90 transition ${
+                settings.repeatMode !== 'off' ? 'text-[var(--ink-primary)] bg-white/10' : 'text-white/75 hover:text-white'
+              }`}
+              title={`Repeat: ${settings.repeatMode}`}
+              aria-label="Repeat mode"
             >
-              <Mic2 className="w-3.5 h-3.5" />
-              {settings.singMode === 'off'
-                ? 'Sing'
-                : settings.singMode === 'soft'
-                ? 'Sing Soft'
-                : 'Inst'}
-            </button>
-
-            <button
-              onClick={() => onUpdateSettings({ automixEnabled: !settings.automixEnabled })}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition"
-              style={
-                settings.automixEnabled
-                  ? {
-                      background: 'var(--ink-primary)',
-                      color: 'var(--ink-on-primary)',
-                      borderColor: 'var(--ink-primary)',
-                    }
-                  : { borderColor: 'rgba(255,255,255,0.2)', backgroundColor: 'rgba(255,255,255,0.05)' }
-              }
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              Mix {settings.automixEnabled ? `${settings.automixDuration}s` : 'Off'}
+              {settings.repeatMode === 'one' ? <Repeat1 className="w-6 h-6" /> : <Repeat className="w-6 h-6" />}
             </button>
 
             <button
@@ -748,14 +657,13 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 setMobileSubPane('queue');
                 setRightPane('queue');
               }}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition ${
-                rightPane === 'queue'
-                  ? 'lg:bg-white lg:text-black lg:border-white border-white/20 bg-white/10'
-                  : 'border-white/20 bg-white/5 hover:bg-white/15'
+              className={`p-3 rounded-full active:scale-90 transition ${
+                rightPane === 'queue' ? 'lg:bg-white lg:text-black text-white' : 'text-white/75 hover:text-white'
               }`}
+              aria-label="Queue"
+              title="Queue"
             >
-              <ListMusic className="w-3.5 h-3.5" />
-              Queue
+              <ListMusic className="w-6 h-6" />
             </button>
           </div>
         </div>
@@ -826,6 +734,22 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             </div>
 
             <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
+              <button
+                onClick={onCycleSing}
+                className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.07] hover:bg-white/15"
+              >
+                <Mic2 className="w-4 h-4 text-[var(--ink-primary)]" />
+                <span>
+                  Sing: {settings.singMode === 'off' ? 'Off' : settings.singMode === 'soft' ? 'Soft' : 'Instrumental'}
+                </span>
+              </button>
+              <button
+                onClick={() => onUpdateSettings({ automixEnabled: !settings.automixEnabled })}
+                className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.07] hover:bg-white/15"
+              >
+                <Sparkles className="w-4 h-4 text-[var(--ink-primary)]" />
+                <span>Automix: {settings.automixEnabled ? `${settings.automixDuration}s` : 'Off'}</span>
+              </button>
               {(onSaveOffline || onRemoveOffline) && (track.audioUrl || track.ytVideoId || track.isBuiltIn) && (
                 <button
                   onClick={() => {
