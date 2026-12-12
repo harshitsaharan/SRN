@@ -1,3 +1,4 @@
+import { nextDockCompact } from '../hooks/useScrollDock.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { PlaybackEvent, Track } from '../types/music.ts';
@@ -809,4 +810,14 @@ test('a 1990s rap seed without radio keeps to its era and skips alt-tagged outsi
 
   const explore = recommendCandidates(seed, [...newRap, ...oldRap], [], [], 10, 5000, [], [], seed, undefined, 'explore').map((t) => t.id);
   assert.ok(explore.some((id) => id.startsWith('new-')), 'explore mode ignores era');
+});
+
+test('bottom dock shrinks when scrolling down, grows on scroll up or at the top, ignores jitter', () => {
+  assert.equal(nextDockCompact(false, 50, 0), false, 'near the top never shrinks');
+  assert.equal(nextDockCompact(false, 400, 340), true, 'scrolling down past the threshold shrinks');
+  assert.equal(nextDockCompact(false, 120, 100), false, 'too early in the page');
+  assert.equal(nextDockCompact(true, 396, 400), true, 'tiny movement keeps the state');
+  assert.equal(nextDockCompact(true, 380, 400), false, 'scrolling up grows it back');
+  assert.equal(nextDockCompact(true, 40, 300), false, 'top of the page always grows it');
+  assert.equal(nextDockCompact(false, 404, 400), false, 'tiny movement keeps the state');
 });
