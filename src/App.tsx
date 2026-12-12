@@ -510,6 +510,39 @@ export function App() {
     };
   }, []);
 
+  // Escape closes the top-most layer: modals and drawers first, then the full player.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      const layers: Array<[boolean, () => void]> = [
+        [sleepModalOpen, () => setSleepModalOpen(false)],
+        [telemetryOpen, () => setTelemetryOpen(false)],
+        [settingsOpen, () => setSettingsOpen(false)],
+        [dspDrawerOpen, () => setDspDrawerOpen(false)],
+        [customDrawerOpen, () => setCustomDrawerOpen(false)],
+        [accountMenuOpen, () => setAccountMenuOpen(false)],
+        [queueDrawerOpen, () => setQueueDrawerOpen(false)],
+        [nowPlayingOpen, () => setNowPlayingOpen(false)],
+      ];
+      const top = layers.find(([open]) => open);
+      if (top) {
+        event.preventDefault();
+        top[1]();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    sleepModalOpen,
+    telemetryOpen,
+    settingsOpen,
+    dspDrawerOpen,
+    customDrawerOpen,
+    accountMenuOpen,
+    queueDrawerOpen,
+    nowPlayingOpen,
+  ]);
+
   // Pre-warm Web Audio API context on earliest user interaction to eliminate Play delay
   useEffect(() => {
     const warm = () => {

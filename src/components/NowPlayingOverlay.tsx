@@ -168,6 +168,21 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
     return () => clearTimeout(tid);
   }, [heartBurstKey]);
 
+  // Escape first closes the layers inside the player (song menu, lyric card, lyrics/queue pane).
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (lyricCardOpen) setLyricCardOpen(false);
+      else if (moreMenuOpen) setMoreMenuOpen(false);
+      else if (mobileSubPane !== 'none') setMobileSubPane('none');
+      else return;
+      event.preventDefault();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [isOpen, lyricCardOpen, moreMenuOpen, mobileSubPane]);
+
   const activeLyricText = useMemo(() => {
     if (!track || track.lyrics.length === 0) return null;
     const effective = currentTime + settings.lyricOffset;
