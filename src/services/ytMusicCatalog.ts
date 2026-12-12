@@ -2384,44 +2384,138 @@ function isCredibleSeedMatch(cand: Track, seedTitleKey: string, seedArtistKey: s
  * YouTube Music radio for one video: the songs YouTube plays after it. This is a hint about what sounds
  * alike; it is unofficial, so any failure just returns an empty list.
  */
-export async function fetchYtNextMix(videoId: string, limit = 30, signal?: AbortSignal): Promise<Track[]> {
-  if (!videoId || signal?.aborted) return [];
-  try {
-    let data: unknown;
-    if (Capacitor.isNativePlatform()) {
-      const res = await CapacitorHttp.post({
-        url: 'https://www.youtube.com/youtubei/v1/next?prettyPrint=false',
-        headers: {
-          'Content-Type': 'application/json',
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-        },
-        data: {
-          context: { client: { clientName: 'WEB', clientVersion: '2.20250227.01.00', hl: 'en', gl: 'US' } },
-          videoId,
-          playlistId: `RD${videoId}`,
-        },
-        connectTimeout: 4200,
-        readTimeout: 4200,
-      });
-      data = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
-    } else {
-      data = await httpGetJson<unknown>(`/api/yt-next?v=${encodeURIComponent(videoId)}`, 4800, signal);
-    }
-    if (signal?.aborted) return [];
-    return parseYtNextResponse(data, videoId, limit).map((item, radioRank) => ({
+async function requestYtNext(videoId: string, signal?: AbortSignal): Promise<unknown> {
+  if (Capacitor.isNativePlatform()) {
+    const res = await CapacitorHttp.post({
+      url: 'https://www.youtube.com/youtubei/v1/next?prettyPrint=false',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+      },
+      data: {
+        context: { client: { clientName: 'WEB', clientVersion: '2.20250227.01.00', hl: 'en', gl: 'US' } },
+        videoId,
+        playlistId: `RD${videoId}`,
+      },
+      connectTimeout: 6500,
+      readTimeout: 6500,
+    });
+    return typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
+  }
+  return httpGetJson<unknown>(`/api/yt-next?v=${encodeURIComponent(videoId)}`, 6500, signal);
+}
+
+function relatedToTracks(
+  videoIds: Array<{ videoId: string; title: string; artist: string; duration: number; thumbnail: string }>,
+  seedVideoId: string,
+  limit: number
+): Track[] {
+  const seen = new Set<string>([seedVideoId]);
+  const out: Track[] = [];
+  for (const item of videoIds) {
+    if (!item.videoId || seen.has(item.videoId)) continue;
+    if (item.duration > 0 && (item.duration < 40 || item.duration > 900)) continue;
+    if (isCompilationOrJunkVideo(item.title, item.duration, item.artist, item.title)) continue;
+    seen.add(item.videoId);
+    out.push({
       ...makeYtGlobalTrack({
         videoId: item.videoId,
         title: item.title,
-        artist: item.artist,
-        duration: item.duration,
+        artist: cleanYoutubeChannelName(item.artist) || 'YouTube Music',
+        duration: item.duration || 220,
         thumbnail: item.thumbnail,
         sourceLabel: 'YouTube Music Radio',
       }),
-      radioRank,
+      radioRank: out.length,
       fromRadio: true,
-    }));
+    });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/** Backup for the radio: videos that Piped / Invidious list as related to the seed (same YouTube similarity data). */
+async function fetchRelatedFallback(videoId: string, limit: number, signal?: AbortSignal): Promise<Track[]> {
+  const winner = await raceFirstTruthy([
+    ...PIPED_INSTANCES.slice(0, 3).map(async (instance) => {
+      const data = await httpGetJson<{
+        relatedStreams?: { url?: string; title?: string; uploaderName?: string; thumbnail?: string; duration?: number; type?: string }[];
+      }>(`${instance}/streams/${encodeURIComponent(videoId)}`, 4500, signal);
+      const tracks = relatedToTracks(
+        (data?.relatedStreams ?? [])
+          .filter((r) => !r.type || r.type === 'stream')
+          .map((r) => ({
+            videoId: extractVideoIdFromUrl(r.url) ?? '',
+            title: r.title ?? '',
+            artist: r.uploaderName ?? '',
+            duration: Number(r.duration || 0),
+            thumbnail: r.thumbnail || '',
+          })),
+        videoId,
+        limit
+      );
+      return tracks.length > 0 ? tracks : null;
+    }),
+    ...INVIDIOUS_INSTANCES.slice(0, 2).map(async (instance) => {
+      const data = await httpGetJson<{
+        recommendedVideos?: { videoId?: string; title?: string; author?: string; lengthSeconds?: number; videoThumbnails?: { url?: string }[] }[];
+      }>(`${instance}/api/v1/videos/${encodeURIComponent(videoId)}?fields=recommendedVideos`, 4500, signal);
+      const tracks = relatedToTracks(
+        (data?.recommendedVideos ?? []).map((r) => ({
+          videoId: r.videoId ?? '',
+          title: r.title ?? '',
+          artist: r.author ?? '',
+          duration: Number(r.lengthSeconds || 0),
+          thumbnail: r.videoThumbnails?.[0]?.url || '',
+        })),
+        videoId,
+        limit
+      );
+      return tracks.length > 0 ? tracks : null;
+    }),
+  ]);
+  return winner ?? [];
+}
+
+export async function fetchYtNextMix(videoId: string, limit = 30, signal?: AbortSignal): Promise<Track[]> {
+  if (!videoId || signal?.aborted) return [];
+
+  // 1. YouTube's own radio, one retry because a first request on a cold mobile connection often times out.
+  for (let attempt = 0; attempt < 2 && !signal?.aborted; attempt++) {
+    try {
+      const data = await requestYtNext(videoId, signal);
+      if (signal?.aborted) return [];
+      const parsed = parseYtNextResponse(data, videoId, limit);
+      if (parsed.length > 0) {
+        recordStreamAttempt('Queue radio: YouTube', true);
+        return parsed.map((item, radioRank) => ({
+          ...makeYtGlobalTrack({
+            videoId: item.videoId,
+            title: item.title,
+            artist: item.artist,
+            duration: item.duration,
+            thumbnail: item.thumbnail,
+            sourceLabel: 'YouTube Music Radio',
+          }),
+          radioRank,
+          fromRadio: true,
+        }));
+      }
+    } catch {
+      // Fall through to the retry / backup below.
+    }
+  }
+  recordStreamAttempt('Queue radio: YouTube', false);
+  if (signal?.aborted) return [];
+
+  // 2. Backup: related videos from Piped / Invidious.
+  try {
+    const related = await fetchRelatedFallback(videoId, limit, signal);
+    recordStreamAttempt('Queue radio: backup (Piped/Invidious)', related.length > 0);
+    return related;
   } catch {
+    recordStreamAttempt('Queue radio: backup (Piped/Invidious)', false);
     return [];
   }
 }
