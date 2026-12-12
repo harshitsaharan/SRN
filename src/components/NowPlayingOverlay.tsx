@@ -821,7 +821,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.07] hover:bg-white/15"
               >
                 <ImageDown className="w-4 h-4 text-[var(--ink-primary)]" />
-                <span>Share Lyric Card</span>
+                <span>Share Song Card</span>
               </button>
               {onStartRadio && (
                 <button

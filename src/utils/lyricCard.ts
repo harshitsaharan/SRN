@@ -1,3 +1,4 @@
+import { hdCoverUrl } from '../services/artwork';
 import { Track } from '../types/music';
 
 export type LyricCardTheme = 'vibrant' | 'obsidian' | 'sunset' | 'minimal';
@@ -168,16 +169,23 @@ export async function generateLyricCardImage(options: {
   ctx.restore();
 
   // Header: Cover Art + Title + Artist
-  const coverSize = 156;
+  const coverSize = 232;
   const coverX = 112;
   const coverY = 120;
-  const coverImg = await loadSafeCoverImage(track.coverUrl);
+  // Ask for the big version of the cover; if it does not exist, use the normal one.
+  const hdUrl = hdCoverUrl(track.coverUrl);
+  const coverImg =
+    (await loadSafeCoverImage(hdUrl)) ?? (hdUrl !== track.coverUrl ? await loadSafeCoverImage(track.coverUrl) : null);
 
   ctx.save();
   drawRoundedRect(ctx, coverX, coverY, coverSize, coverSize, 28);
   ctx.clip();
   if (coverImg) {
-    ctx.drawImage(coverImg, coverX, coverY, coverSize, coverSize);
+    // Centre-crop to a square so wide YouTube frames are not squashed.
+    const side = Math.min(coverImg.naturalWidth || coverImg.width, coverImg.naturalHeight || coverImg.height);
+    const sx = ((coverImg.naturalWidth || coverImg.width) - side) / 2;
+    const sy = ((coverImg.naturalHeight || coverImg.height) - side) / 2;
+    ctx.drawImage(coverImg, sx, sy, side, side, coverX, coverY, coverSize, coverSize);
   } else {
     const artGrad = ctx.createLinearGradient(coverX, coverY, coverX + coverSize, coverY + coverSize);
     artGrad.addColorStop(0, palette.accent);
@@ -204,7 +212,7 @@ export async function generateLyricCardImage(options: {
   while (titleText.length > 3 && ctx.measureText(titleText).width > metaMaxW) {
     titleText = titleText.slice(0, -2) + '…';
   }
-  ctx.fillText(titleText, metaX, coverY + 64);
+  ctx.fillText(titleText, metaX, coverY + Math.round(coverSize * 0.4));
 
   ctx.fillStyle = palette.muted;
   ctx.font = '600 30px Inter, system-ui, -apple-system, sans-serif';
@@ -212,7 +220,7 @@ export async function generateLyricCardImage(options: {
   while (artistText.length > 3 && ctx.measureText(artistText).width > metaMaxW) {
     artistText = artistText.slice(0, -2) + '…';
   }
-  ctx.fillText(artistText, metaX, coverY + 114);
+  ctx.fillText(artistText, metaX, coverY + Math.round(coverSize * 0.7));
 
   // Decorative Accent Divider
   ctx.fillStyle = palette.accent;

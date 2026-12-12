@@ -2520,6 +2520,47 @@ export async function fetchYtNextMix(videoId: string, limit = 30, signal?: Abort
   }
 }
 
+/**
+ * Recent songs (this year or last) by the given artists, newest first and mixed across artists,
+ * for the Home "New from your artists" shelf.
+ */
+export async function fetchFreshReleases(artists: string[], limit = 14, signal?: AbortSignal): Promise<Track[]> {
+  const names = artists.map((a) => a.trim()).filter(Boolean).slice(0, 5);
+  if (names.length === 0 || signal?.aborted) return [];
+  const thisYear = new Date().getFullYear();
+  const lists = await Promise.all(
+    names.map(async (name) => {
+      try {
+        const found = await searchAppleOfficialSongs(name, 50, signal);
+        const key = normalizeTitleKey(name);
+        return found
+          .filter((t) => (t.releaseYear ?? 0) >= thisYear - 1 && normalizeTitleKey(t.artist).includes(key))
+          .sort((a, b) => (b.releaseYear ?? 0) - (a.releaseYear ?? 0));
+      } catch {
+        return [] as Track[];
+      }
+    })
+  );
+  const seen = new Set<string>();
+  const out: Track[] = [];
+  for (let round = 0; out.length < limit; round++) {
+    let added = false;
+    for (const list of lists) {
+      const t = list[round];
+      if (!t) continue;
+      const dedupe = `${normalizeTitleKey(t.artist)}|${stripTrackVariantKey(t.title)}`;
+      if (seen.has(dedupe)) continue;
+      seen.add(dedupe);
+      out.push(t);
+      added = true;
+      if (out.length >= limit) break;
+    }
+    if (!added && round > 60) break;
+    if (lists.every((l) => round >= l.length)) break;
+  }
+  return out;
+}
+
 const GENERIC_CATALOG_GENRES = new Set(['', 'worldwide', 'unknown', 'online stream', 'global stream', 'album', 'single', 'soundtrack']);
 const seedGenreCache = new Map<string, string>();
 

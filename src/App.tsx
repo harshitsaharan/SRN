@@ -4086,6 +4086,7 @@ export function App() {
 
   const navItems: { id: NavTab; label: string; shortLabel: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'home', label: 'Home', shortLabel: 'Home', icon: Home },
+    { id: 'radio', label: 'Radio', shortLabel: 'Radio', icon: Radio },
     { id: 'search', label: 'Search', shortLabel: 'Search', icon: Search },
     { id: 'library', label: 'Library', shortLabel: 'Library', icon: Library },
     { id: 'classipod', label: 'Pod', shortLabel: 'Pod', icon: Disc3 },
@@ -4642,8 +4643,12 @@ export function App() {
       {/* Main Content Area */}
       <main className="relative z-10 flex-1 min-w-0 px-3.5 sm:px-8 pt-4 lg:pt-6 pb-40 lg:pb-28">
         <div key={activeTab} className="max-w-6xl mx-auto space-y-6 srn-tab-enter">
-          {activeTab === 'home' && (
+          {(activeTab === 'home' || activeTab === 'radio') && (
             <HomeView
+              key={activeTab}
+              mode={activeTab === 'radio' ? 'radio' : 'home'}
+              onStartRadio={handleStartSongRadio}
+              offlineTracks={offlineCachedTracks}
               tracks={tracks}
               tracksById={tracksById}
               recentIds={recentIds}
@@ -4851,7 +4856,7 @@ export function App() {
         aria-hidden={dockCompact}
       >
         <nav
-          className="grid h-[52px] w-full grid-cols-4 items-center gap-0.5 rounded-full border border-white/10 bg-gradient-to-b from-zinc-800/95 to-zinc-950/95 px-1.5 shadow-2xl backdrop-blur-xl"
+          className="grid h-[52px] w-full grid-cols-5 items-center gap-0.5 rounded-full border border-white/10 bg-gradient-to-b from-zinc-800/95 to-zinc-950/95 px-1.5 shadow-2xl backdrop-blur-xl"
           aria-label="Mobile Navigation"
         >
           {navItems.map((item) => {

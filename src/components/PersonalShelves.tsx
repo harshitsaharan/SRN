@@ -48,7 +48,7 @@ const BlendCard: React.FC<{ mix: PersonalMix; mutedClass: string; onPlay: () => 
   );
 };
 
-const SongCard: React.FC<{ track: Track; active: boolean; mutedClass: string; onPlay: () => void }> = ({ track, active, mutedClass, onPlay }) => (
+export const SongCard: React.FC<{ track: Track; active: boolean; mutedClass: string; onPlay: () => void }> = ({ track, active, mutedClass, onPlay }) => (
   <button onClick={onPlay} className="snap-start shrink-0 w-36 text-left group srn-card-interactive">
     <div className={`relative h-36 w-36 overflow-hidden rounded-2xl shadow-xl ${active ? 'ring-2 ring-[var(--ink-primary)]' : ''}`}>
       <img src={track.coverUrl} alt={track.title} className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105" />
@@ -149,5 +149,49 @@ export const PersonalShelves: React.FC<PersonalShelvesProps> = ({
         </section>
       )}
     </>
+  );
+};
+
+/** A titled horizontal row of song cards (used for Downloaded and New from your artists). */
+export const SongShelf: React.FC<{
+  title: string;
+  subtitle: string;
+  tracks: Track[];
+  currentTrackId: string | null;
+  mutedClass: string;
+  actionLabel?: string;
+  onPlayList: (list: Track[], start?: Track) => void;
+  onShuffleList?: (list: Track[]) => void;
+}> = ({ title, subtitle, tracks, currentTrackId, mutedClass, actionLabel = 'Shuffle', onPlayList, onShuffleList }) => {
+  if (tracks.length === 0) return null;
+  return (
+    <section className="space-y-3" aria-label={title}>
+      <div className="flex items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-lg sm:text-xl font-extrabold tracking-tight">{title}</h2>
+          <p className={`text-[11px] ${mutedClass}`}>{subtitle}</p>
+        </div>
+        {onShuffleList && (
+          <button
+            onClick={() => onShuffleList(tracks)}
+            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-bold hover:bg-white/15"
+          >
+            <Shuffle className="h-3 w-3" />
+            {actionLabel}
+          </button>
+        )}
+      </div>
+      <div className="flex snap-x gap-3.5 overflow-x-auto pb-2">
+        {tracks.slice(0, 14).map((track) => (
+          <SongCard
+            key={`${title}-${track.id}`}
+            track={track}
+            active={track.id === currentTrackId}
+            mutedClass={mutedClass}
+            onPlay={() => onPlayList(tracks, track)}
+          />
+        ))}
+      </div>
+    </section>
   );
 };

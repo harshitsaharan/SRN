@@ -116,7 +116,7 @@ export type AudioQualityTier = 'studio' | 'high' | 'saver';
 
 export type DataNetworkMode = 'wifi' | 'cellular';
 
-export type NavTab = 'home' | 'ytmusic' | 'search' | 'library' | 'classipod';
+export type NavTab = 'home' | 'radio' | 'ytmusic' | 'search' | 'library' | 'classipod';
 
 export type ShelfId = 'flow' | 'quickPicks' | 'recent' | 'stats';
 

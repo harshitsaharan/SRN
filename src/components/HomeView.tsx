@@ -31,7 +31,9 @@ import { extractPrimaryArtistName, FollowedArtist, isArtistFollowed } from '../s
 import { ArtistAvatar, isUsableAvatarUrl } from './ArtistAvatar';
 import { ArtistProfilePanel } from './ArtistProfilePanel';
 import { PlaylistDetailData, PlaylistDetailView } from './PlaylistDetailView';
-import { PersonalShelves } from './PersonalShelves';
+import { PersonalShelves, SongShelf } from './PersonalShelves';
+import { useFreshReleases } from '../hooks/useFreshReleases';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { buildPersonalShelves } from '../services/personalMixes';
 import { useBecauseYouPlayed } from '../hooks/useBecauseYouPlayed';
 import { AppSettings, FlowTrackStats, PlayOnlineMode, Track } from '../types/music';
@@ -315,6 +317,11 @@ interface HomeViewProps {
   userName?: string;
   /** Used to personalise the "Because you played" shelf. */
   userId?: string;
+  /** 'radio' shows only the stations side of Home (the Radio tab). */
+  mode?: 'home' | 'radio';
+  onStartRadio?: (track: Track) => void;
+  /** Songs saved for offline playback. */
+  offlineTracks?: Track[];
   favoriteArtists?: string[];
   followedArtists?: FollowedArtist[];
   onToggleFollowArtist?: (artist: { id?: string; name: string; imageUrl?: string; token?: string }) => void;
@@ -343,6 +350,9 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   onOpenTrackMenu,
   userName,
   userId,
+  mode = 'home',
+  onStartRadio,
+  offlineTracks = [],
   favoriteArtists = [],
   followedArtists = [],
   onToggleFollowArtist,
@@ -408,6 +418,32 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
     queueMode: settings.queueMode,
     enabled: typeof navigator === 'undefined' || navigator.onLine,
   });
+
+  const radioMode = mode === 'radio';
+  const radioSeed = useMemo(
+    () => (currentTrackId ? tracksById[currentTrackId] : undefined) ?? becauseSeed ?? undefined,
+    [currentTrackId, tracksById, becauseSeed]
+  );
+  const playList = (list: Track[], start?: Track) => {
+    const first = start ?? list[0];
+    if (!first) return;
+    if ((first.audioUrl?.startsWith('http') || first.ytVideoId) && onPlayOnlineTrack) {
+      onPlayOnlineTrack(first, list, 'collection');
+    } else {
+      onPlayTrack(first.id);
+    }
+  };
+  const shuffleList = (list: Track[]) => {
+    if (list.length === 0) return;
+    if (onShuffleOnlineTracks) onShuffleOnlineTracks(list);
+    else onPlayTrack(list[0].id);
+  };
+  const isOnline = useOnlineStatus();
+  const freshArtists = useMemo(
+    () => [...followedArtists.map((fa) => fa.name), ...favoriteArtists].filter((n, i, a) => a.indexOf(n) === i),
+    [followedArtists, favoriteArtists]
+  );
+  const freshReleases = useFreshReleases(freshArtists, !radioMode && isOnline);
 
   const isLight = settings.theme === 'light';
   const muted = isLight ? 'text-zinc-500' : 'text-zinc-400';
@@ -1260,6 +1296,106 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
 
   return (
     <div className="space-y-6 srn-fade-in -mt-1">
+      {radioMode && (
+        <section className="space-y-4">
+          <div
+            className="relative overflow-hidden rounded-3xl p-5 text-white shadow-xl"
+            style={{ background: 'linear-gradient(135deg, #7c3aed 0%, #db2777 55%, #f97316 100%)' }}
+          >
+            <div className="absolute -right-8 -top-8 h-36 w-36 rounded-full bg-white/10 blur-2xl" />
+            <div className="relative z-10 space-y-3">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-black/25 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider">
+                <Radio className="h-3 w-3" />
+                Radio
+              </div>
+              <h2 className="text-2xl font-black leading-tight">
+                {radioSeed ? `More like ${radioSeed.title}` : 'Pick a station and just listen'}
+              </h2>
+              <p className="text-xs text-white/80">
+                {radioSeed
+                  ? `Starts with ${radioSeed.artist} and follows the vibe from there.`
+                  : 'Stations follow a mood or an artist and keep going.'}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {radioSeed && onStartRadio && (
+                  <button
+                    onClick={() => onStartRadio(radioSeed)}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-black text-zinc-900 active:scale-95"
+                  >
+                    <Play className="h-3.5 w-3.5 fill-zinc-900" />
+                    Start radio
+                  </button>
+                )}
+                <button
+                  onClick={onStartFlow}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-black/30 px-4 py-2 text-xs font-black active:scale-95"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  FLOW
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {orderedArtists.filter((a) => a.followed).length + favoriteArtists.length > 0 && (
+            <div className="space-y-2.5">
+              <h2 className="text-base sm:text-lg font-extrabold tracking-tight">Your artist stations</h2>
+              <div className="flex snap-x gap-3.5 overflow-x-auto pb-2">
+                {orderedArtists
+                  .filter((a) => a.followed || favoriteArtists.some((f) => f.trim().toLowerCase() === a.name.toLowerCase()))
+                  .slice(0, 10)
+                  .map((a) => (
+                    <button
+                      key={`station-${a.name}`}
+                      onClick={() =>
+                        void handleOpenMix(
+                          `artist-radio-${a.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+                          `${a.name} Radio`,
+                          `Songs and artists like ${a.name}`,
+                          a.imageUrl,
+                          '#ff375f',
+                          a.name,
+                          [a.name]
+                        )
+                      }
+                      className="snap-start shrink-0 w-24 text-center active:scale-95 transition"
+                    >
+                      <div className="relative mx-auto h-24 w-24 overflow-hidden rounded-full ring-2 ring-white/15">
+                        <ArtistAvatar src={a.imageUrl} name={a.name} className="h-full w-full" />
+                        <span className="absolute bottom-1 right-1 grid h-6 w-6 place-items-center rounded-full bg-black/70">
+                          <Radio className="h-3 w-3" />
+                        </span>
+                      </div>
+                      <div className="mt-1.5 truncate text-[12px] font-bold">{a.name}</div>
+                      <div className={`text-[10px] ${muted}`}>Radio</div>
+                    </button>
+                  ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {!radioMode && (
+        <>
+      {/* Offline: downloaded songs lead the page when there is no connection */}
+      {!isOnline && (
+        <div className="rounded-2xl border border-amber-400/30 bg-amber-400/10 px-3.5 py-2.5 text-xs font-semibold text-amber-200">
+          You are offline. Downloaded songs below still play.
+        </div>
+      )}
+      {!isOnline && (
+        <SongShelf
+          title="Downloaded"
+          subtitle="Plays without internet"
+          tracks={offlineTracks}
+          currentTrackId={currentTrackId}
+          mutedClass={muted}
+          onPlayList={playList}
+          onShuffleList={shuffleList}
+        />
+      )}
+
       {/* Compact Replay & FLOW Shortcut Pills */}
       <div className="grid grid-cols-2 gap-2.5">
         <button
@@ -1887,21 +2023,34 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         because={becauseSeed && because.tracks.length > 0 ? { seed: becauseSeed, tracks: because.tracks } : null}
         currentTrackId={currentTrackId}
         mutedClass={muted}
-        onPlayList={(list, start) => {
-          const first = start ?? list[0];
-          if (!first) return;
-          if ((first.audioUrl?.startsWith('http') || first.ytVideoId) && onPlayOnlineTrack) {
-            onPlayOnlineTrack(first, list, 'collection');
-          } else {
-            onPlayTrack(first.id);
-          }
-        }}
-        onShuffleList={(list) => {
-          if (list.length === 0) return;
-          if (onShuffleOnlineTracks) onShuffleOnlineTracks(list);
-          else onPlayTrack(list[0].id);
-        }}
+        onPlayList={playList}
+        onShuffleList={shuffleList}
       />
+
+      {isOnline && (
+        <SongShelf
+          title="Downloaded"
+          subtitle="Saved on this device, plays without internet"
+          tracks={offlineTracks}
+          currentTrackId={currentTrackId}
+          mutedClass={muted}
+          onPlayList={playList}
+          onShuffleList={shuffleList}
+        />
+      )}
+
+      <SongShelf
+        title="New from your artists"
+        subtitle="Fresh songs from artists you follow or like"
+        tracks={freshReleases}
+        currentTrackId={currentTrackId}
+        mutedClass={muted}
+        actionLabel="Play"
+        onPlayList={playList}
+        onShuffleList={shuffleList}
+      />
+        </>
+      )}
 
       {/* Vibe Stations */}
       <section className="space-y-2.5">
