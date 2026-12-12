@@ -1,3 +1,4 @@
+import { wideYoutubeThumb } from './artwork';
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { AudioQualityTier, DataNetworkMode, Track } from '../types/music';
 import { generateProceduralCover } from '../utils/artworkEngine';
@@ -951,7 +952,7 @@ function makeYtGlobalTrack(params: {
     fileSizeBytes: Math.round((256 * 1000 * dur) / 8),
     format: 'Global Stream AAC',
     coverUrl:
-      params.thumbnail ||
+      (params.thumbnail ? wideYoutubeThumb(params.thumbnail) : '') ||
       generateProceduralCover(params.title, params.artist, { label: 'GLOBAL' }),
     audioUrl: '',
     ytVideoId: params.videoId,

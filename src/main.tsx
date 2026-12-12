@@ -5,6 +5,9 @@ import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
+import { installCoverFallback } from './services/artwork';
+
+installCoverFallback();
 
 if (!Capacitor.isNativePlatform()) {
   registerSW({ immediate: true });

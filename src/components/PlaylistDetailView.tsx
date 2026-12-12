@@ -1,3 +1,4 @@
+import { hdCoverUrl } from '../services/artwork';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Loader2, MoreVertical, Music2, Play, Plus, Shuffle } from 'lucide-react';
 import { fetchCollectionCoverArt } from '../services/ytMusicCatalog';
@@ -129,7 +130,7 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
             <div className="relative w-40 h-40 sm:w-44 sm:h-44 shrink-0 mx-auto sm:mx-0 overflow-hidden rounded-xl shadow-2xl border border-white/15 bg-zinc-900">
               {rawCover && !heroImgFailed ? (
                 <img
-                  src={rawCover}
+                  src={hdCoverUrl(rawCover)}
                   alt={data.title}
                   referrerPolicy="no-referrer"
                   onError={() => setHeroImgFailed(true)}

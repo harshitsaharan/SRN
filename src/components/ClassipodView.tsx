@@ -334,7 +334,7 @@ export const ClassipodView: React.FC<ClassipodViewProps> = ({
 
       {/* iPod Classic Chassis */}
       <div
-        className={`relative w-[340px] sm:w-[376px] rounded-[42px] p-5 sm:p-6 border-2 shadow-[0_32px_70px_-15px_rgba(0,0,0,0.75)] select-none ${shellClasses[shellStyle]}`}
+        className={`relative w-full max-w-[340px] sm:max-w-[376px] mx-auto rounded-[42px] p-5 sm:p-6 border-2 shadow-[0_32px_70px_-15px_rgba(0,0,0,0.75)] select-none ${shellClasses[shellStyle]}`}
       >
         {/* LCD Screen */}
         <div className="rounded-xl bg-zinc-950 border-[3px] border-zinc-800 shadow-inner overflow-hidden h-[246px] flex flex-col text-white">

@@ -1,3 +1,4 @@
+import { fallbackCoverUrl, hdCoverUrl, wideYoutubeThumb } from './artwork.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { PlaybackEvent, Track } from '../types/music.ts';
@@ -809,4 +810,19 @@ test('a 1990s rap seed without radio keeps to its era and skips alt-tagged outsi
 
   const explore = recommendCandidates(seed, [...newRap, ...oldRap], [], [], 10, 5000, [], [], seed, undefined, 'explore').map((t) => t.id);
   assert.ok(explore.some((id) => id.startsWith('new-')), 'explore mode ignores era');
+});
+
+test('cover helpers ask for the big version and know the safe fallback', () => {
+  assert.equal(wideYoutubeThumb('https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg'), 'https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg');
+  assert.equal(wideYoutubeThumb('https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg?sqp=abc&rs=def'), 'https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg');
+  assert.equal(
+    hdCoverUrl('https://is1-ssl.mzstatic.com/image/thumb/Music/x/y/z/cover.jpg/600x600bb.jpg'),
+    'https://is1-ssl.mzstatic.com/image/thumb/Music/x/y/z/cover.jpg/1200x1200bb.jpg'
+  );
+  assert.equal(hdCoverUrl('https://lh3.googleusercontent.com/AbCdEf=w120-h120-l90-rj'), 'https://lh3.googleusercontent.com/AbCdEf=w1200-h1200-l90-rj');
+  assert.equal(hdCoverUrl('https://example.com/cover.png'), 'https://example.com/cover.png');
+  assert.equal(hdCoverUrl('data:image/svg+xml;base64,AAA'), 'data:image/svg+xml;base64,AAA');
+  assert.equal(fallbackCoverUrl('https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg'), 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg');
+  assert.ok(fallbackCoverUrl('https://is1-ssl.mzstatic.com/a/1200x1200bb.jpg')?.includes('/600x600bb.'));
+  assert.equal(fallbackCoverUrl('https://example.com/cover.png'), null);
 });

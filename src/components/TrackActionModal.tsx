@@ -1,3 +1,4 @@
+import { hdCoverUrl } from '../services/artwork';
 import React, { useEffect, useState } from 'react';
 import {
   ArrowDownToLine,
@@ -85,7 +86,7 @@ export const TrackActionModal: React.FC<TrackActionModalProps> = ({
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <img
-              src={track.coverUrl}
+              src={hdCoverUrl(track.coverUrl)}
               alt={track.title}
               className="w-12 h-12 rounded-xl object-cover shrink-0 shadow"
             />

@@ -1,3 +1,4 @@
+import { hdCoverUrl } from '../services/artwork';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
@@ -445,7 +446,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
               className="relative aspect-square rounded-2xl overflow-hidden shadow-[0_20px_55px_rgba(0,0,0,0.6)] cursor-pointer select-none srn-card-interactive touch-pan-y"
             >
               <img
-                src={track.coverUrl}
+                src={hdCoverUrl(track.coverUrl)}
                 alt={track.title}
                 draggable={false}
                 className={`w-full h-full object-cover transition-transform duration-700 ease-out ${
