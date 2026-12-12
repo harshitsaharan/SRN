@@ -1,4 +1,5 @@
 import { fallbackCoverUrl, hdCoverUrl, wideYoutubeThumb } from './artwork.ts';
+import { nextDockCompact } from '../hooks/useScrollDock.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { PlaybackEvent, Track } from '../types/music.ts';
@@ -825,4 +826,14 @@ test('cover helpers ask for the big version and know the safe fallback', () => {
   assert.equal(fallbackCoverUrl('https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg'), 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg');
   assert.ok(fallbackCoverUrl('https://is1-ssl.mzstatic.com/a/1200x1200bb.jpg')?.includes('/600x600bb.'));
   assert.equal(fallbackCoverUrl('https://example.com/cover.png'), null);
+});
+
+test('bottom dock shrinks when scrolling down, grows on scroll up or at the top, ignores jitter', () => {
+  assert.equal(nextDockCompact(false, 50, 0), false, 'near the top never shrinks');
+  assert.equal(nextDockCompact(false, 400, 340), true, 'scrolling down past the threshold shrinks');
+  assert.equal(nextDockCompact(false, 120, 100), false, 'too early in the page');
+  assert.equal(nextDockCompact(true, 396, 400), true, 'tiny movement keeps the state');
+  assert.equal(nextDockCompact(true, 380, 400), false, 'scrolling up grows it back');
+  assert.equal(nextDockCompact(true, 40, 300), false, 'top of the page always grows it');
+  assert.equal(nextDockCompact(false, 404, 400), false, 'tiny movement keeps the state');
 });

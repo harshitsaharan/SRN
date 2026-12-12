@@ -30,6 +30,7 @@ import { MiniPlayer } from './components/MiniPlayer';
 import { SrnLogo } from './components/SrnLogo';
 import { TrackActionModal } from './components/TrackActionModal';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { useScrollDock } from './hooks/useScrollDock';
 import { fetchRealLyricsForTrack } from './services/lyricsService';
 import { submitListenBrainz } from './services/listenBrainz';
 import { getRecommendedTracks, recordPlaybackEvent } from './services/playbackIntelligence';
@@ -4090,6 +4091,8 @@ export function App() {
     { id: 'classipod', label: 'Pod', shortLabel: 'Pod', icon: Disc3 },
   ];
 
+  const dockCompact = useScrollDock(Boolean(currentTrack) && !nowPlayingOpen && activeTab !== 'classipod', activeTab);
+
   const hasNextTrack =
     queueIds.length > 0 &&
     (currentIndex + 1 < queueIds.length ||
@@ -4804,10 +4807,48 @@ export function App() {
         onToggleQueue={handleToggleQueueDrawer}
         onCycleSing={handleCycleSing}
         onToggleShuffle={handleToggleShuffle}
+        compact={dockCompact}
       />
 
+      {/* Phone dock: while scrolling down with a song loaded, the tab bar folds into two bubbles
+          (current tab on the left, search on the right) around the slim mini player. */}
+      <div
+        className={`lg:hidden fixed bottom-[calc(10px+env(safe-area-inset-bottom))] left-3 right-3 z-30 flex justify-between pointer-events-none transition-all duration-300 ease-out ${
+          dockCompact ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6'
+        }`}
+        aria-hidden={!dockCompact}
+      >
+        <button
+          tabIndex={dockCompact ? 0 : -1}
+          onClick={() => {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          className={`grid h-[52px] w-[52px] place-items-center rounded-full border border-white/10 bg-zinc-900/90 text-[var(--ink-primary)] shadow-xl backdrop-blur-xl active:scale-90 transition ${
+            dockCompact ? 'pointer-events-auto' : 'pointer-events-none'
+          }`}
+          aria-label={`Back to top of ${navItems.find((n) => n.id === activeTab)?.label ?? 'page'}`}
+        >
+          {React.createElement(navItems.find((n) => n.id === activeTab)?.icon ?? Home, { className: 'h-[22px] w-[22px]' })}
+        </button>
+        <button
+          tabIndex={dockCompact ? 0 : -1}
+          onClick={() => navigateTab('search')}
+          className={`grid h-[52px] w-[52px] place-items-center rounded-full border border-white/10 bg-zinc-900/90 text-white/85 shadow-xl backdrop-blur-xl active:scale-90 transition ${
+            dockCompact ? 'pointer-events-auto' : 'pointer-events-none'
+          }`}
+          aria-label="Search"
+        >
+          <Search className="h-[22px] w-[22px]" />
+        </button>
+      </div>
+
       {/* Mobile bottom navigation: Home, Search, Library, Pod */}
-      <div className="lg:hidden fixed bottom-0 left-3 right-3 z-30 pb-[max(0.6rem,env(safe-area-inset-bottom))] srn-gpu">
+      <div
+        className={`lg:hidden fixed bottom-0 left-3 right-3 z-30 pb-[max(0.6rem,env(safe-area-inset-bottom))] srn-gpu transition-all duration-300 ease-out ${
+          dockCompact ? 'translate-y-[130%] opacity-0 pointer-events-none' : 'translate-y-0 opacity-100'
+        }`}
+        aria-hidden={dockCompact}
+      >
         <nav
           className="grid h-[52px] w-full grid-cols-4 items-center gap-0.5 rounded-full border border-white/10 bg-gradient-to-b from-zinc-800/95 to-zinc-950/95 px-1.5 shadow-2xl backdrop-blur-xl"
           aria-label="Mobile Navigation"

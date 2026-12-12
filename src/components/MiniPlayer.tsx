@@ -18,6 +18,8 @@ interface MiniPlayerProps {
   onToggleQueue: () => void;
   onCycleSing: () => void;
   onToggleShuffle: () => void;
+  /** Phone only: shrink into the slim bar that sits between the dock bubbles while the page is scrolled. */
+  compact?: boolean;
 }
 
 export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
@@ -33,6 +35,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
   onNext,
   onToggleLike,
   onExpand,
+  compact = false,
 }) => {
   const [dragOffsetX, setDragOffsetX] = useState(0);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -84,7 +87,13 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
   };
 
   return (
-    <div className="fixed bottom-[calc(76px+env(safe-area-inset-bottom))] lg:bottom-4 left-3 right-3 sm:left-6 sm:right-6 lg:left-72 z-30 pointer-events-none srn-gpu srn-slide-up">
+    <div
+      className={`fixed lg:bottom-4 sm:left-6 sm:right-6 lg:left-72 z-30 pointer-events-none srn-gpu srn-slide-up transition-[bottom,left,right] duration-300 ease-out ${
+        compact
+          ? 'max-lg:bottom-[calc(13px+env(safe-area-inset-bottom))] max-lg:left-[76px] max-lg:right-[76px] sm:max-lg:left-[84px] sm:max-lg:right-[84px]'
+          : 'bottom-[calc(76px+env(safe-area-inset-bottom))] left-3 right-3'
+      }`}
+    >
       <div
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
@@ -141,13 +150,13 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
                 )}
                 <span className="text-[12.5px] font-bold truncate">{track.title}</span>
               </div>
-              <div className="text-[10.5px] opacity-60 truncate">{track.artist}</div>
+              <div className={`text-[10.5px] opacity-60 truncate ${compact ? 'max-lg:hidden' : ''}`}>{track.artist}</div>
             </div>
           </button>
 
           <button
             onClick={onNext}
-            className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-white/75 transition hover:bg-white/10 hover:text-white active:scale-90"
+            className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-white/75 transition hover:bg-white/10 hover:text-white active:scale-90 ${compact ? 'max-lg:hidden' : ''}`}
             aria-label="Next track"
           >
             <FastForward className="h-3.5 w-3.5 fill-current" />
@@ -155,7 +164,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
 
           <button
             onClick={() => onToggleLike(track.id)}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-full transition hover:bg-white/10 active:scale-90"
+            className={`grid h-8 w-8 shrink-0 place-items-center rounded-full transition hover:bg-white/10 active:scale-90 ${compact ? 'max-lg:hidden' : ''}`}
             aria-label={isLiked ? `Unlike ${track.title}` : `Like ${track.title}`}
             aria-pressed={isLiked}
           >
