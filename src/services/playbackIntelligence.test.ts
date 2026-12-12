@@ -788,3 +788,25 @@ test('an old song (before 2005) prefers songs from its own era over modern ones 
   const firstFour = queue.slice(0, 4);
   assert.ok(firstFour.every((id) => id.startsWith('old-')), `expected old songs first, got ${firstFour}`);
 });
+
+test('a 1990s rap seed without radio keeps to its era and skips alt-tagged outsiders when rap peers exist', () => {
+  const seed = rapPeer('seed', 'Eazy-E', { title: 'Sippin on a 40', releaseYear: 1995 });
+  const oldRap = ['N.W.A', 'Dr. Dre', 'Ice Cube', 'Snoop Dogg', '2Pac', 'MC Ren', 'Warren G', 'DJ Quik', 'Bone Thugs-N-Harmony'].map((a, i) =>
+    rapPeer(`old-${i}`, a, { title: `Old ${i}`, releaseYear: 1991 + (i % 6) })
+  );
+  const newRap = ['Chance the Rapper', 'Foogiano', 'Baby Osamaa', 'Post Malone'].map((a, i) =>
+    rapPeer(`new-${i}`, a, { title: `New ${i}`, releaseYear: 2016 + i })
+  );
+  const outsider = track('alt-1', 'Wesley Willis', { title: 'Odd Song', genre: 'Alternative', genres: ['Alternative'], language: 'english', releaseYear: 1996 });
+
+  const q = recommendCandidates(seed, [outsider, ...newRap, ...oldRap], [], [], 10, 5000, [], [], seed).map((t) => t.id);
+  assert.ok(q.every((id) => !id.startsWith('new-')), 'songs from a far newer era are left out');
+  assert.ok(!q.includes('alt-1'), 'a close-genre outsider stays out when enough rap peers exist');
+  assert.ok(q.length >= 8);
+
+  const thin = recommendCandidates(seed, [...newRap, ...oldRap.slice(0, 1)], [], [], 10, 5000, [], [], seed).map((t) => t.id);
+  assert.ok(thin.some((id) => id.startsWith('new-')), 'with too few old songs, newer ones still fill the queue');
+
+  const explore = recommendCandidates(seed, [...newRap, ...oldRap], [], [], 10, 5000, [], [], seed, undefined, 'explore').map((t) => t.id);
+  assert.ok(explore.some((id) => id.startsWith('new-')), 'explore mode ignores era');
+});

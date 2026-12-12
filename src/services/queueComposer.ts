@@ -486,13 +486,36 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
     (c) => c.genreRelation === 'same' || c.genreRelation === 'near'
   ).length;
   const keepUnknownGenre = confirmedGenreCount < Math.min(targetLength, mode === 'strict' ? 2 : 3);
-  const genrePool = allCandidates.filter(
+  const genreFiltered = allCandidates.filter(
     (c) =>
       c.genreRelation !== 'conflict' &&
       // Strict mode keeps only the same genre (or what the radio picked); neighbouring genres need explore/balanced.
       !(mode === 'strict' && c.genreRelation === 'near' && !c.track.fromRadio) &&
       (keepUnknownGenre || c.genreRelation !== 'unknown' || Boolean(c.track.fromRadio))
   );
+
+  // 2b-2. Era gate: for an older seed (2005 or earlier) songs from a much newer era are left out, so a 1995
+  // song does not get a 2020 trap song next to it. Radio picks, the seed artist and shared credits are exempt,
+  // and nothing is dropped when too few songs would remain. Explore mode skips this.
+  const seedYear = seedTrack.releaseYear;
+  const isTrusted = (c: EnrichedCandidate) =>
+    Boolean(c.track.fromRadio) || c.isSeedArtist || hasSharedCredit(seedTrack, c.track);
+  const keepAtLeast = Math.min(targetLength, 5);
+  let genrePool = genreFiltered;
+  if (mode !== 'explore' && seedYear && seedYear > 1900 && seedYear <= 2005) {
+    const maxGap = mode === 'strict' ? 12 : 18;
+    const sameEra = genrePool.filter((c) => {
+      const y = c.track.releaseYear;
+      return isTrusted(c) || !y || y - seedYear <= maxGap;
+    });
+    if (sameEra.length >= keepAtLeast) genrePool = sameEra;
+  }
+  // 2b-3. Neighbouring genres only fill gaps: when enough songs of the same genre exist, "close genre" songs
+  // (for example an Alternative-tagged outsider next to a rap song) stay out.
+  const sameGenreCount = genrePool.filter((c) => c.genreRelation === 'same').length;
+  if (mode !== 'explore' && sameGenreCount >= Math.min(targetLength, 8)) {
+    genrePool = genrePool.filter((c) => c.genreRelation !== 'near' || isTrusted(c));
+  }
 
   // 2c. When the YouTube Music radio gave enough songs, it decides who counts as similar: other songs must
   // come from the seed's own artist, from an artist the radio itself picked, or share a credit with the seed.
