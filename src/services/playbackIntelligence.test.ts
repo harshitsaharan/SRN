@@ -1,3 +1,4 @@
+import { buildPersonalShelves } from './personalMixes.ts';
 import { nextDockCompact } from '../hooks/useScrollDock.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -820,4 +821,60 @@ test('bottom dock shrinks when scrolling down, grows on scroll up or at the top,
   assert.equal(nextDockCompact(true, 380, 400), false, 'scrolling up grows it back');
   assert.equal(nextDockCompact(true, 40, 300), false, 'top of the page always grows it');
   assert.equal(nextDockCompact(false, 404, 400), false, 'tiny movement keeps the state');
+});
+
+test('personal shelves: blends mix artists, ignore banned and unheard songs; dusty gems are old favourites', () => {
+  const now = 100 * 86_400_000;
+  const mk = (id: string, artist: string, extra: Partial<Track> = {}) =>
+    track(id, artist, { title: `Song ${id}`, genre: 'Hip-Hop/Rap', genres: ['Hip-Hop/Rap'], coverUrl: `c-${id}`, ...extra });
+  const artists = ['A', 'B', 'C', 'D'];
+  const tracks = Array.from({ length: 16 }, (_, i) => mk(`t${i}`, artists[i % 4]));
+  const stats: Record<string, { plays: number; skips: number; lastPlayedAt: number; totalSecondsListened: number }> = {};
+  tracks.forEach((t, i) => {
+    stats[t.id] = { plays: 3 + (i % 3), skips: 0, lastPlayedAt: now - (i < 6 ? 40 : 2) * 86_400_000, totalSecondsListened: 100 };
+  });
+  const unheard = mk('never', 'Z');
+  const banned = mk('ban', 'A');
+  stats.ban = { plays: 20, skips: 0, lastPlayedAt: now, totalSecondsListened: 1 };
+  const shelves = buildPersonalShelves({ tracks: [...tracks, unheard, banned], flowStats: stats, favoriteIds: [], bannedIds: ['ban'], now });
+
+  assert.ok(shelves.blends.length >= 1 && shelves.blends[0].id === 'blend-all');
+  const ids = shelves.blends[0].tracks.map((t) => t.id);
+  assert.ok(!ids.includes('ban') && !ids.includes('never'));
+  assert.ok(shelves.blends[0].tracks.every((t, i, arr) => i === 0 || t.artist !== arr[i - 1].artist), 'no same artist back to back');
+  assert.ok(!shelves.blends.some((m) => m.id === 'blend-hiphop'), 'a genre blend equal to the main blend is not repeated');
+  assert.equal(shelves.blends[0].covers.length, 4);
+  assert.equal(shelves.dusty.length, 6, 'only songs untouched for 2+ weeks');
+  assert.ok(shelves.dusty.every((t) => Number(t.id.slice(1)) < 6));
+
+  const few = buildPersonalShelves({ tracks: tracks.slice(0, 3), flowStats: stats, favoriteIds: [], bannedIds: [], now });
+  assert.equal(few.blends.length, 0, 'too little history makes no blend');
+  assert.equal(few.dusty.length, 0);
+
+  const skipped = buildPersonalShelves({
+    tracks,
+    flowStats: Object.fromEntries(tracks.map((t) => [t.id, { plays: 2, skips: 5, lastPlayedAt: now, totalSecondsListened: 5 }])),
+    favoriteIds: [],
+    bannedIds: [],
+    now,
+  });
+  assert.equal(skipped.blends.length, 0, 'songs that are mostly skipped do not count as taste');
+});
+
+test('personal shelves: a listener with two tastes gets one blend per taste', () => {
+  const now = 50 * 86_400_000;
+  const six = ['A', 'B', 'C', 'D', 'E', 'F'];
+  const tracks = Array.from({ length: 36 }, (_, i) => {
+    const artist = six[i % 6];
+    const rap = i % 6 < 3;
+    return track(`m${i}`, artist, {
+      title: `Mixed ${i}`,
+      genre: rap ? 'Hip-Hop/Rap' : 'Pop',
+      genres: [rap ? 'Hip-Hop/Rap' : 'Pop'],
+      coverUrl: `cover-${i}`,
+    });
+  });
+  const flowStats = Object.fromEntries(tracks.map((t) => [t.id, { plays: 4, skips: 0, lastPlayedAt: now - 86_400_000, totalSecondsListened: 50 }]));
+  const ids = buildPersonalShelves({ tracks, flowStats, favoriteIds: [], bannedIds: [], now }).blends.map((m) => m.id);
+  assert.deepEqual(ids.sort(), ['blend-all', 'blend-hiphop', 'blend-pop']);
 });

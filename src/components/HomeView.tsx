@@ -31,6 +31,9 @@ import { extractPrimaryArtistName, FollowedArtist, isArtistFollowed } from '../s
 import { ArtistAvatar, isUsableAvatarUrl } from './ArtistAvatar';
 import { ArtistProfilePanel } from './ArtistProfilePanel';
 import { PlaylistDetailData, PlaylistDetailView } from './PlaylistDetailView';
+import { PersonalShelves } from './PersonalShelves';
+import { buildPersonalShelves } from '../services/personalMixes';
+import { useBecauseYouPlayed } from '../hooks/useBecauseYouPlayed';
 import { AppSettings, FlowTrackStats, PlayOnlineMode, Track } from '../types/music';
 import { countLocalArtistPlays } from '../utils/artistMetrics';
 import { formatTime } from '../utils/lrcParser';
@@ -310,6 +313,8 @@ interface HomeViewProps {
   onDownloadTrack?: (track: Track) => void;
   onOpenTrackMenu?: (track: Track) => void;
   userName?: string;
+  /** Used to personalise the "Because you played" shelf. */
+  userId?: string;
   favoriteArtists?: string[];
   followedArtists?: FollowedArtist[];
   onToggleFollowArtist?: (artist: { id?: string; name: string; imageUrl?: string; token?: string }) => void;
@@ -320,6 +325,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   tracksById,
   recentIds,
   favoriteIds,
+  bannedIds,
   flowStats,
   currentTrackId,
   isPlaying = false,
@@ -336,6 +342,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   onDownloadTrack,
   onOpenTrackMenu,
   userName,
+  userId,
   favoriteArtists = [],
   followedArtists = [],
   onToggleFollowArtist,
@@ -375,6 +382,32 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   const homeFetchAbortRef = useRef<AbortController | null>(null);
   const trendingFetchAbortRef = useRef<AbortController | null>(null);
   const moodCacheRef = useRef<Record<string, Track[]>>({});
+
+  const personalShelves = useMemo(
+    () =>
+      buildPersonalShelves({
+        tracks: Object.values(tracksById),
+        flowStats,
+        favoriteIds,
+        bannedIds,
+      }),
+    [tracksById, flowStats, favoriteIds, bannedIds]
+  );
+  const becauseSeed = useMemo(
+    () =>
+      recentIds
+        .map((id) => tracksById[id])
+        .find((t): t is Track => Boolean(t && (t.ytVideoId || t.audioUrl?.startsWith('http')))),
+    [recentIds, tracksById]
+  );
+  const because = useBecauseYouPlayed({
+    seed: becauseSeed,
+    userId,
+    excludeIds: recentIds.slice(0, 40),
+    historyTracks: Object.values(tracksById),
+    queueMode: settings.queueMode,
+    enabled: typeof navigator === 'undefined' || navigator.onLine,
+  });
 
   const isLight = settings.theme === 'light';
   const muted = isLight ? 'text-zinc-500' : 'text-zinc-400';
@@ -1847,6 +1880,28 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           </div>
         </section>
       )}
+
+      {/* Personal shelves: blends, because-you-played, dusty gems */}
+      <PersonalShelves
+        shelves={personalShelves}
+        because={becauseSeed && because.tracks.length > 0 ? { seed: becauseSeed, tracks: because.tracks } : null}
+        currentTrackId={currentTrackId}
+        mutedClass={muted}
+        onPlayList={(list, start) => {
+          const first = start ?? list[0];
+          if (!first) return;
+          if ((first.audioUrl?.startsWith('http') || first.ytVideoId) && onPlayOnlineTrack) {
+            onPlayOnlineTrack(first, list, 'collection');
+          } else {
+            onPlayTrack(first.id);
+          }
+        }}
+        onShuffleList={(list) => {
+          if (list.length === 0) return;
+          if (onShuffleOnlineTracks) onShuffleOnlineTracks(list);
+          else onPlayTrack(list[0].id);
+        }}
+      />
 
       {/* Vibe Stations */}
       <section className="space-y-2.5">
