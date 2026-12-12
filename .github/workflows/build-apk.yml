@@ -26,6 +26,7 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
+          cache: gradle
 
       - name: Accept Android SDK licenses
         run: |
@@ -85,7 +86,13 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon -PversionCode=${{ github.run_number }}
+          # Maven Central sometimes rate-limits (HTTP 429) shared CI IPs, so retry.
+          for attempt in 1 2 3; do
+            ./gradlew assembleDebug --no-daemon -PversionCode=${{ github.run_number }} && exit 0
+            echo "Gradle attempt $attempt failed, retrying in 30s..."
+            sleep 30
+          done
+          exit 1
 
       - name: Upload SRN APK
         uses: actions/upload-artifact@v4
