@@ -142,6 +142,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
   lyricsLoading = false,
   onRetryFetchLyrics,
 }) => {
+  const [artWide, setArtWide] = useState(false);
   const [rightPane, setRightPane] = useState<'lyrics' | 'queue'>('lyrics');
   const [mobileSubPane, setMobileSubPane] = useState<'none' | 'lyrics' | 'queue'>('none');
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -420,7 +421,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
         {/* Left: Framed Rounded-3xl Artwork + Spectrum + Transport */}
         <div className="lg:col-span-5 flex flex-col justify-center gap-3.5 sm:gap-4 min-h-0">
           {/* Classic Rounded-3xl Framed Album Artwork (Double-tap to Love) */}
-          <div className="relative mx-auto w-full max-w-[360px] sm:max-w-[400px]">
+          <div className="relative mx-auto w-full max-w-[min(360px,40svh)] sm:max-w-[400px]">
             {isPlaying && (
               <div
                 className="absolute -inset-4 rounded-[2rem] blur-2xl pointer-events-none srn-breath-glow"
@@ -445,13 +446,26 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
               title="Swipe artwork to skip • Double-tap to favorite"
               className="relative aspect-square rounded-2xl overflow-hidden shadow-[0_20px_55px_rgba(0,0,0,0.6)] cursor-pointer select-none srn-card-interactive touch-pan-y"
             >
+              {artWide && (
+                <img
+                  src={hdCoverUrl(track.coverUrl)}
+                  alt=""
+                  aria-hidden="true"
+                  draggable={false}
+                  className="absolute inset-0 w-full h-full object-cover scale-125 blur-2xl opacity-70"
+                />
+              )}
               <img
                 src={hdCoverUrl(track.coverUrl)}
                 alt={track.title}
                 draggable={false}
-                className={`w-full h-full object-cover transition-transform duration-700 ease-out ${
-                  isPlaying ? 'scale-100' : 'scale-[0.94]'
-                }`}
+                onLoad={(e) => {
+                  const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
+                  setArtWide(w > 0 && h > 0 && Math.abs(w / h - 1) > 0.08);
+                }}
+                className={`relative w-full h-full ${
+                  artWide ? 'object-contain' : 'object-cover'
+                } transition-transform duration-700 ease-out ${isPlaying ? 'scale-100' : 'scale-[0.94]'}`}
               />
               {settings.spatialEnabled && (
                 <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-black/65 border border-white/20">
@@ -482,7 +496,14 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
           <div className="mx-auto w-full max-w-[360px] space-y-1.5">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 min-w-0">
+                <h1
+                  className={`${
+                    track.title.length > 34 ? 'text-lg' : track.title.length > 22 ? 'text-xl' : 'text-2xl'
+                  } font-bold tracking-tight leading-snug break-words`}
+                >
+                  {track.title}
+                </h1>
+                <div className="flex items-center gap-1.5 min-w-0 mt-0.5">
                   {!track.isBuiltIn && (
                     <span className="inline-flex items-center justify-center px-1 py-0.5 rounded bg-white/15 text-[9px] font-black shrink-0">
                       320K
@@ -494,11 +515,8 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                       OFFLINE
                     </span>
                   )}
-                  <h1 className="text-2xl font-bold tracking-tight truncate">
-                    {track.title}
-                  </h1>
+                  <p className="text-lg text-white/60 truncate min-w-0">{track.artist}</p>
                 </div>
-                <p className="text-lg text-white/60 truncate">{track.artist}</p>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
