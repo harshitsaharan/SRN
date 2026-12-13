@@ -1778,7 +1778,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                 <button
                   key={t.id}
                   onClick={() =>
-                    (t.audioUrl.startsWith('http') || Boolean(t.ytVideoId)) && onPlayOnlineTrack
+                    (t.audioUrl?.startsWith('http') || Boolean(t.ytVideoId)) && onPlayOnlineTrack
                       ? onPlayOnlineTrack(t, displayRecentPool, 'search')
                       : onPlayTrack(t.id)
                   }
@@ -1816,7 +1816,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                     >
                       <button
                         onClick={() =>
-                          (t.audioUrl.startsWith('http') || Boolean(t.ytVideoId)) && onPlayOnlineTrack
+                          (t.audioUrl?.startsWith('http') || Boolean(t.ytVideoId)) && onPlayOnlineTrack
                             ? onPlayOnlineTrack(t, displayRecentPool, 'search')
                             : onPlayTrack(t.id)
                         }
@@ -1866,7 +1866,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                         onClick={() => {
                           if (onOpenTrackMenu) {
                             onOpenTrackMenu(t);
-                          } else if ((t.audioUrl.startsWith('http') || Boolean(t.ytVideoId)) && onAddOnlineTrackToQueue) {
+                          } else if ((t.audioUrl?.startsWith('http') || Boolean(t.ytVideoId)) && onAddOnlineTrackToQueue) {
                             onAddOnlineTrackToQueue(t);
                           } else if (isLiked) {
                             onAddToQueue(t.id);
@@ -1923,7 +1923,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                   <div key={track.id} className="flex items-center gap-3 py-2.5">
                     <button
                       onClick={() => {
-                        if ((track.audioUrl.startsWith('http') || track.ytVideoId) && onPlayOnlineTrack) {
+                        if ((track.audioUrl?.startsWith('http') || track.ytVideoId) && onPlayOnlineTrack) {
                           onPlayOnlineTrack(track, recentTracks);
                         } else {
                           onPlayTrack(track.id);
@@ -1943,7 +1943,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                     </span>
                     <button
                       onClick={() => {
-                        if ((track.audioUrl.startsWith('http') || track.ytVideoId) && onAddOnlineTrackToQueue) {
+                        if ((track.audioUrl?.startsWith('http') || track.ytVideoId) && onAddOnlineTrackToQueue) {
                           onAddOnlineTrackToQueue(track);
                         } else {
                           onAddToQueue(track.id);
@@ -1982,7 +1982,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                 <button
                   key={`listen-${track.id}`}
                   onClick={() =>
-                    (track.audioUrl.startsWith('http') || track.ytVideoId) && onPlayOnlineTrack
+                    (track.audioUrl?.startsWith('http') || track.ytVideoId) && onPlayOnlineTrack
                       ? onPlayOnlineTrack(track, displayRecentPool, 'search')
                       : onPlayTrack(track.id)
                   }

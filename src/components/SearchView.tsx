@@ -368,7 +368,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
   }, [tracks, trimmed]);
 
   const handleAssignToPlaylist = (playlistId: string, track: Track) => {
-    if (track.audioUrl.startsWith('http') || track.ytVideoId) {
+    if (track.audioUrl?.startsWith('http') || track.ytVideoId) {
       onAddOnlineTrackToPlaylist?.(playlistId, track);
     } else {
       onAddTrackToPlaylist?.(playlistId, track.id);
