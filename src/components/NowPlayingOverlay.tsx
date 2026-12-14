@@ -1,4 +1,4 @@
-import { detectCenteredSquareArt, hdCoverUrl } from '../services/artwork';
+import { hdCoverUrl } from '../services/artwork';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
@@ -143,7 +143,6 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
   onRetryFetchLyrics,
 }) => {
   const [artWide, setArtWide] = useState(false);
-  const [artCropSquare, setArtCropSquare] = useState(false);
   const [rightPane, setRightPane] = useState<'lyrics' | 'queue'>('lyrics');
   const [mobileSubPane, setMobileSubPane] = useState<'none' | 'lyrics' | 'queue'>('none');
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -415,14 +414,14 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
 
       {/* Main Player Layout (Mobile single-column artwork + controls; Desktop 2-column with Lyrics/Queue) */}
       <div
-        className={`relative z-10 flex-1 lg:min-h-0 px-5 sm:px-10 pb-[max(1.75rem,env(safe-area-inset-bottom))] pt-2 grid gap-5 items-center max-w-6xl mx-auto w-full ${
+        className={`relative z-10 flex-1 lg:min-h-0 px-5 sm:px-10 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-2 grid gap-6 items-center max-w-6xl mx-auto w-full ${
           mobileSubPane !== 'none' ? 'hidden lg:grid' : 'grid'
         } grid-cols-1 lg:grid-cols-12`}
       >
         {/* Left: Framed Rounded-3xl Artwork + Spectrum + Transport */}
         <div className="lg:col-span-5 flex flex-col justify-center gap-3.5 sm:gap-4 min-h-0">
           {/* Classic Rounded-3xl Framed Album Artwork (Double-tap to Love) */}
-          <div className="relative mx-auto w-full max-w-[min(360px,35svh)] sm:max-w-[400px]">
+          <div className="relative mx-auto w-full max-w-[min(360px,40svh)] sm:max-w-[400px]">
             {isPlaying && (
               <div
                 className="absolute -inset-4 rounded-[2rem] blur-2xl pointer-events-none srn-breath-glow"
@@ -447,7 +446,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
               title="Swipe artwork to skip • Double-tap to favorite"
               className="relative aspect-square rounded-2xl overflow-hidden shadow-[0_20px_55px_rgba(0,0,0,0.6)] cursor-pointer select-none srn-card-interactive touch-pan-y"
             >
-              {artWide && !artCropSquare && (
+              {artWide && (
                 <img
                   src={hdCoverUrl(track.coverUrl)}
                   alt=""
@@ -462,18 +461,10 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 draggable={false}
                 onLoad={(e) => {
                   const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
-                  const wide = w > 0 && h > 0 && Math.abs(w / h - 1) > 0.08;
-                  setArtWide(wide);
-                  setArtCropSquare(false);
-                  if (wide) {
-                    const src = e.currentTarget.currentSrc || e.currentTarget.src;
-                    void detectCenteredSquareArt(src).then((isArtTrack) => {
-                      if (isArtTrack) setArtCropSquare(true);
-                    });
-                  }
+                  setArtWide(w > 0 && h > 0 && Math.abs(w / h - 1) > 0.08);
                 }}
                 className={`relative w-full h-full ${
-                  artWide && !artCropSquare ? 'object-contain' : 'object-cover'
+                  artWide ? 'object-contain' : 'object-cover'
                 } transition-transform duration-700 ease-out ${isPlaying ? 'scale-100' : 'scale-[0.94]'}`}
               />
               {settings.spatialEnabled && (
