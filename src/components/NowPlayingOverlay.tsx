@@ -414,14 +414,14 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
 
       {/* Main Player Layout (Mobile single-column artwork + controls; Desktop 2-column with Lyrics/Queue) */}
       <div
-        className={`relative z-10 flex-1 lg:min-h-0 px-5 sm:px-10 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-2 grid gap-6 items-center max-w-6xl mx-auto w-full ${
+        className={`relative z-10 flex-1 lg:min-h-0 px-5 sm:px-10 pb-[max(2rem,env(safe-area-inset-bottom))] pt-2 grid gap-4 items-center max-w-6xl mx-auto w-full ${
           mobileSubPane !== 'none' ? 'hidden lg:grid' : 'grid'
         } grid-cols-1 lg:grid-cols-12`}
       >
         {/* Left: Framed Rounded-3xl Artwork + Spectrum + Transport */}
         <div className="lg:col-span-5 flex flex-col justify-center gap-3.5 sm:gap-4 min-h-0">
           {/* Classic Rounded-3xl Framed Album Artwork (Double-tap to Love) */}
-          <div className="relative mx-auto w-full max-w-[min(360px,40svh)] sm:max-w-[400px]">
+          <div className="relative mx-auto w-full max-w-[min(360px,34svh)] sm:max-w-[400px]">
             {isPlaying && (
               <div
                 className="absolute -inset-4 rounded-[2rem] blur-2xl pointer-events-none srn-breath-glow"
