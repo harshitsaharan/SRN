@@ -2769,11 +2769,16 @@ export async function fetchSmartShuffleRecommendations(
         fetchSaavnPlaylistTracks(pl.id, pl.language || effectiveLanguage, signal)
       )
     ),
-    Promise.all(
-      sceneQueries.slice(0, 3).map((q) =>
-        fetchSaavnSongsPage(q, 1, 14, signal).then((r) => r.tracks)
-      )
-    ),
+    // JioSaavn keyword searches ("<co-artist> hits") return popular songs of any genre with no genre tag.
+    // For an English-language song with a known genre they only add off-genre filler (rap seed -> DJ Snake / Sia), so skip them;
+    // the genre-aware Apple / YouTube searches below cover those songs.
+    seedFamily && (!effectiveLanguage || effectiveLanguage === 'english')
+      ? Promise.resolve([] as Track[][])
+      : Promise.all(
+          sceneQueries.slice(0, 3).map((q) =>
+            fetchSaavnSongsPage(q, 1, 14, signal).then((r) => r.tracks)
+          )
+        ),
   ]);
   if (signal?.aborted) return [];
 

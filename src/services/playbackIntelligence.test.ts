@@ -933,3 +933,25 @@ test('artist aliases such as Ye are not treated as a separate co-artist of Kanye
   assert.deepEqual(dedupeArtistAliases(['Ye', 'Kanye West']), ['Ye']);
   assert.deepEqual(dedupeArtistAliases(['Drake', 'Future']), ['Drake', 'Future']);
 });
+
+test('queue for a rap seed keeps same-genre songs and drops untagged pop filler when enough rap exists', () => {
+  const seed = track('seed-ok', 'Kanye West, Ye, Don Toliver', { genre: 'Hip-Hop/Rap', title: 'OK (feat. Don Toliver)' });
+  const wrap = (t: Track, score: number) => ({ track: t, contentScore: score, behaviorScore: 0.5, explorationScore: 0.4 });
+  const rap = ['Travis Scott', 'Future', 'Playboi Carti', 'Lil Uzi Vert', '21 Savage', 'Drake', 'Gunna', 'Young Thug'].map((a, i) =>
+    wrap(track(`rap-${i}`, a, { title: `rap song ${i}`, genre: 'Hip-Hop/Rap', genres: ['Hip-Hop/Rap'] }), 0.6)
+  );
+  const filler = ['DJ Snake', 'Sia', 'Maneskin', 'Sean Paul', 'Imanbek'].map((a, i) =>
+    wrap(track(`filler-${i}`, a, { title: `pop hit ${i}`, genre: '', genres: [] }), 0.8)
+  );
+  const composed = composeSmartQueue({ seedTrack: seed, previousTrack: seed, candidates: [...filler, ...rap], limit: 8 });
+  assert.equal(composed.length >= 6, true);
+  assert.ok(!composed.some((t) => t.id.startsWith('filler-')), composed.map((t) => t.artist).join(', '));
+});
+
+test('untagged songs by well-known pop/dance/rock acts are treated as a different genre than a rap seed', () => {
+  const seed = track('seed-r', 'Kanye West', { genre: 'Hip-Hop/Rap' });
+  for (const artist of ['DJ Snake', 'Sia', 'Måneskin', 'Sean Paul', 'Imanbek']) {
+    const rel = compareGenres(seed, track('c', artist, { genre: '', genres: [] }));
+    assert.notEqual(rel, 'unknown', artist);
+  }
+});
