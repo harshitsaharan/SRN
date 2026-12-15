@@ -487,8 +487,8 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 <div className="flex flex-col justify-end">
                   <h1
                     className={`${
-                      track.title.length > 34 ? 'text-lg' : 'text-xl'
-                    } font-bold tracking-tight leading-snug break-words`}
+                      track.title.length > 62 ? 'text-base' : track.title.length > 34 ? 'text-lg' : 'text-xl'
+                    } font-bold tracking-tight leading-snug break-words line-clamp-3`}
                   >
                     {track.title}
                   </h1>

@@ -20,6 +20,7 @@ import { parseYtNextResponse } from './ytNextParser.ts';
 import { getStreamHealth, hostLabel, recordStreamAttempt, resetStreamHealth, successRate } from './streamHealth.ts';
 import { formatTime, parseLrc } from '../utils/lrcParser.ts';
 import { decryptSaavnMediaUrl } from '../utils/saavnCrypto.ts';
+import { dedupeArtistAliases } from './artistAliases.ts';
 import { buildLyricsLookups, cleanPrimaryArtist, cleanSongTitle, pickFromLrcLib } from './lyricsUtils.ts';
 
 function track(
@@ -925,4 +926,10 @@ test('pickFromLrcLib rejects lyrics of a different song when the title does not 
     'Maps'
   );
   assert.equal(right?.synced, true);
+});
+
+test('artist aliases such as Ye are not treated as a separate co-artist of Kanye West', () => {
+  assert.deepEqual(dedupeArtistAliases(['Kanye West', 'Ye', 'Don Toliver']), ['Kanye West', 'Don Toliver']);
+  assert.deepEqual(dedupeArtistAliases(['Ye', 'Kanye West']), ['Ye']);
+  assert.deepEqual(dedupeArtistAliases(['Drake', 'Future']), ['Drake', 'Future']);
 });

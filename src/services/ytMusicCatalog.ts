@@ -1,3 +1,4 @@
+import { dedupeArtistAliases } from './artistAliases';
 import { wideYoutubeThumb } from './artwork';
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { AudioQualityTier, DataNetworkMode, Track } from '../types/music';
@@ -2146,7 +2147,7 @@ const RADIO_LANGUAGE_PATTERNS: Array<{ lang: string; pattern: RegExp }> = [
 ];
 
 function splitArtistCredits(rawArtist: string): string[] {
-  return rawArtist
+  return dedupeArtistAliases(rawArtist
     .split(/[,&|•]|\bfeat\.?\b|\bft\.?\b|\bx\b/i)
     .map((part) =>
       part
@@ -2154,7 +2155,7 @@ function splitArtistCredits(rawArtist: string): string[] {
         .replace(/\s+/g, ' ')
         .trim()
     )
-    .filter((name) => name.length >= 2 && !['artist', 'various artists', 'local library'].includes(name.toLowerCase()));
+    .filter((name) => name.length >= 2 && !['artist', 'various artists', 'local library'].includes(name.toLowerCase())));
 }
 
 function inferTrackLanguageHint(track: Track): string {
