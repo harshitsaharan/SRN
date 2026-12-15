@@ -2,8 +2,7 @@ import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import type { Track } from '../types/music';
 import { parseLrc } from '../utils/lrcParser';
 import {
-  cleanPrimaryArtist,
-  cleanSongTitle,
+  buildLyricsLookups,
   pickFromLrcLib,
   plainTextToTimedLrc,
   type LrcLibItem,
@@ -67,40 +66,54 @@ export async function fetchRealLyricsForTrack(
     lyricsCache.delete(track.id);
   }
 
-  const titleClean = cleanSongTitle(track.title);
-  const artistClean = cleanPrimaryArtist(track.artist);
+  const lookups = buildLyricsLookups(track.title, track.artist).slice(0, 4);
+  const durationQs = track.duration > 30 ? `&duration=${Math.round(track.duration)}` : '';
+  const remember = (resolved: ResolvedLyrics) => {
+    lyricsCache.set(track.id, { value: resolved, cachedAt: Date.now() });
+    return resolved;
+  };
 
-  // 1. Exact LRCLIB lookup
-  if (titleClean && artistClean && artistClean !== 'Artist') {
+  // 1. Exact LRCLIB lookup for each title/artist guess
+  for (const { title, artist } of lookups) {
     const exactUrl = `https://lrclib.net/api/get?track_name=${encodeURIComponent(
-      titleClean
-    )}&artist_name=${encodeURIComponent(artistClean)}${
-      track.duration > 30 ? `&duration=${Math.round(track.duration)}` : ''
-    }`;
+      title
+    )}&artist_name=${encodeURIComponent(artist)}${durationQs}`;
     const exactData = (await httpGetJson(exactUrl)) as LrcLibItem | null;
     if (exactData) {
-      const resolved = pickFromLrcLib([exactData], track.duration, artistClean, false);
-      if (resolved) {
-        lyricsCache.set(track.id, { value: resolved, cachedAt: Date.now() });
-        return resolved;
-      }
+      const resolved = pickFromLrcLib([exactData], track.duration, artist, false, title);
+      if (resolved) return remember(resolved);
     }
   }
 
   // 2. Fuzzy LRCLIB search (handles movie tags, featured artists, Bollywood/Punjabi titles)
-  const searchQueries = [
-    { q: `${titleClean} ${artistClean}`.trim(), strict: false },
-    { q: titleClean, strict: Boolean(artistClean && artistClean !== 'Artist') },
-  ].filter((entry) => Boolean(entry.q));
-  for (const { q, strict } of searchQueries) {
-    const searchUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(q)}`;
-    const list = (await httpGetJson(searchUrl)) as LrcLibItem[] | null;
+  const searches: Array<{ url: string; artist: string; title: string; strict: boolean }> = [];
+  for (const { title, artist } of lookups.slice(0, 3)) {
+    searches.push({
+      url: `https://lrclib.net/api/search?track_name=${encodeURIComponent(title)}&artist_name=${encodeURIComponent(artist)}`,
+      artist,
+      title,
+      strict: false,
+    });
+    searches.push({
+      url: `https://lrclib.net/api/search?q=${encodeURIComponent(`${title} ${artist}`.trim())}`,
+      artist,
+      title,
+      strict: false,
+    });
+  }
+  if (lookups[0]) {
+    searches.push({
+      url: `https://lrclib.net/api/search?q=${encodeURIComponent(lookups[0].title)}`,
+      artist: lookups[0].artist,
+      title: lookups[0].title,
+      strict: true,
+    });
+  }
+  for (const { url, artist, title, strict } of searches) {
+    const list = (await httpGetJson(url)) as LrcLibItem[] | null;
     if (Array.isArray(list)) {
-      const resolved = pickFromLrcLib(list, track.duration, artistClean, strict);
-      if (resolved) {
-        lyricsCache.set(track.id, { value: resolved, cachedAt: Date.now() });
-        return resolved;
-      }
+      const resolved = pickFromLrcLib(list, track.duration, artist, strict, title);
+      if (resolved) return remember(resolved);
     }
   }
 

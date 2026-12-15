@@ -191,7 +191,41 @@ export function saveSearchHistory(items: SearchHistoryItem[]): void {
   localStorage.setItem(KEY_SEARCH_HISTORY, JSON.stringify(items.slice(0, 20)));
 }
 
+const LYRICS_FIX_FLAG = 'srn_lyrics_fix_v2';
+
+/**
+ * One-time: older builds could save lyrics of the wrong song (no title check, badly cleaned YouTube titles).
+ * Drop stored online lyrics once so they are looked up again with the corrected matching.
+ */
+function migrateStoredLyricsOnce(): void {
+  try {
+    if (localStorage.getItem(LYRICS_FIX_FLAG)) return;
+    const stripMap = (map: Record<string, Track>) => {
+      for (const t of Object.values(map)) {
+        if (t && typeof t === 'object' && typeof t.id === 'string' && !t.id.startsWith('local-')) {
+          t.lyrics = [];
+          delete (t as { rawLrc?: string }).rawLrc;
+        }
+      }
+    };
+    const saved = safeJsonParse<Record<string, Track>>(readStorageItem(KEY_SAVED_ONLINE_TRACKS), {});
+    if (saved && typeof saved === 'object') {
+      stripMap(saved);
+      localStorage.setItem(KEY_SAVED_ONLINE_TRACKS, JSON.stringify(saved));
+    }
+    const playback = safeJsonParse<{ queueTracks?: Record<string, Track> } | null>(readStorageItem(KEY_PLAYBACK_STATE), null);
+    if (playback?.queueTracks && typeof playback.queueTracks === 'object') {
+      stripMap(playback.queueTracks);
+      localStorage.setItem(KEY_PLAYBACK_STATE, JSON.stringify(playback));
+    }
+    localStorage.setItem(LYRICS_FIX_FLAG, '1');
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function loadSavedOnlineTracks(): Record<string, Track> {
+  migrateStoredLyricsOnce();
   const parsed = safeJsonParse<Record<string, Track>>(readStorageItem(KEY_SAVED_ONLINE_TRACKS), {});
   return parsed && typeof parsed === 'object' ? parsed : {};
 }
@@ -206,6 +240,7 @@ export function saveSavedOnlineTracks(map: Record<string, Track>): void {
 }
 
 export function loadPlaybackState(): PersistedPlaybackState | null {
+  migrateStoredLyricsOnce();
   const parsed = safeJsonParse<Partial<PersistedPlaybackState> | null>(
     readStorageItem(KEY_PLAYBACK_STATE),
     null

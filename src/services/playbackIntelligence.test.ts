@@ -20,7 +20,7 @@ import { parseYtNextResponse } from './ytNextParser.ts';
 import { getStreamHealth, hostLabel, recordStreamAttempt, resetStreamHealth, successRate } from './streamHealth.ts';
 import { formatTime, parseLrc } from '../utils/lrcParser.ts';
 import { decryptSaavnMediaUrl } from '../utils/saavnCrypto.ts';
-import { cleanPrimaryArtist, cleanSongTitle, pickFromLrcLib } from './lyricsUtils.ts';
+import { buildLyricsLookups, cleanPrimaryArtist, cleanSongTitle, pickFromLrcLib } from './lyricsUtils.ts';
 
 function track(
   id: string,
@@ -893,4 +893,36 @@ test('personal shelves: a listener with two tastes gets one blend per taste', ()
   const flowStats = Object.fromEntries(tracks.map((t) => [t.id, { plays: 4, skips: 0, lastPlayedAt: now - 86_400_000, totalSecondsListened: 50 }]));
   const ids = buildPersonalShelves({ tracks, flowStats, favoriteIds: [], bannedIds: [], now }).blends.map((m) => m.id);
   assert.deepEqual(ids.sort(), ['blend-all', 'blend-hiphop', 'blend-pop']);
+});
+
+test('lyrics lookups read artist and song from "Artist - Song (Official Video)" titles', () => {
+  const a = buildLyricsLookups('Juice WRLD - Tell Me U Luv Me ft. Trippie Redd (Official Music Video)', 'Lyrical Lemonade');
+  assert.deepEqual(a[0], { title: 'Tell Me U Luv Me', artist: 'Juice WRLD' });
+  const b = buildLyricsLookups('Trippie Redd - ! (Official Audio)', 'Trippie Redd');
+  assert.equal(b[0].artist, 'Trippie Redd');
+  assert.equal(b[0].title, '!');
+  const c = buildLyricsLookups('PTSD (feat. Juice WRLD, Lil Uzi Vert & Chance the Rapper)', 'G Herbo');
+  assert.deepEqual(c[0], { title: 'PTSD', artist: 'G Herbo' });
+  assert.equal(cleanSongTitle('Maps (Official Video)'), 'Maps');
+  assert.equal(cleanSongTitle('Replay | Official Music Video'), 'Replay');
+  assert.equal(cleanSongTitle('Life\'s A Mess ft. Halsey'), "Life's A Mess");
+});
+
+test('pickFromLrcLib rejects lyrics of a different song when the title does not match', () => {
+  const wrong = pickFromLrcLib(
+    [{ trackName: 'Completely Other Song', artistName: 'Maroon 5', duration: 190, syncedLyrics: '[00:01.00]wrong line here for sure\n[00:05.00]another wrong line here' }],
+    185,
+    'Maroon 5',
+    false,
+    'Maps'
+  );
+  assert.equal(wrong, null);
+  const right = pickFromLrcLib(
+    [{ trackName: 'Maps', artistName: 'Maroon 5', duration: 190, syncedLyrics: '[00:01.00]I miss the taste of a sweeter life\n[00:05.00]I miss the conversation' }],
+    185,
+    'Maroon 5',
+    false,
+    'Maps'
+  );
+  assert.equal(right?.synced, true);
 });
