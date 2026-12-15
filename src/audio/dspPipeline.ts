@@ -586,19 +586,33 @@ export class SrnDspPipeline {
     this.masterGain = ctx.createGain();
     this.masterGain.gain.value = this.muted ? 0 : this.volume;
 
-    // Transparent studio peak limiter keeps full clarity and punch without distortion
+    // Gentle peak tamer (soft knee, moderate ratio) followed by a soft clipper, so peaks round off
+    // smoothly instead of being squashed by a hard 20:1 limiter or hard-clipped at the output.
     this.compressor = ctx.createDynamicsCompressor();
-    this.compressor.threshold.value = -4;
-    this.compressor.knee.value = 0;
-    this.compressor.ratio.value = 20;
-    this.compressor.attack.value = 0.003;
-    this.compressor.release.value = 0.12;
+    this.compressor.threshold.value = -3;
+    this.compressor.knee.value = 3;
+    this.compressor.ratio.value = 4;
+    this.compressor.attack.value = 0.005;
+    this.compressor.release.value = 0.2;
+
+    const softClip = ctx.createWaveShaper();
+    const curveSize = 4096;
+    const curve = new Float32Array(curveSize);
+    const kneeStart = 0.85;
+    for (let i = 0; i < curveSize; i++) {
+      const x = (i / (curveSize - 1)) * 2 - 1;
+      const a = Math.abs(x);
+      curve[i] = Math.sign(x) * (a <= kneeStart ? a : kneeStart + (1 - kneeStart) * Math.tanh((a - kneeStart) / (1 - kneeStart)));
+    }
+    softClip.curve = curve;
+    softClip.oversample = '4x';
 
     spatialSum.connect(crystalShelf);
     crystalShelf.connect(this.analyser);
     this.analyser.connect(this.masterGain);
     this.masterGain.connect(this.compressor);
-    this.compressor.connect(ctx.destination);
+    this.compressor.connect(softClip);
+    softClip.connect(ctx.destination);
 
     if (resumeForPlayback && canResume && ctx.state === 'suspended') {
       await Promise.race([
@@ -611,7 +625,8 @@ export class SrnDspPipeline {
   }
 
   private getNormalizedDeckGain(): number {
-    return this.loudnessNormalization ? 0.9 : 0.98;
+    // Leave real digital headroom: loud masters + EQ + spatial otherwise hit the limiter and sound crushed.
+    return this.loudnessNormalization ? 0.86 : 0.92;
   }
 
   private getDeck(which: 'A' | 'B'): HTMLAudioElement {
@@ -1166,9 +1181,10 @@ export class SrnDspPipeline {
     if (!this.ctx || !this.spatialDryGain || !this.spatialHaasGain || !this.spatialReverbGain) return;
     const now = this.ctx.currentTime;
     if (enabled) {
-      this.spatialDryGain.gain.setTargetAtTime(0.68, now, 0.03);
-      this.spatialHaasGain.gain.setTargetAtTime(0.45, now, 0.03);
-      this.spatialReverbGain.gain.setTargetAtTime(0.24, now, 0.03);
+      // Sums to ~1.0 (was 1.37): the wide mode keeps the same loudness instead of pushing into the limiter.
+      this.spatialDryGain.gain.setTargetAtTime(0.62, now, 0.03);
+      this.spatialHaasGain.gain.setTargetAtTime(0.28, now, 0.03);
+      this.spatialReverbGain.gain.setTargetAtTime(0.1, now, 0.03);
     } else {
       this.spatialDryGain.gain.setTargetAtTime(1.0, now, 0.03);
       this.spatialHaasGain.gain.setTargetAtTime(0.0, now, 0.03);
