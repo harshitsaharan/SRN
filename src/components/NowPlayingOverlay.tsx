@@ -413,15 +413,15 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
 
       {/* Main Player Layout (Mobile single-column artwork + controls; Desktop 2-column with Lyrics/Queue) */}
       <div
-        className={`relative z-10 flex-1 lg:min-h-0 px-5 sm:px-10 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-1 grid gap-4 items-center max-w-6xl mx-auto w-full ${
+        className={`relative z-10 flex-1 min-h-0 px-5 sm:px-10 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-1 grid gap-4 items-stretch lg:items-center grid-rows-[minmax(0,1fr)] lg:grid-rows-none max-w-6xl mx-auto w-full ${
           mobileSubPane !== 'none' ? 'hidden lg:grid' : 'grid'
         } grid-cols-1 lg:grid-cols-12`}
       >
         {/* Left: Framed Rounded-3xl Artwork + Spectrum + Transport */}
-        <div className="lg:col-span-5 flex flex-col justify-center gap-3 sm:gap-4 min-h-0">
+        <div className="lg:col-span-5 flex flex-col lg:justify-center max-lg:justify-start gap-3 sm:gap-4 min-h-0 max-lg:h-full">
           {/* Classic Rounded-3xl Framed Album Artwork (Double-tap to Love) */}
           <div className="mx-auto w-full lg:max-w-[400px]">
-          <div className="relative mx-auto w-[min(100%,400px,max(200px,calc(100svh-472px)))] lg:w-full">
+          <div className="relative mx-auto w-[min(100%,400px,max(200px,calc(100svh-450px)))] lg:w-full">
             {isPlaying && (
               <div
                 className="absolute -inset-4 rounded-[2rem] blur-2xl pointer-events-none srn-breath-glow"
@@ -484,7 +484,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
           <div className="mx-auto w-full max-w-[360px] space-y-1.5">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0 flex-1">
-                <div className="min-h-[4.7rem] flex flex-col justify-end">
+                <div className="flex flex-col justify-end">
                   <h1
                     className={`${
                       track.title.length > 34 ? 'text-lg' : 'text-xl'
@@ -545,8 +545,8 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             </button>
           </div>
 
-          {/* Live Seekbar */}
-          <div className="mx-auto w-full max-w-[360px] space-y-1">
+          {/* Live Seekbar (everything from here down is pinned to the bottom on phones) */}
+          <div className="mx-auto w-full max-w-[360px] space-y-1 max-lg:mt-auto">
             <input
               type="range"
               min={0}
