@@ -142,7 +142,6 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
   lyricsLoading = false,
   onRetryFetchLyrics,
 }) => {
-  const [artWide, setArtWide] = useState(false);
   const [rightPane, setRightPane] = useState<'lyrics' | 'queue'>('lyrics');
   const [mobileSubPane, setMobileSubPane] = useState<'none' | 'lyrics' | 'queue'>('none');
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -414,7 +413,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
 
       {/* Main Player Layout (Mobile single-column artwork + controls; Desktop 2-column with Lyrics/Queue) */}
       <div
-        className={`relative z-10 flex-1 min-h-0 px-5 sm:px-10 pb-[max(1.75rem,env(safe-area-inset-bottom))] pt-2 grid gap-4 items-stretch lg:items-center grid-rows-[minmax(0,1fr)] lg:grid-rows-none max-w-6xl mx-auto w-full ${
+        className={`relative z-10 flex-1 min-h-0 px-5 sm:px-10 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2 grid gap-4 items-stretch lg:items-center grid-rows-[minmax(0,1fr)] lg:grid-rows-none max-w-6xl mx-auto w-full ${
           mobileSubPane !== 'none' ? 'hidden lg:grid' : 'grid'
         } grid-cols-1 lg:grid-cols-12`}
       >
@@ -447,26 +446,13 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
               title="Swipe artwork to skip • Double-tap to favorite"
               className="relative aspect-square rounded-2xl overflow-hidden shadow-[0_20px_55px_rgba(0,0,0,0.6)] cursor-pointer select-none srn-card-interactive touch-pan-y"
             >
-              {artWide && (
-                <img
-                  src={hdCoverUrl(track.coverUrl)}
-                  alt=""
-                  aria-hidden="true"
-                  draggable={false}
-                  className="absolute inset-0 w-full h-full object-cover scale-125 blur-2xl opacity-70"
-                />
-              )}
               <img
                 src={hdCoverUrl(track.coverUrl)}
                 alt={track.title}
                 draggable={false}
-                onLoad={(e) => {
-                  const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
-                  setArtWide(w > 0 && h > 0 && Math.abs(w / h - 1) > 0.08);
-                }}
-                className={`relative w-full h-full ${
-                  artWide ? 'object-contain' : 'object-cover'
-                } transition-transform duration-700 ease-out ${isPlaying ? 'scale-100' : 'scale-[0.94]'}`}
+                className={`w-full h-full object-cover transition-transform duration-700 ease-out ${
+                  isPlaying ? 'scale-100' : 'scale-[0.94]'
+                }`}
               />
               {settings.spatialEnabled && (
                 <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-black/65 border border-white/20">
