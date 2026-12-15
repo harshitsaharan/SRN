@@ -413,15 +413,15 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
 
       {/* Main Player Layout (Mobile single-column artwork + controls; Desktop 2-column with Lyrics/Queue) */}
       <div
-        className={`relative z-10 flex-1 min-h-0 px-5 sm:px-10 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2 grid gap-4 items-stretch lg:items-center grid-rows-[minmax(0,1fr)] lg:grid-rows-none max-w-6xl mx-auto w-full ${
+        className={`relative z-10 flex-1 lg:min-h-0 px-5 sm:px-10 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2 grid gap-4 items-center max-w-6xl mx-auto w-full ${
           mobileSubPane !== 'none' ? 'hidden lg:grid' : 'grid'
         } grid-cols-1 lg:grid-cols-12`}
       >
         {/* Left: Framed Rounded-3xl Artwork + Spectrum + Transport */}
-        <div className="lg:col-span-5 flex flex-col justify-center gap-3.5 sm:gap-4 min-h-0 max-lg:h-full">
+        <div className="lg:col-span-5 flex flex-col justify-center gap-3.5 sm:gap-4 min-h-0">
           {/* Classic Rounded-3xl Framed Album Artwork (Double-tap to Love) */}
-          <div className="max-lg:flex-1 max-lg:min-h-[150px] max-lg:[container-type:size] max-lg:flex max-lg:items-center max-lg:justify-center mx-auto w-full lg:max-w-[400px]">
-          <div className="relative w-[min(100cqw,100cqh,400px)] lg:w-full">
+          <div className="mx-auto w-full lg:max-w-[400px]">
+          <div className="relative mx-auto w-[min(100%,400px,max(200px,calc(100svh-500px)))] lg:w-full">
             {isPlaying && (
               <div
                 className="absolute -inset-4 rounded-[2rem] blur-2xl pointer-events-none srn-breath-glow"
@@ -484,13 +484,15 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
           <div className="mx-auto w-full max-w-[360px] space-y-1.5">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0 flex-1">
-                <h1
-                  className={`${
-                    track.title.length > 34 ? 'text-lg' : track.title.length > 22 ? 'text-xl' : 'text-2xl'
-                  } font-bold tracking-tight leading-snug break-words`}
-                >
-                  {track.title}
-                </h1>
+                <div className="min-h-[5.25rem] flex flex-col justify-end">
+                  <h1
+                    className={`${
+                      track.title.length > 34 ? 'text-lg' : 'text-xl'
+                    } font-bold tracking-tight leading-snug break-words`}
+                  >
+                    {track.title}
+                  </h1>
+                </div>
                 <div className="flex items-center gap-1.5 min-w-0 mt-0.5">
                   {!track.isBuiltIn && (
                     <span className="inline-flex items-center justify-center px-1 py-0.5 rounded bg-white/15 text-[9px] font-black shrink-0">
