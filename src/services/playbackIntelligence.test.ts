@@ -1012,3 +1012,22 @@ test('personal mixtapes are anchored on favourite artists and do not repeat each
   const rapMix = shelves.mixtapes.find((m) => m.tracks.some((t) => t.artist === 'Prem Dhillon'));
   assert.ok(rapMix && !rapMix.tracks.some((t) => t.artist === 'Sia'), 'rap mixtape stays in its genre family');
 });
+
+test('modern rap seed keeps scene-mates and drops classic-rap artists when enough peers exist', async () => {
+  const { scenePeers, sceneOfArtist, seedScene } = await import('./sceneArtists.ts');
+  const seed = track('seed-ski', 'Ski Mask The Slump God', { genre: 'Hip-Hop/Rap', title: 'Save Me Pt. 2' });
+  const wrap = (t: Track, score: number) => ({ track: t, contentScore: score, behaviorScore: 0.5, explorationScore: 0.4 });
+  const modern = ['Trippie Redd', 'Juice WRLD', 'Pop Smoke', 'Don Toliver', 'XXXTENTACION', 'Lil Uzi Vert', 'NLE Choppa', 'Polo G'].map((a, i) =>
+    wrap(track(`m-${i}`, a, { title: `modern ${i}`, genre: 'Hip-Hop/Rap', genres: ['Hip-Hop/Rap'] }), 0.55)
+  );
+  const classic = ['Eminem', 'N.W.A', '50 Cent', 'T-Pain'].map((a, i) =>
+    wrap(track(`c-${i}`, a, { title: `classic ${i}`, genre: 'Hip-Hop/Rap', genres: ['Hip-Hop/Rap'] }), 0.9)
+  );
+  const composed = composeSmartQueue({ seedTrack: seed, previousTrack: seed, candidates: [...classic, ...modern], limit: 8 });
+  assert.ok(!composed.some((t) => t.id.startsWith('c-')), composed.map((t) => t.artist).join(', '));
+  assert.equal(seedScene('Kanye West, Ye'), 'modern-rap');
+  assert.equal(sceneOfArtist('Eminem'), 'classic-rap');
+  const peers = scenePeers('Ski Mask The Slump God', 'seed-a', 2);
+  assert.equal(peers.length, 2);
+  assert.ok(!peers.includes('Ski Mask The Slump God'));
+});

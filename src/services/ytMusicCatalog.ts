@@ -1,3 +1,4 @@
+import { scenePeers } from './sceneArtists.ts';
 import { dedupeArtistAliases } from './artistAliases';
 import { wideYoutubeThumb } from './artwork';
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
@@ -2827,6 +2828,8 @@ export async function fetchSmartShuffleRecommendations(
       if (discoveredPeers.size >= 4) break;
       discoveredPeers.add(co);
     }
+    // Rap seeds also search real peers from the same scene, so the queue has scene-mates to choose from.
+    const scenePeerNames = scenePeers(seedTrack.artist, seedTrack.id || seedTrack.title, 2);
     // Genre peers are searched by the song's real genre, so a rap song never gets "english hits".
     const inferredGlobalGenre =
       familySearchTerm(seedFamily) ||
@@ -2843,6 +2846,7 @@ export async function fetchSmartShuffleRecommendations(
 
     const peerFetchTasks: Promise<Track[]>[] = [...discoveredPeers]
       .slice(0, 3)
+      .concat(scenePeerNames)
       .map((peer) => searchAppleOfficialSongs(peer, 8, signal));
     for (const genreAppleQuery of genreAppleQueries) {
       if (genreAppleQuery.toLowerCase() === artistRadioQuery.toLowerCase()) continue;

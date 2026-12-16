@@ -1,5 +1,6 @@
 import type { QueueMode, Track } from '../types/music';
 import { compareGenres, type GenreRelation } from './genreFamily.ts';
+import { sceneOfArtist, seedScene } from './sceneArtists.ts';
 
 export interface QueueCandidateInput {
   track: Track;
@@ -510,6 +511,16 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
     });
     if (sameEra.length >= keepAtLeast) genrePool = sameEra;
   }
+  // 2b-2b. Scene gate: a modern rap seed keeps out classic-rap artists (and the reverse) when enough
+  // other songs remain; artists that bridge both worlds are never removed.
+  const seedSceneId = mode === 'explore' ? '' : seedScene(seedTrack.artist);
+  if (seedSceneId) {
+    const sceneKept = genrePool.filter((c) => {
+      const sc = sceneOfArtist(c.track.artist);
+      return !sc || sc === seedSceneId || c.isSeedArtist || hasSharedCredit(seedTrack, c.track);
+    });
+    if (sceneKept.length >= keepAtLeast) genrePool = sceneKept;
+  }
   // 2b-3. Neighbouring genres only fill gaps: when enough songs of the same genre exist, "close genre" songs
   // (for example an Alternative-tagged outsider next to a rap song) stay out.
   const sameGenreCount = genrePool.filter((c) => c.genreRelation === 'same').length;
@@ -597,6 +608,7 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
                 : -0.06
               : 0;
       const repeat = -(cand.repeatPenalty ?? 0);
+      const sceneBonus = seedSceneId && sceneOfArtist(cand.track.artist) === seedSceneId ? 0.1 : 0;
 
       if (stage === 1) {
         // Stage 1: Tightest match to seed vibe/subgenre/language (max 1-2 seed artist hits)
@@ -605,6 +617,7 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
           cand.behaviorScore * 0.24 +
           flow * 0.08 +
           evidence +
+          sceneBonus +
           repeat +
           clashPenalty +
           langPenalty
@@ -620,6 +633,7 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
           flow * 0.20 +
           peerBonus +
           evidence +
+          sceneBonus +
           repeat +
           clashPenalty * 1.1 +
           langPenalty
@@ -637,6 +651,7 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
         flow * 0.14 +
         peerBonus +
         evidence +
+        sceneBonus +
         repeat +
         clashPenalty +
         langPenalty * 0.85
