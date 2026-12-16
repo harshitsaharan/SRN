@@ -20,6 +20,7 @@ import { parseYtNextResponse } from './ytNextParser.ts';
 import { getStreamHealth, hostLabel, recordStreamAttempt, resetStreamHealth, successRate } from './streamHealth.ts';
 import { formatTime, parseLrc } from '../utils/lrcParser.ts';
 import { decryptSaavnMediaUrl } from '../utils/saavnCrypto.ts';
+import { buildRewind } from './rewindStats.ts';
 import { dedupeArtistAliases } from './artistAliases.ts';
 import { buildLyricsLookups, cleanPrimaryArtist, cleanSongTitle, pickFromLrcLib } from './lyricsUtils.ts';
 
@@ -954,4 +955,60 @@ test('untagged songs by well-known pop/dance/rock acts are treated as a differen
     const rel = compareGenres(seed, track('c', artist, { genre: '', genres: [] }));
     assert.notEqual(rel, 'unknown', artist);
   }
+});
+
+test('rewind counts plays per period, ranks songs/artists/albums and estimates minutes', () => {
+  const now = new Date(2026, 11, 15, 23, 59, 0).getTime();
+  const at = (y: number, m: number, d: number, h: number) => new Date(y, m, d, h, 0, 0).getTime();
+  const a = track('a', 'Prem Dhillon, The Kid LAROI', { album: 'Majhaestic', duration: 200 });
+  const b = track('b', 'Prem Dhillon', { album: 'Majhaestic', duration: 180 });
+  const c = track('c', 'Raka', { album: 'On My Own', duration: 120 });
+  const lookup = (id: string) => ({ a, b, c }[id as 'a' | 'b' | 'c']);
+  let n = 0;
+  const ev = (id: string, type: PlaybackEvent['event_type'], ts: number): PlaybackEvent => ({ id: `e${n++}`, user_id: 'u', track_id: id, event_type: type, created_at: ts });
+  const events = [
+    ev('a', 'play_start', at(2026, 11, 14, 23)), ev('a', 'play_completed', at(2026, 11, 14, 23)),
+    ev('a', 'play_start', at(2026, 11, 15, 23)), ev('a', 'play_completed', at(2026, 11, 15, 23)),
+    ev('b', 'play_start', at(2026, 11, 15, 9)), ev('b', 'skip_early', at(2026, 11, 15, 9)),
+    ev('c', 'play_start', at(2026, 3, 2, 9)), ev('c', 'play_completed', at(2026, 3, 2, 9)),
+    ev('c', 'play_start', at(2025, 5, 2, 9)),
+  ];
+  const month = buildRewind(events, lookup, 'month', now);
+  assert.equal(month.plays, 3);
+  assert.equal(month.songs[0].track.id, 'a');
+  assert.equal(month.songs[0].plays, 2);
+  assert.equal(month.artists[0].name, 'Prem Dhillon');
+  assert.equal(month.artists[0].plays, 3);
+  assert.equal(month.albums[0].title, 'Majhaestic');
+  assert.equal(month.minutes, Math.round((200 + 200 + 25) / 60));
+  assert.equal(month.peakHour, 23);
+  assert.equal(month.longestStreak, 2);
+  const year = buildRewind(events, lookup, 'year', now);
+  assert.equal(year.plays, 4);
+  const all = buildRewind(events, lookup, 'all', now);
+  assert.equal(all.plays, 5);
+  assert.equal(all.songs.length, 3);
+  assert.equal(buildRewind([], lookup, 'all', now).peakHour, null);
+});
+
+test('personal mixtapes are anchored on favourite artists and do not repeat each other', () => {
+  const stats: Record<string, { plays: number; skips: number; lastPlayedAt: number; totalSecondsListened: number }> = {};
+  const tracks: Track[] = [];
+  const add = (artist: string, n: number, genre: string, plays: number) => {
+    for (let i = 0; i < n; i++) {
+      const t = track(`${artist}-${i}`, artist, { title: `${artist} ${i}`, genre, genres: [genre] });
+      tracks.push(t);
+      stats[t.id] = { plays, skips: 0, lastPlayedAt: 1000, totalSecondsListened: 100 };
+    }
+  };
+  for (const a of ['Prem Dhillon', 'Karan Aujla', 'Sidhu Moose Wala', 'Raka', 'AP Dhillon']) add(a, 3, 'Hip-Hop/Rap', 5);
+  for (const a of ['Sia', 'Adele', 'Dua Lipa', 'Ed Sheeran', 'Maroon 5']) add(a, 3, 'Pop', 4);
+  const shelves = buildPersonalShelves({ tracks, flowStats: stats, favoriteIds: [], bannedIds: [], now: 5_000_000_000 });
+  assert.ok(shelves.mixtapes.length >= 2, `mixtapes: ${shelves.mixtapes.length}`);
+  for (const mix of shelves.mixtapes) {
+    assert.ok(mix.title.endsWith('Mixtape'));
+    assert.ok(mix.tracks.length >= 8);
+  }
+  const rapMix = shelves.mixtapes.find((m) => m.tracks.some((t) => t.artist === 'Prem Dhillon'));
+  assert.ok(rapMix && !rapMix.tracks.some((t) => t.artist === 'Sia'), 'rap mixtape stays in its genre family');
 });

@@ -69,12 +69,31 @@ export const PersonalShelves: React.FC<PersonalShelvesProps> = ({
   onPlayList,
   onShuffleList,
 }) => {
-  const hasAnything = shelves.blends.length > 0 || shelves.dusty.length > 0 || (because && because.tracks.length > 0);
+  // With artist mixtapes on screen, per-genre blends would mostly repeat them; keep only the all-round blend.
+  const blends = shelves.mixtapes.length >= 2 ? shelves.blends.filter((mix) => mix.id === 'blend-all') : shelves.blends;
+  const hasAnything = blends.length > 0 || shelves.mixtapes.length > 0 || shelves.dusty.length > 0 || (because && because.tracks.length > 0);
   if (!hasAnything) return null;
 
   return (
     <>
-      {shelves.blends.length > 0 && (
+      {shelves.mixtapes.length > 0 && (
+        <section className="space-y-3" aria-label="Mixtapes for you">
+          <div>
+            <h2 className="flex items-center gap-1.5 text-lg sm:text-xl font-extrabold tracking-tight">
+              <Sparkles className="h-4 w-4 text-[var(--ink-primary)]" />
+              Mixtapes for you
+            </h2>
+            <p className={`text-[11px] ${mutedClass}`}>One for each artist you love, with similar songs mixed in</p>
+          </div>
+          <div className="flex snap-x gap-3.5 overflow-x-auto pb-2">
+            {shelves.mixtapes.map((mix) => (
+              <BlendCard key={mix.id} mix={mix} mutedClass={mutedClass} onPlay={() => onPlayList(mix.tracks, mix.tracks[0])} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {blends.length > 0 && (
         <section className="space-y-3" aria-label="Blends made from your listening">
           <div>
             <h2 className="flex items-center gap-1.5 text-lg sm:text-xl font-extrabold tracking-tight">
@@ -84,7 +103,7 @@ export const PersonalShelves: React.FC<PersonalShelvesProps> = ({
             <p className={`text-[11px] ${mutedClass}`}>Built from what you actually play, never the same artist twice in a row</p>
           </div>
           <div className="flex snap-x gap-3.5 overflow-x-auto pb-2">
-            {shelves.blends.map((mix) => (
+            {blends.map((mix) => (
               <BlendCard key={mix.id} mix={mix} mutedClass={mutedClass} onPlay={() => onPlayList(mix.tracks, mix.tracks[0])} />
             ))}
           </div>
@@ -121,10 +140,10 @@ export const PersonalShelves: React.FC<PersonalShelvesProps> = ({
       )}
 
       {shelves.dusty.length > 0 && (
-        <section className="space-y-3" aria-label="Dusty gems">
+        <section className="space-y-3" aria-label="Forgotten favorites">
           <div className="flex items-end justify-between gap-3">
             <div>
-              <h2 className="text-lg sm:text-xl font-extrabold tracking-tight">Dusty gems</h2>
+              <h2 className="text-lg sm:text-xl font-extrabold tracking-tight">Forgotten favorites</h2>
               <p className={`text-[11px] ${mutedClass}`}>Songs you loved but have not played for a while</p>
             </div>
             <button

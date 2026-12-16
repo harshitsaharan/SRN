@@ -19,6 +19,8 @@ export interface PersonalMix {
 
 export interface PersonalShelves {
   blends: PersonalMix[];
+  /** One mix per favourite artist: their best songs plus similar songs from the same kind of music. */
+  mixtapes: PersonalMix[];
   dusty: Track[];
 }
 
@@ -167,5 +169,39 @@ export function buildPersonalShelves(input: PersonalShelfInput): PersonalShelves
     .map((entry) => entry.track)
     .slice(0, 20);
 
-  return { blends, dusty: dusty.length >= 4 ? dusty : [] };
+  // Mixtapes: anchored on the artists the listener loves most.
+  const artistTaste = new Map<string, { name: string; score: number; entries: typeof pool }>();
+  for (const entry of pool) {
+    const key = primaryArtist(entry.track);
+    const name = (entry.track.artist.split(/,|&| feat\.? | ft\.? | x /i)[0] ?? entry.track.artist).trim();
+    const row = artistTaste.get(key) ?? { name, score: 0, entries: [] };
+    row.score += entry.score;
+    row.entries.push(entry);
+    artistTaste.set(key, row);
+  }
+  const mixtapes: PersonalMix[] = [];
+  const usedSets: Array<Set<string>> = [];
+  const seedArtists = [...artistTaste.entries()].filter(([, row]) => row.entries.length >= 1).sort((a, b) => b[1].score - a[1].score);
+  for (const [seedKey, row] of seedArtists) {
+    if (mixtapes.length >= 6) break;
+    const seedFamily = inferGenreFamily(row.entries[0].track);
+    const own = [...row.entries].sort((a, b) => b.score - a.score).slice(0, 4);
+    const ownIds = new Set(own.map((e) => e.track.id));
+    const similar = pool.filter(
+      (e) => !ownIds.has(e.track.id) && primaryArtist(e.track) !== seedKey && (!seedFamily || inferGenreFamily(e.track) === seedFamily)
+    );
+    const tracks = interleaveByArtist([...own, ...similar], 30, 2);
+    if (tracks.length < 8 || new Set(tracks.map(primaryArtist)).size < 3) continue;
+    const ids = new Set(tracks.map((t) => t.id));
+    const overlapsExisting = usedSets.some((other) => {
+      let shared = 0;
+      for (const id of ids) if (other.has(id)) shared += 1;
+      return shared / Math.min(ids.size, other.size) > 0.7;
+    });
+    if (overlapsExisting) continue;
+    usedSets.push(ids);
+    mixtapes.push(toMix(`mixtape-${seedKey}`, `${row.name} Mixtape`, tracks));
+  }
+
+  return { blends, mixtapes, dusty: dusty.length >= 4 ? dusty : [] };
 }
