@@ -111,11 +111,23 @@ function attachSrnMiddlewares(middlewares: Connect.Server) {
         },
       });
       const html = await upstream.text();
+      interface YtVideoRenderer {
+        videoId?: string;
+        title?: { runs?: { text?: string }[] };
+        ownerText?: { runs?: { text?: string }[] };
+        lengthText?: { simpleText?: string };
+        thumbnail?: { thumbnails?: { url?: string }[] };
+      }
+      interface YtSection {
+        itemSectionRenderer?: {
+          contents?: { videoRenderer?: YtVideoRenderer }[];
+        };
+      }
       const data = extractYtInitialDataJson(html) as {
         contents?: {
           twoColumnSearchResultsRenderer?: {
             primaryContents?: {
-              sectionListRenderer?: { contents?: unknown[] };
+              sectionListRenderer?: { contents?: YtSection[] };
             };
           };
         };

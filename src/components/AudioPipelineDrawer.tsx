@@ -119,7 +119,7 @@ export const AudioPipelineDrawer: React.FC<AudioPipelineDrawerProps> = ({
                 <Activity className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
                 Live 60fps FFT Spectrum
               </span>
-              <span className={`text-[11px] font-mono ${mutedText}`}>2048-pt AnalyserNode</span>
+              <span className={`text-[11px] font-mono ${mutedText}`}>1024-pt AnalyserNode</span>
             </div>
             <SpectrumVisualizer isPlaying={isPlaying} height={84} barCount={44} />
           </div>

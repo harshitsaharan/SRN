@@ -76,7 +76,7 @@ export const SignalTelemetryModal: React.FC<SignalTelemetryModalProps> = ({
     },
     {
       title: 'FFT Analyser & Peak Limiter',
-      detail: `AnalyserNode (2048 FFT) → DynamicsCompressorNode (Reduction: ${telemetry.compressorReductionDb.toFixed(1)} dB)`,
+      detail: `AnalyserNode (1024 FFT) → DynamicsCompressorNode (Reduction: ${telemetry.compressorReductionDb.toFixed(1)} dB)`,
       active: true,
       badge: `${telemetry.sampleRate} Hz • ${telemetry.channelCount}ch Out`,
       icon: ShieldCheck,

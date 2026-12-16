@@ -1,5 +1,5 @@
-import { EQ_PRESETS } from '../audio/dspPipeline';
-import { AppSettings, FlowTrackStats, SearchHistoryItem, ShelfId, Track } from '../types/music';
+import { EQ_PRESETS } from '../audio/eqPresets.ts';
+import type { AppSettings, FlowTrackStats, SearchHistoryItem, ShelfId, Track } from '../types/music.ts';
 
 const KEY_SETTINGS = 'srn_settings_v1';
 const KEY_FAVORITES = 'srn_favorites_v1';
@@ -230,10 +230,45 @@ export function loadSavedOnlineTracks(): Record<string, Track> {
   return parsed && typeof parsed === 'object' ? parsed : {};
 }
 
-export function saveSavedOnlineTracks(map: Record<string, Track>): void {
+function collectPinnedOnlineTrackIds(): Set<string> {
+  const pinned = new Set<string>();
+  for (const id of loadIdList(KEY_FAVORITES)) pinned.add(id);
+  for (const id of loadIdList(KEY_RECENT)) pinned.add(id);
   try {
-    const entries = Object.entries(map).slice(-200);
-    localStorage.setItem(KEY_SAVED_ONLINE_TRACKS, JSON.stringify(Object.fromEntries(entries)));
+    const rawPlaylists = localStorage.getItem('srn_playlists_v1');
+    if (rawPlaylists) {
+      const parsed = JSON.parse(rawPlaylists) as unknown;
+      if (Array.isArray(parsed)) {
+        for (const pl of parsed) {
+          const trackIds = (pl as { trackIds?: unknown })?.trackIds;
+          if (Array.isArray(trackIds)) {
+            for (const id of trackIds) {
+              if (typeof id === 'string') pinned.add(id);
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return pinned;
+}
+
+export function saveSavedOnlineTracks(
+  map: Record<string, Track>,
+  extraPinnedIds?: Iterable<string>
+): void {
+  try {
+    const pinnedIds = collectPinnedOnlineTrackIds();
+    if (extraPinnedIds) {
+      for (const id of extraPinnedIds) pinnedIds.add(id);
+    }
+    const entries = Object.entries(map);
+    const pinnedEntries = entries.filter(([id]) => pinnedIds.has(id));
+    const unpinnedEntries = entries.filter(([id]) => !pinnedIds.has(id)).slice(-300);
+    const combined = Object.fromEntries([...pinnedEntries, ...unpinnedEntries]);
+    localStorage.setItem(KEY_SAVED_ONLINE_TRACKS, JSON.stringify(combined));
   } catch {
     // Ignore storage quota errors
   }

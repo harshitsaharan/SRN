@@ -156,7 +156,11 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
 
           <button
             onClick={onNext}
-            className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-white/75 transition hover:bg-white/10 hover:text-white active:scale-90 ${compact ? 'max-lg:hidden' : ''}`}
+            className={`grid h-7 w-7 shrink-0 place-items-center rounded-full transition active:scale-90 ${
+              isLight
+                ? 'text-zinc-700 hover:bg-black/5 hover:text-zinc-900'
+                : 'text-white/75 hover:bg-white/10 hover:text-white'
+            } ${compact ? 'max-lg:hidden' : ''}`}
             aria-label="Next track"
           >
             <FastForward className="h-3.5 w-3.5 fill-current" />
@@ -164,16 +168,26 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
 
           <button
             onClick={() => onToggleLike(track.id)}
-            className={`grid h-8 w-8 shrink-0 place-items-center rounded-full transition hover:bg-white/10 active:scale-90 ${compact ? 'max-lg:hidden' : ''}`}
+            className={`grid h-8 w-8 shrink-0 place-items-center rounded-full transition active:scale-90 ${
+              isLight ? 'hover:bg-black/5' : 'hover:bg-white/10'
+            } ${compact ? 'max-lg:hidden' : ''}`}
             aria-label={isLiked ? `Unlike ${track.title}` : `Like ${track.title}`}
             aria-pressed={isLiked}
           >
-            <Heart className={`h-4 w-4 ${isLiked ? 'fill-rose-500 text-rose-500' : 'text-white/85'}`} />
+            <Heart
+              className={`h-4 w-4 ${
+                isLiked ? 'fill-rose-500 text-rose-500' : isLight ? 'text-zinc-700' : 'text-white/85'
+              }`}
+            />
           </button>
         </div>
 
         {/* Subtle bottom micro-progress line */}
-        <div className="absolute bottom-0 inset-x-5 h-[2px] bg-white/10 rounded-full overflow-hidden">
+        <div
+          className={`absolute bottom-0 inset-x-5 h-[2px] rounded-full overflow-hidden ${
+            isLight ? 'bg-black/10' : 'bg-white/10'
+          }`}
+        >
           <div
             className="h-full transition-[width] duration-300 ease-linear"
             style={{ width: `${progressPct}%`, background: 'var(--ink-primary)' }}

@@ -173,6 +173,16 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
       setOnlineError('');
       setOnlineErrorAction(null);
       setAlbumSearchError('');
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setOnlineResults([]);
+        setOnlineArtists([]);
+        setOfficialAlbums([]);
+        setOnlineHasMore(false);
+        setOnlineError('You are offline. Connect to the internet and try again.');
+        setOnlineErrorAction('search');
+        setIsSearchingOnline(false);
+        return;
+      }
       const [tracksResult, albumsResult] = await Promise.allSettled([
         searchOnlineCatalogPage(query.trim(), 1, controller.signal),
         searchOfficialAlbums(query.trim(), controller.signal),
@@ -185,6 +195,15 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         setOnlineTotal(res.totalAvailable);
         setOnlineNextPage(res.nextPage);
         setOnlineHasMore(res.hasMore);
+        if (
+          res.tracks.length === 0 &&
+          res.artists.length === 0 &&
+          typeof navigator !== 'undefined' &&
+          !navigator.onLine
+        ) {
+          setOnlineError('Online search failed while offline. Check your connection and try again.');
+          setOnlineErrorAction('search');
+        }
       } else {
         setOnlineResults([]);
         setOnlineArtists([]);

@@ -47,6 +47,7 @@ export async function getRecommendedTracks({
   historyTracks = [],
   previousTrack,
   queueMode = 'balanced',
+  signal,
 }: {
   userId: string;
   currentTrackId: string;
@@ -57,14 +58,15 @@ export async function getRecommendedTracks({
   historyTracks?: Track[];
   previousTrack?: Track;
   queueMode?: QueueMode;
+  signal?: AbortSignal;
 }): Promise<Track[]> {
-  if (!userId || limit <= 0) return [];
+  if (!userId || limit <= 0 || signal?.aborted) return [];
   const savedTrack = loadSavedOnlineTracks()[currentTrackId];
   const currentTrack =
     providedTrack?.id === currentTrackId
       ? providedTrack
       : savedTrack ?? (await loadImportedTrackMetadata(currentTrackId));
-  if (!currentTrack) return [];
+  if (!currentTrack || signal?.aborted) return [];
 
   const excluded = new Set([currentTrackId, ...excludeTrackIds]);
   const since = Date.now() - 7 * 86400000;
@@ -74,9 +76,11 @@ export async function getRecommendedTracks({
       currentTrack,
       excluded,
       new Set(excludeTrackTitles.map((title) => title.toLocaleLowerCase())),
-      Math.max(limit * 3, 24)
+      Math.max(limit * 3, 24),
+      signal
     ),
   ]);
+  if (signal?.aborted) return [];
   const recentEvents = events.filter((event) => event.created_at >= since);
   const now = Date.now();
   // If the playing song has no usable genre of its own, rank with the genre the catalog lookup found.

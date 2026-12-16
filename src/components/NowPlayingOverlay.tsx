@@ -774,7 +774,9 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 <Sparkles className="w-4 h-4 text-[var(--ink-primary)]" />
                 <span>Automix: {settings.automixEnabled ? `${settings.automixDuration}s` : 'Off'}</span>
               </button>
-              {(onSaveOffline || onRemoveOffline) && (track.audioUrl || track.ytVideoId || track.isBuiltIn) && (
+              {(onSaveOffline || onRemoveOffline) &&
+                !track.id.startsWith('local-') &&
+                (track.audioUrl || track.ytVideoId || track.isBuiltIn || track.cachedOffline) && (
                 <button
                   onClick={() => {
                     setMoreMenuOpen(false);

@@ -412,13 +412,14 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         .find((t): t is Track => Boolean(t && (t.ytVideoId || t.audioUrl?.startsWith('http')))),
     [recentIds, tracksById]
   );
+  const isOnline = useOnlineStatus();
   const because = useBecauseYouPlayed({
     seed: becauseSeed,
     userId,
     excludeIds: recentIds.slice(0, 40),
     historyTracks: Object.values(tracksById),
     queueMode: settings.queueMode,
-    enabled: typeof navigator === 'undefined' || navigator.onLine,
+    enabled: isOnline,
   });
 
   const radioMode = mode === 'radio';
@@ -441,7 +442,6 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
     if (onShuffleOnlineTracks) onShuffleOnlineTracks(list);
     else onPlayTrack(list[0].id);
   };
-  const isOnline = useOnlineStatus();
   const freshArtists = useMemo(
     () => [...followedArtists.map((fa) => fa.name), ...favoriteArtists].filter((n, i, a) => a.indexOf(n) === i),
     [followedArtists, favoriteArtists]

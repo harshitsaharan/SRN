@@ -1042,3 +1042,148 @@ test('scenes: punjabi seed rejects bollywood/pop, pop seed accepts edm, bridge a
   assert.equal(scenesCompatible('punjabi', sceneOfArtist('Diljit Dosanjh')), true);
   assert.equal(scenesCompatible('bollywood', sceneOfArtist('Unknown Singer')), true);
 });
+
+test('queueState helpers keep currentIndex aligned across reorder, remove, play-next, clear, and persistence slicing', async () => {
+  const {
+    reorderQueueState,
+    removeQueueIndexState,
+    playNextInQueueState,
+    clearUpcomingState,
+    removeTrackIdFromQueueState,
+    removeTrackIdsFromQueueState,
+    selectPersistedQueueIds,
+  } = await import('./queueState.ts');
+
+  // Reorder moving active item and moving around active item
+  assert.deepEqual(reorderQueueState(['a', 'b', 'c', 'd'], 1, 1, 3), {
+    queueIds: ['a', 'c', 'd', 'b'],
+    currentIndex: 3,
+  });
+  assert.deepEqual(reorderQueueState(['a', 'b', 'c', 'd'], 1, 3, 0), {
+    queueIds: ['d', 'a', 'b', 'c'],
+    currentIndex: 2,
+  });
+  assert.deepEqual(reorderQueueState(['a', 'b', 'c', 'd'], 2, 0, 3), {
+    queueIds: ['b', 'c', 'd', 'a'],
+    currentIndex: 1,
+  });
+
+  // Remove item before active, ignores removing active index directly, and removes after active
+  assert.deepEqual(removeQueueIndexState(['a', 'b', 'c'], 2, 0), {
+    queueIds: ['b', 'c'],
+    currentIndex: 1,
+  });
+  assert.deepEqual(removeQueueIndexState(['a', 'b'], 1, 1), {
+    queueIds: ['a', 'b'],
+    currentIndex: 1,
+  });
+  assert.deepEqual(removeQueueIndexState(['a', 'b', 'c'], 0, 2), {
+    queueIds: ['a', 'b'],
+    currentIndex: 0,
+  });
+
+  // Play Next relocates upcoming occurrence after current and preserves played history
+  assert.deepEqual(playNextInQueueState(['a', 'b', 'c', 'd'], 1, 'd'), {
+    queueIds: ['a', 'b', 'd', 'c'],
+    currentIndex: 1,
+  });
+  assert.deepEqual(playNextInQueueState(['a', 'b', 'c', 'd'], 2, 'a'), {
+    queueIds: ['a', 'b', 'c', 'a', 'd'],
+    currentIndex: 2,
+  });
+
+  // Clear upcoming keeps played history + current track
+  assert.deepEqual(clearUpcomingState(['a', 'b', 'c', 'd'], 1), {
+    queueIds: ['a', 'b'],
+    currentIndex: 1,
+  });
+
+  // Removing tracks (banned / deleted / offline removal) adjusts index and flags current track
+  assert.deepEqual(removeTrackIdFromQueueState(['a', 'b', 'c', 'b'], 2, 'b'), {
+    queueIds: ['a', 'c'],
+    currentIndex: 1,
+    wasCurrent: false,
+  });
+  assert.deepEqual(removeTrackIdFromQueueState(['a'], 0, 'a'), {
+    queueIds: [],
+    currentIndex: -1,
+    wasCurrent: true,
+  });
+  assert.deepEqual(removeTrackIdsFromQueueState(['a', 'b', 'c', 'd'], 1, new Set(['a', 'b'])), {
+    queueIds: ['c', 'd'],
+    currentIndex: 0,
+    wasCurrent: true,
+  });
+
+  // Persistence window keeps current track & upcoming context even when queue exceeds 80 items
+  const bigQueue = Array.from({ length: 120 }, (_, i) => `t-${i}`);
+  const persisted = selectPersistedQueueIds(bigQueue, 95, 80);
+  assert.equal(persisted.length, 80);
+  assert.ok(persisted.includes('t-95'));
+  assert.equal(persisted[0], 't-40');
+  assert.equal(persisted[persisted.length - 1], 't-119');
+});
+
+test('saveSavedOnlineTracks preserves playlist, favorite, recent, and active queue pinned tracks above 300-track cap', async () => {
+  const originalStorage = (globalThis as { localStorage?: Storage }).localStorage;
+  const store = new Map<string, string>();
+  const mockStorage: Storage = {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(key: string) {
+      return store.has(key) ? store.get(key)! : null;
+    },
+    key(index: number) {
+      return Array.from(store.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      store.delete(key);
+    },
+    setItem(key: string, value: string) {
+      store.set(key, String(value));
+    },
+  };
+  (globalThis as { localStorage?: Storage }).localStorage = mockStorage;
+
+  try {
+    const { saveSavedOnlineTracks, loadSavedOnlineTracks } = await import('../storage/localSettings.ts');
+    mockStorage.setItem('srn_favorites_v1', JSON.stringify(['t-fav']));
+    mockStorage.setItem('srn_recent_v1', JSON.stringify(['t-recent']));
+    mockStorage.setItem(
+      'srn_playlists_v1',
+      JSON.stringify([{ id: 'pl-1', name: 'My Mix', trackIds: ['t-playlist'] }])
+    );
+
+    const map: Record<string, Track> = {
+      't-fav': track('t-fav', 'Fav Artist', { ytVideoId: 'fav', sourceTier: 'ytmusic' }),
+      't-recent': track('t-recent', 'Recent Artist', { ytVideoId: 'recent', sourceTier: 'ytmusic' }),
+      't-playlist': track('t-playlist', 'Playlist Artist', { ytVideoId: 'playlist', sourceTier: 'ytmusic' }),
+      't-extra': track('t-extra', 'Extra Artist', { ytVideoId: 'extra', sourceTier: 'ytmusic' }),
+    };
+    for (let i = 0; i < 350; i++) {
+      const id = `t-filler-${i}`;
+      map[id] = track(id, `Artist ${i}`, { ytVideoId: id, sourceTier: 'ytmusic' });
+    }
+
+    saveSavedOnlineTracks(map, ['t-extra']);
+    const reloaded = loadSavedOnlineTracks();
+    assert.ok(reloaded['t-fav'], 'favorite track metadata must be preserved');
+    assert.ok(reloaded['t-recent'], 'recent track metadata must be preserved');
+    assert.ok(reloaded['t-playlist'], 'playlist track metadata must be preserved');
+    assert.ok(reloaded['t-extra'], 'extra pinned queue track metadata must be preserved');
+    // 4 pinned + 300 unpinned tail entries = 304
+    assert.equal(Object.keys(reloaded).length, 304);
+    assert.ok(reloaded['t-filler-349'], 'newest unpinned tracks remain');
+    assert.equal(reloaded['t-filler-0'], undefined, 'oldest unpinned filler tracks are evicted first');
+  } finally {
+    if (originalStorage === undefined) {
+      delete (globalThis as { localStorage?: Storage }).localStorage;
+    } else {
+      (globalThis as { localStorage?: Storage }).localStorage = originalStorage;
+    }
+  }
+});

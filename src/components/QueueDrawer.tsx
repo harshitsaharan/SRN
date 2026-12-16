@@ -69,7 +69,15 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
   const [playlistName, setPlaylistName] = useState('My Queue');
 
   const currentTrack = currentIndex >= 0 ? tracksById[queueIds[currentIndex]] : undefined;
-  const upcomingCount = Math.max(0, queueIds.length - currentIndex - 1);
+  const upcomingItems = queueIds
+    .slice(currentIndex + 1)
+    .map((id, relIdx) => ({
+      id,
+      absIdx: currentIndex + 1 + relIdx,
+      track: tracksById[id],
+    }))
+    .filter((entry): entry is { id: string; absIdx: number; track: Track } => Boolean(entry.track));
+  const upcomingCount = upcomingItems.length;
 
   return (
     <div className="flex flex-col h-full w-full min-w-0 overflow-hidden">
@@ -100,7 +108,11 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
               onClick={onToggleAutoplaySimilar}
               className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border transition ${
                 autoplaySimilar
-                  ? 'bg-sky-500/20 text-sky-300 border-sky-500/35 hover:bg-sky-500/30'
+                  ? isLight
+                    ? 'bg-sky-500/15 text-sky-700 border-sky-500/35 hover:bg-sky-500/25'
+                    : 'bg-sky-500/20 text-sky-300 border-sky-500/35 hover:bg-sky-500/30'
+                  : isLight
+                  ? 'bg-black/5 text-zinc-600 border-black/15 hover:bg-black/10'
                   : 'bg-white/5 text-white/50 border-white/15 hover:bg-white/10'
               }`}
               title={
@@ -266,10 +278,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
             </div>
           ) : (
             <div className="space-y-1.5">
-              {queueIds.slice(currentIndex + 1).map((id, relIdx) => {
-                const absIdx = currentIndex + 1 + relIdx;
-                const track = tracksById[id];
-                if (!track) return null;
+              {upcomingItems.map(({ id, absIdx, track }) => {
                 const isDragOver = dragOverIdx === absIdx && dragIdx !== absIdx;
 
                 return (

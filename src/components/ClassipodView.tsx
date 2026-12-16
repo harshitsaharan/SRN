@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BatteryCharging, FastForward, Pause, Play, Radio, Rewind, Volume2 } from 'lucide-react';
 import { dspPipeline } from '../audio/dspPipeline';
 import { AppSettings, Playlist, Track } from '../types/music';
@@ -285,10 +285,19 @@ export const ClassipodView: React.FC<ClassipodViewProps> = ({
     dragStateRef.current.active = false;
   };
 
-  const handleMouseWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    stepWheel(e.deltaY > 0 ? 1 : -1);
-  };
+  const stepWheelRef = useRef<(delta: 1 | -1) => void>(() => {});
+  stepWheelRef.current = stepWheel;
+
+  useEffect(() => {
+    const el = wheelRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      stepWheelRef.current(e.deltaY > 0 ? 1 : -1);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
 
   const shellClasses: Record<PodShellStyle, string> = {
     silver: 'bg-gradient-to-b from-zinc-200 via-zinc-300 to-zinc-400 text-zinc-900 border-zinc-400',
@@ -521,7 +530,6 @@ export const ClassipodView: React.FC<ClassipodViewProps> = ({
             onPointerMove={handleWheelPointerMove}
             onPointerUp={handleWheelPointerUp}
             onPointerCancel={handleWheelPointerUp}
-            onWheel={handleMouseWheel}
             className={`relative w-56 h-56 rounded-full border-2 shadow-inner flex items-center justify-center touch-none cursor-grab active:cursor-grabbing ${wheelClasses[shellStyle]}`}
             aria-label="Classipod Click Wheel — drag in a circle or scroll to navigate"
           >

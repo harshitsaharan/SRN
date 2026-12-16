@@ -44,6 +44,7 @@ interface LibraryViewProps {
   onToggleFollowArtist?: (artist: { id?: string; name: string; imageUrl?: string; token?: string }) => void;
   onPlayFollowedArtist?: (artistName: string) => void;
   onDeleteImportedTrack: (trackId: string) => void;
+  onRemoveOffline?: (trackId: string) => void;
   onCreatePlaylist: (name: string) => void;
   onRenamePlaylist: (id: string, name: string) => void;
   onDeletePlaylist: (id: string) => void;
@@ -76,6 +77,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   onToggleFollowArtist,
   onPlayFollowedArtist,
   onDeleteImportedTrack,
+  onRemoveOffline,
   onCreatePlaylist,
   onRenamePlaylist,
   onDeletePlaylist,
@@ -357,9 +359,15 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                   ) : (
                     track.cachedOffline && (
                       <button
-                        onClick={() => onDeleteImportedTrack(track.id)}
+                        onClick={() => {
+                          if (!track.id.startsWith('local-') && onRemoveOffline) {
+                            onRemoveOffline(track.id);
+                          } else {
+                            onDeleteImportedTrack(track.id);
+                          }
+                        }}
                         className="p-1.5 rounded-lg hover:bg-red-500/20 hover:text-red-400"
-                        title="Delete imported file"
+                        title={track.id.startsWith('local-') ? 'Delete imported file' : 'Remove offline copy'}
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
