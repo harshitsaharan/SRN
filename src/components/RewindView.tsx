@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Clock, Flame, Play, Shuffle, Sparkles } from 'lucide-react';
 import type { PlaybackEvent, Track } from '../types/music';
 import { loadPlaybackEvents } from '../storage/indexedDb';
-import { buildRewind, formatHour, formatMinutes, rewindTitle, type RewindPeriod } from '../services/rewindStats';
+import { loadFlowStats } from '../storage/localSettings';
+import { backfillFromFlowStats, buildRewind, formatHour, formatMinutes, rewindTitle, type RewindPeriod } from '../services/rewindStats';
 
 interface RewindViewProps {
   userId: string;
@@ -37,10 +38,10 @@ export const RewindView: React.FC<RewindViewProps> = ({
     let cancelled = false;
     loadPlaybackEvents(userId, 0)
       .then((list) => {
-        if (!cancelled) setEvents(list);
+        if (!cancelled) setEvents(backfillFromFlowStats(list, loadFlowStats(), userId));
       })
       .catch(() => {
-        if (!cancelled) setEvents([]);
+        if (!cancelled) setEvents(backfillFromFlowStats([], loadFlowStats(), userId));
       });
     return () => {
       cancelled = true;

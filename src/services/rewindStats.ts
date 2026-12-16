@@ -165,3 +165,33 @@ export function rewindTitle(period: RewindPeriod, now: number = Date.now()): str
   if (period === 'year') return String(d.getFullYear());
   return d.toLocaleString('en-US', { month: 'long', year: 'numeric' });
 }
+
+/**
+ * Older installs (or plays made before event logging) only have per-track
+ * counters in flow stats. Turn the missing plays into synthetic events dated
+ * at the track's last play so Rewind is not empty for existing listeners.
+ */
+export function backfillFromFlowStats(
+  events: PlaybackEvent[],
+  stats: Record<string, { plays?: number; lastPlayedAt?: number } | undefined>,
+  userId: string,
+  now: number = Date.now()
+): PlaybackEvent[] {
+  const logged = new Map<string, number>();
+  for (const e of events) {
+    if (e.event_type === 'play_start') logged.set(e.track_id, (logged.get(e.track_id) ?? 0) + 1);
+  }
+  const extra: PlaybackEvent[] = [];
+  for (const [trackId, s] of Object.entries(stats)) {
+    const plays = s?.plays ?? 0;
+    const at = s?.lastPlayedAt ?? 0;
+    const missing = plays - (logged.get(trackId) ?? 0);
+    if (missing <= 0 || !at || at > now) continue;
+    for (let i = 0; i < Math.min(missing, 50); i++) {
+      const created_at = at - i;
+      extra.push({ id: `bf-${trackId}-${i}`, user_id: userId, track_id: trackId, event_type: 'play_start', created_at });
+      extra.push({ id: `bf-${trackId}-${i}-c`, user_id: userId, track_id: trackId, event_type: 'play_completed', created_at });
+    }
+  }
+  return extra.length ? [...events, ...extra] : events;
+}
