@@ -1,4 +1,4 @@
-import { scenePeers } from './sceneArtists.ts';
+import { scenePeers, seedScene } from './sceneArtists.ts';
 import { dedupeArtistAliases } from './artistAliases';
 import { wideYoutubeThumb } from './artwork';
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
@@ -2370,12 +2370,15 @@ function isCredibleSeedMatch(cand: Track, seedTitleKey: string, seedArtistKey: s
   if (!candTitle || !seedTitleKey) return false;
   const titleMatch =
     candTitle === seedTitleKey ||
-    (candTitle.length >= 4 && seedTitleKey.includes(candTitle)) ||
-    (seedTitleKey.length >= 4 && candTitle.includes(seedTitleKey));
+    (candTitle.length >= 6 && seedTitleKey.includes(candTitle)) ||
+    (seedTitleKey.length >= 6 && candTitle.includes(seedTitleKey));
   if (!titleMatch) return false;
   if (!seedArtistKey || seedArtistKey === 'artist' || seedArtistKey === 'local library') return true;
   const candArtist = normalizeTitleKey(cand.artist);
-  return candArtist.includes(seedArtistKey) || seedArtistKey.includes(candArtist);
+  if (candArtist === seedArtistKey) return true;
+  const seedWords = seedArtistKey.split(/\s+/).filter((w) => w.length >= 2);
+  const candWords = new Set(candArtist.split(/\s+/).filter(Boolean));
+  return seedWords.length > 0 && seedWords.every((w) => candWords.has(w));
 }
 
 /**
@@ -2620,9 +2623,20 @@ export async function fetchSmartShuffleRecommendations(
   const artistCredits = splitArtistCredits(seedTrack.artist);
   const primaryArtist = artistCredits[0] || seedTrack.artist.trim();
   const featuredArtists = artistCredits.slice(1);
-  const seedTitleLower = seedTrack.title.toLowerCase();
   const initialLanguage = inferTrackLanguageHint(seedTrack);
   const moodHints = detectRadioMoods(seedTrack);
+
+  const seedSceneHint = seedScene(primaryArtist, seedTrack.title);
+  const skipRegionalSaavnForSeed = new Set([
+    'modern-rap',
+    'classic-rap',
+    'global-pop',
+    'rnb',
+    'edm',
+    'rock',
+    'kpop',
+    'latin',
+  ]).has(seedSceneHint);
 
   const hasValidArtist = Boolean(primaryArtist && primaryArtist.toLowerCase() !== 'local library');
   const cleanTitleQuery = stripTrackVariantKey(seedTrack.title);
@@ -2649,8 +2663,8 @@ export async function fetchSmartShuffleRecommendations(
   );
 
   const [artistCtxInitial, exactSeedSearch, appleArtistRes, radioTracks] = await Promise.all([
-    hasValidArtist ? fetchArtistRadioContext(primaryArtist, signal) : Promise.resolve(null),
-    !initialLanguage && seedTrack.title
+    hasValidArtist && !skipRegionalSaavnForSeed ? fetchArtistRadioContext(primaryArtist, signal) : Promise.resolve(null),
+    !initialLanguage && !skipRegionalSaavnForSeed && seedTrack.title
       ? fetchSaavnSongsPage(
           `${cleanTitleQuery || seedTrack.title} ${
             /\b(karaoke|dj|remix|zzang)\b/i.test(primaryArtist) ? '' : primaryArtist
@@ -2764,8 +2778,8 @@ export async function fetchSmartShuffleRecommendations(
     sceneQueries.push(`${coArtist} ${effectiveLanguage}`.trim());
   }
 
-  // Non-rap scenes (Punjabi, Bollywood...) go through JioSaavn: add one real scene peer as a keyword search.
-  if (!seedFamily || (effectiveLanguage && effectiveLanguage !== 'english')) {
+  // Non-rap Indian scenes (Punjabi, Bollywood...) go through JioSaavn: add one real scene peer as a keyword search.
+  if (!skipRegionalSaavnForSeed && (!seedFamily || (effectiveLanguage && effectiveLanguage !== 'english'))) {
     const peer = scenePeers(seedTrack.artist, seedTrack.id || seedTrack.title, 1)[0];
     if (peer) sceneQueries.splice(Math.min(2, sceneQueries.length), 0, `${peer} ${effectiveLanguage}`.trim());
   }
@@ -2776,10 +2790,10 @@ export async function fetchSmartShuffleRecommendations(
         fetchSaavnPlaylistTracks(pl.id, pl.language || effectiveLanguage, signal)
       )
     ),
-    // JioSaavn keyword searches ("<co-artist> hits") return popular songs of any genre with no genre tag.
-    // For an English-language song with a known genre they only add off-genre filler (rap seed -> DJ Snake / Sia), so skip them;
+    // JioSaavn keyword searches ("<co-artist> hits") return Indian-catalog songs with fuzzy matches.
+    // For English / Western scenes or English-language known-genre seeds they add regional filler, so skip them;
     // the genre-aware Apple / YouTube searches below cover those songs.
-    seedFamily && (!effectiveLanguage || effectiveLanguage === 'english')
+    skipRegionalSaavnForSeed || (seedFamily && (!effectiveLanguage || effectiveLanguage === 'english'))
       ? Promise.resolve([] as Track[][])
       : Promise.all(
           sceneQueries.slice(0, 3).map((q) =>
@@ -2857,7 +2871,6 @@ export async function fetchSmartShuffleRecommendations(
     for (const genreAppleQuery of genreAppleQueries) {
       if (genreAppleQuery.toLowerCase() === artistRadioQuery.toLowerCase()) continue;
       peerFetchTasks.push(searchAppleOfficialSongs(genreAppleQuery, 12, signal));
-      peerFetchTasks.push(searchGlobalMusicProviders(genreAppleQuery, 10, signal));
     }
 
     const extraGlobalBatches =
@@ -2919,9 +2932,9 @@ export async function fetchSmartShuffleRecommendations(
       return t;
     });
 
-    // Only query Audius if non-spam pool is still sparse; searchAudiusCatalog itself strips generic beat spam
+    // Only query Audius if non-spam pool is very sparse; searchAudiusCatalog strips generic beat spam
     const cleanNonSpamCount = pool.filter((t) => !isLowQualityVariant(t, seedTrack)).length;
-    if (cleanNonSpamCount < 8 && !signal?.aborted) {
+    if (cleanNonSpamCount < 4 && !signal?.aborted) {
       const audiusQuery = discoveredPeers.size > 0 ? [...discoveredPeers][0] : artistRadioQuery;
       const audius = await searchAudiusCatalog(audiusQuery, 8, signal);
       pool = [...pool, ...audius];

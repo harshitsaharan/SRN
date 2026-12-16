@@ -50,4 +50,19 @@ export function installCoverFallback(): void {
     },
     true
   );
+  window.addEventListener(
+    'load',
+    (event) => {
+      const img = event.target;
+      if (!(img instanceof HTMLImageElement) || img.dataset.coverFallback === '1') return;
+      const src = img.currentSrc || img.src;
+      if (/\/maxresdefault\.jpg/i.test(src) && img.naturalWidth === 120 && img.naturalHeight === 90) {
+        const next = fallbackCoverUrl(src);
+        if (!next) return;
+        img.dataset.coverFallback = '1';
+        img.src = next;
+      }
+    },
+    true
+  );
 }

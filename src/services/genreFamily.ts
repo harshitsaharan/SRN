@@ -40,6 +40,8 @@ const KNOWN_RAP_ARTIST_RX = new RegExp(
       'j\\. ?cole', 'lil wayne', 'young thug', 'gunna', 'lil baby', 'polo g', 'nle choppa', 'pop smoke',
       'roddy ricch', 'migos', 'offset', 'quavo', 'takeoff', 'a\\$ap', 'tyler, the creator', 'mac miller',
       'nba youngboy', 'lil durk', 'king von', 'lil tecca', 'iann dior', 'lil yachty', 'lil skies',
+      'the kid laroi', '24kgoldn', 'post malone', 'yeat', 'ken carson', 'destroy lonely', 'central cee',
+      'rod wave', 'ghostemane', 'night lovell', 'jack harlow', 'kid cudi', 'lil mosey', 'sheck wes', 'bryson tiller',
       'ilovemakonnen', 'horse head', 'bones', 'denzel curry', 'schoolboy q', 'wiz khalifa', 'ty dolla',
       'big sean', 'rick ross', 'dmx', 'ludacris', 'ja rule', 'g-unit', 'lloyd banks', 'young buck',
       'method man', 'wu-tang', 'nas', 'ice-t', 'warren g', 'mobb deep', 'bone thugs', 'outkast',
@@ -54,7 +56,8 @@ const KNOWN_RAP_ARTIST_RX = new RegExp(
 const KNOWN_OTHER_ARTISTS: Array<[GenreFamily, RegExp]> = [
   ['electronic', /\b(?:dj snake|imanbek|kaskade|deadmau5|illenium|odesza|hugel|martin garrix|david guetta|calvin harris|avicii|alan walker|marshmello|skrillex|zedd|kygo|tiesto|tiësto|swedish house mafia|the chainsmokers|diplo|major lazer|armin van buuren|afrojack|steve aoki|deadmau5|illenium|seven lions|odesza|flume)\b/i],
   ['pop', /\b(?:sia|sean paul|sam smith|adele|lewis capaldi|maroon 5|imagine dragons|onerepublic|ed sheeran|taylor swift|dua lipa|ariana grande|billie eilish|olivia rodrigo|justin bieber|harry styles|selena gomez|katy perry|lady gaga|bruno mars|jason derulo|jung ?kook|bts|blackpink|shawn mendes|charlie puth|sabrina carpenter|miley cyrus|rihanna|britney spears|halsey|maroon 5|imagine dragons|onerepublic|sam smith|adele|lizzo|doja cat|tate mcrae|ava max|camila cabello|demi lovato|jonas brothers|one direction|5 seconds of summer|meghan trainor)\b/i],
-  ['rock', /\b(?:m[aå]neskin|tame impala|nirvana|coldplay|radiohead|arctic monkeys|the strokes|foo fighters|green day|red hot chili peppers|u2|queen|the beatles|led zeppelin|pink floyd|ac\/dc|guns n' roses|linkin park|fall out boy|paramore|my chemical romance|blink-182|twenty one pilots|the killers|muse)\b/i],
+  ['rnb', /\b(?:usher|kelly rowland|lloyd|ne-?yo|trey songz|ciara|chris brown|ashanti|keyshia cole|alicia keys|jeremih|kehlani|brent faiyaz|summer walker|jhen[eé] aiko|giveon)\b/i],
+  ['rock', /\b(?:m[aå]neskin|tame impala|nirvana|coldplay|radiohead|arctic monkeys|the strokes|foo fighters|green day|red hot chili peppers|u2|queen|the beatles|led zeppelin|pink floyd|ac\/dc|guns n' roses|linkin park|fall out boy|paramore|my chemical romance|blink-182|twenty one pilots|the killers|muse|firehouse)\b/i],
   ['metal', /\b(?:metallica|slipknot|iron maiden|megadeth|slayer|pantera|black sabbath|judas priest|system of a down|korn|disturbed|avenged sevenfold|bring me the horizon)\b/i],
 ];
 
@@ -100,7 +103,7 @@ export function familyFromGenreText(text: string): GenreFamily | '' {
  * Only the track's own tags and its artist name are used, never anything borrowed from another track.
  */
 export function inferGenreFamilies(
-  track: Pick<Track, 'artist' | 'genre' | 'genres'>
+  track: Pick<Track, 'artist' | 'genre' | 'genres'> & { title?: string }
 ): GenreFamily[] {
   const found: GenreFamily[] = [];
   // The detailed `genres` list is checked before the single `genre` label.
@@ -112,15 +115,12 @@ export function inferGenreFamilies(
     if (family && !found.includes(family)) found.push(family);
   }
   const artist = track.artist ?? '';
-  // Artist names only fill gaps: they never override what the song's own tags say
-  // ("Seven" by Jung Kook ft. Latto is pop, not rap).
-  const tagsAreCatchAll = !found.some((f) => f !== 'alt');
-  if (tagsAreCatchAll) {
-    const rapAt = artist.search(KNOWN_RAP_ARTIST_RX);
+  const matchArtistText = (text: string) => {
+    const rapAt = text.search(KNOWN_RAP_ARTIST_RX);
     let otherAt = -1;
     let otherFamily: GenreFamily | '' = '';
     for (const [family, rx] of KNOWN_OTHER_ARTISTS) {
-      const at = artist.search(rx);
+      const at = text.search(rx);
       if (at >= 0 && (otherAt < 0 || at < otherAt)) {
         otherAt = at;
         otherFamily = family;
@@ -129,13 +129,28 @@ export function inferGenreFamilies(
     // When a credit line mixes both ("Jung Kook, Latto"), the lead artist decides.
     if (rapAt >= 0 && (otherAt < 0 || rapAt < otherAt)) found.unshift('hiphop');
     else if (otherFamily && found.length === 0) found.push(otherFamily);
+  };
+  // Artist names only fill gaps: they never override what the song's own tags say
+  // ("Seven" by Jung Kook ft. Latto is pop, not rap).
+  const tagsAreCatchAll = !found.some((f) => f !== 'alt');
+  if (tagsAreCatchAll) {
+    matchArtistText(artist);
+    if (found.length === 0 && track.title) {
+      const idx = track.title.search(/\s+[-–—|]\s+/);
+      if (idx > 1) {
+        const prefix = track.title.slice(0, idx).trim();
+        if (prefix && prefix.length <= 48 && !/[()[\]]/.test(prefix)) {
+          matchArtistText(prefix);
+        }
+      }
+    }
   }
   return found;
 }
 
 /** Main genre family of a track, or '' when there is no real evidence. */
 export function inferGenreFamily(
-  track: Pick<Track, 'artist' | 'genre' | 'genres'>
+  track: Pick<Track, 'artist' | 'genre' | 'genres'> & { title?: string }
 ): GenreFamily | '' {
   return inferGenreFamilies(track)[0] ?? '';
 }
@@ -144,8 +159,8 @@ export type GenreRelation = 'same' | 'near' | 'conflict' | 'unknown';
 
 /** How a candidate's genre relates to the playing song's genre. */
 export function compareGenres(
-  seed: Pick<Track, 'artist' | 'genre' | 'genres'>,
-  candidate: Pick<Track, 'artist' | 'genre' | 'genres'>
+  seed: Pick<Track, 'artist' | 'genre' | 'genres'> & { title?: string },
+  candidate: Pick<Track, 'artist' | 'genre' | 'genres'> & { title?: string }
 ): GenreRelation {
   const seedFamilies = inferGenreFamilies(seed);
   const candFamilies = inferGenreFamilies(candidate);

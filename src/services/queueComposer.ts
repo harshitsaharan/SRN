@@ -1,5 +1,5 @@
 import type { QueueMode, Track } from '../types/music';
-import { compareGenres, type GenreRelation } from './genreFamily.ts';
+import { compareGenres, inferGenreFamily, type GenreRelation } from './genreFamily.ts';
 import { sceneOfArtist, scenesCompatible, seedScene } from './sceneArtists.ts';
 
 export interface QueueCandidateInput {
@@ -46,10 +46,10 @@ const KNOWN_LANGUAGES = [
 ] as const;
 
 const NOISE_BRACKET_RX =
-  /[\(\[\{]\s*(?:official(?:\s+(?:audio|video|music\s*video|lyric\s*video|visualizer))?|audio|video|lyrics?(?:\s+video)?|visualizer|remaster(?:ed)?(?:\s+\d{4})?|hd|hq|4k|explicit|clean|single(?:\s+version)?|album(?:\s+version)?|radio\s+edit|bonus\s+track|deluxe(?:\s+edition)?|feat\.?[^)\]}]*|ft\.?[^)\]}]*|with\s+[^)\]}]*|prod\.?[^)\]}]*|live[^)\]}]*|acoustic|unplugged)\s*[\)\]\}]/gi;
+  /[\(\[\{]\s*(?:official(?:\s+(?:audio|video|music\s*video|lyric\s*video|visualizer))?|audio|video|lyrics?(?:\s+video)?|visualizer|remaster(?:ed)?(?:\s+\d{4})?|hd|hq|4k|explicit|clean|single(?:\s+version)?|album(?:\s+version)?|radio\s+edit|bonus\s+track|deluxe(?:\s+edition)?|feat\.?[^)\]}]*|ft\.?[^)\]}]*|with\s+[^)\]}]*|prod\.?[^)\]}]*|dir(?:ected)?\.?\s*by[^)\]}]*|music\s*video|live[^)\]}]*|acoustic|unplugged)\s*[\)\]\}]/gi;
 
 const TRAILING_NOISE_RX =
-  /\s*(?:\||•|—|–|-)\s*(?:official(?:\s+(?:audio|video|music\s*video|lyric\s*video|visualizer))?|lyrics?(?:\s+video)?|audio|visualizer|hd|hq|4k|remaster(?:ed)?(?:\s+\d{4})?|full\s+song).*$/i;
+  /\s*(?:\||•|—|–|-)\s*(?:official(?:\s+(?:audio|video|music\s*video|lyric\s*video|visualizer))?|lyrics?(?:\s+video)?|audio|visualizer|hd|hq|4k|remaster(?:ed)?(?:\s+\d{4})?|dir(?:ected)?\.?\s*by.*|music\s*video|full\s+song).*$/i;
 
 const COMPILATION_ALWAYS_BLOCK_RX =
   /\b(?:top\s*\d+|best\s+of|(?:all|full)\s+songs?|full\s+album|jukebox|compilation|non[\s-]?stop|megamix|playlist|greatest\s+hits\s+mix|songs?\s*(?:collection|hits)|reactions?|reacting\s+to|review|breakdown|interview|podcast|karaoke|ringtone|sound-?alike|cover\s+version|tribute|8-?bit|chiptune|emulation|bootleg|fan[\s-]?made)\b|\b\d+\s*(?:hr|hrs|hours?)\b|\b(?:30|45|60|90|120)\s*(?:min|mins|minutes?)\b|\blive\s+(?:at|from|in|on|concert|performance|session|tour|unplugged)\b|\(live\)|\[live\]/i;
@@ -114,8 +114,38 @@ export function canonicalChannelKey(track: Pick<Track, 'id' | 'artist' | 'artist
   return fullNorm || normalizeCanonicalArtist(track.artist) || norm(track.artistId) || `track:${track.id}`;
 }
 
-export function primaryArtistKey(track: Pick<Track, 'id' | 'artist' | 'artistId'>): string {
-  return normalizeCanonicalArtist(track.artist) || norm(track.artistId) || `track:${track.id}`;
+const SUBTITLE_SUFFIX_RX =
+  /^(?:extended|remix|acoustic|unplugged|instrumental|radio\s*edit|club\s*mix|clean|explicit|slowed|reverb|live|intro|outro|skit|version|remaster(?:ed)?|part\s*\d+|pt\.?\s*\d+|\d{4})/i;
+
+function splitTitlePerformer(title?: string): { performer: string; song: string } | null {
+  if (!title) return null;
+  const idx = title.search(/\s+[-–—|]\s+/);
+  if (idx <= 1) return null;
+  const left = title.slice(0, idx).trim();
+  const right = title.slice(idx).replace(/^\s+[-–—|]\s+/, '').trim();
+  if (!left || !right || left.length > 48 || /[()[\]]/.test(left)) return null;
+  if (SUBTITLE_SUFFIX_RX.test(right)) return null;
+  return { performer: left, song: right };
+}
+
+export function primaryArtistKey(track: Pick<Track, 'id' | 'artist' | 'artistId'> & { title?: string }): string {
+  const fromArtist = normalizeCanonicalArtist(track.artist);
+  const split = splitTitlePerformer(track.title);
+  if (split) {
+    const perfNorm = normalizeCanonicalArtist(split.performer);
+    // When uploader channel differs from the performer prefix in "<Performer> - <Song>"
+    // (e.g. "Lyrical Lemonade" uploading "The Kid LAROI - DIVA"), credit the real performer.
+    if (
+      perfNorm &&
+      perfNorm.length >= 2 &&
+      (!fromArtist || (perfNorm !== fromArtist && !fromArtist.includes(perfNorm)))
+    ) {
+      if (sceneOfArtist(split.performer) || inferGenreFamily({ artist: split.performer, genre: '', genres: [] })) {
+        return perfNorm;
+      }
+    }
+  }
+  return fromArtist || norm(track.artistId) || `track:${track.id}`;
 }
 
 function allArtistCreditKeys(artist?: string): Set<string> {
@@ -149,6 +179,14 @@ export function canonicalTrackTitle(title: string, artist?: string): string {
     .replace(/[^a-z0-9\u0900-\u097f\u0a00-\u0a7f\uac00-\ud7af\u3040-\u30ff\u0600-\u06ff]+/g, ' ')
     .trim()
     .replace(/\s+/g, ' ');
+}
+
+function canonicalBareSongTitle(title: string, artist?: string): string {
+  const split = splitTitlePerformer(title);
+  if (split) {
+    return canonicalTrackTitle(split.song, split.performer);
+  }
+  return canonicalTrackTitle(title, artist);
 }
 
 export function isInstrumentalOrLofiSeed(
@@ -226,20 +264,39 @@ export function dedupeCanonicalTracks(
   const seenIds = new Set<string>(options.excludeTrackIds ?? []);
   const seenVideoIds = new Set<string>();
   const seenPairs = new Set<string>();
+  const seenDistinctiveTitles = new Map<string, number[]>();
   const seenChannelStems = new Set<string>();
   const seenCoreDurations = new Map<string, number[]>();
   const excludedTitleKeys = new Set<string>();
+  const excludedDistinctiveBareTitles = new Set<string>();
+
+  const isDistinctiveTitle = (key: string): boolean => {
+    const words = key.split(/\s+/).filter(Boolean);
+    return words.length >= 3 || key.length >= 14;
+  };
 
   if (options.seedTrack) {
     seenIds.add(options.seedTrack.id);
     if (options.seedTrack.ytVideoId) seenVideoIds.add(options.seedTrack.ytVideoId);
     const seedTitleKey = canonicalTrackTitle(options.seedTrack.title, options.seedTrack.artist);
     if (seedTitleKey) excludedTitleKeys.add(seedTitleKey);
+    const seedBare = canonicalBareSongTitle(options.seedTrack.title, options.seedTrack.artist);
+    if (seedBare) {
+      excludedTitleKeys.add(seedBare);
+      if (isDistinctiveTitle(seedBare) || seedBare.length >= 5) {
+        excludedDistinctiveBareTitles.add(seedBare);
+      }
+    }
   }
 
   for (const rawTitle of options.excludeTrackTitles ?? []) {
     const canon = canonicalTrackTitle(rawTitle);
     if (canon) excludedTitleKeys.add(canon);
+    const bare = canonicalBareSongTitle(rawTitle);
+    if (bare) {
+      excludedTitleKeys.add(bare);
+      if (isDistinctiveTitle(bare)) excludedDistinctiveBareTitles.add(bare);
+    }
     const rawClean = norm(rawTitle);
     if (rawClean) excludedTitleKeys.add(rawClean);
   }
@@ -252,31 +309,45 @@ export function dedupeCanonicalTracks(
     const artistKey = primaryArtistKey(track);
     const channelKey = canonicalChannelKey(track);
     const titleKey = canonicalTrackTitle(track.title, track.artist);
+    const bareTitleKey = canonicalBareSongTitle(track.title, track.artist);
     const rawTitleNorm = norm(track.title);
 
     if (
       (titleKey && excludedTitleKeys.has(titleKey)) ||
+      (bareTitleKey && excludedTitleKeys.has(bareTitleKey)) ||
+      (bareTitleKey && excludedDistinctiveBareTitles.has(bareTitleKey)) ||
       (rawTitleNorm && excludedTitleKeys.has(rawTitleNorm))
     ) {
       continue;
     }
 
-    const pairKey = titleKey ? `${titleKey}::${artistKey}` : '';
+    const pairTitle = bareTitleKey || titleKey;
+    const pairKey = pairTitle ? `${pairTitle}::${artistKey}` : '';
     if (pairKey && seenPairs.has(pairKey)) continue;
+
+    // Distinctive multi-word song titles (>= 3 words or >= 14 chars) with similar length across
+    // different uploaders (fan channels / cover channels like "ignitor" or "ITSOKTOKILL") collide too.
+    if (bareTitleKey && isDistinctiveTitle(bareTitleKey) && Number.isFinite(track.duration) && track.duration > 0) {
+      const seenDurs = seenDistinctiveTitles.get(bareTitleKey);
+      if (seenDurs?.some((d) => Math.abs(d - track.duration) <= 25)) continue;
+    }
 
     // Same artist, same title before any bracket/dash, nearly the same length: the same song uploaded twice
     // under different bracket text ("(from the movie)", "(feat. X)").
-    const coreTitle = norm(track.title.split(/[(\[\-–—]/)[0]).replace(/[^a-z0-9\u0900-\u097f\u0a00-\u0a7f\uac00-\ud7af\u3040-\u30ff\u0600-\u06ff]+/g, ' ').trim();
+    const splitPerf = splitTitlePerformer(track.title);
+    const songPartForCore = splitPerf ? splitPerf.song : track.title;
+    const coreTitle = norm(songPartForCore.split(/[(\[\-–—]/)[0]).replace(/[^a-z0-9\u0900-\u097f\u0a00-\u0a7f\uac00-\ud7af\u3040-\u30ff\u0600-\u06ff]+/g, ' ').trim();
     const coreKey = coreTitle.length >= 3 ? `${artistKey}::${coreTitle}` : '';
     if (coreKey && Number.isFinite(track.duration) && track.duration > 0) {
       const seen = seenCoreDurations.get(coreKey);
       if (seen?.some((d) => Math.abs(d - track.duration) <= 15)) continue;
     }
 
-    if (options.suppressChannelStemSpam !== false && titleKey) {
-      const deNumberedStem = titleKey.replace(/\b(?:pt|part|vol|v)?\s*\d+\b/g, '').trim();
-      const firstWord = titleKey.split(' ')[0] || '';
-      const words = titleKey.split(' ').filter(Boolean);
+    if (options.suppressChannelStemSpam !== false && (bareTitleKey || titleKey)) {
+      const stemBase = bareTitleKey || titleKey;
+      const deNumberedStem = stemBase.replace(/\b(?:pt|part|vol|v)?\s*\d+\b/g, '').trim();
+      const firstWord = stemBase.split(' ')[0] || '';
+      const words = stemBase.split(' ').filter(Boolean);
       const stemKey = deNumberedStem ? `${channelKey}::stem::${deNumberedStem}` : '';
       const shortPrefixKey =
         words.length <= 2 && firstWord.length >= 4 && firstWord.length <= 8
@@ -292,6 +363,9 @@ export function dedupeCanonicalTracks(
     seenIds.add(track.id);
     if (track.ytVideoId) seenVideoIds.add(track.ytVideoId);
     if (pairKey) seenPairs.add(pairKey);
+    if (bareTitleKey && isDistinctiveTitle(bareTitleKey) && Number.isFinite(track.duration) && track.duration > 0) {
+      seenDistinctiveTitles.set(bareTitleKey, [...(seenDistinctiveTitles.get(bareTitleKey) ?? []), track.duration]);
+    }
     if (coreKey && Number.isFinite(track.duration) && track.duration > 0) {
       seenCoreDurations.set(coreKey, [...(seenCoreDurations.get(coreKey) ?? []), track.duration]);
     }
@@ -439,8 +513,19 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
 
   if (dedupedTracks.length === 0) return [];
 
-  const targetLength = Math.min(limit, dedupedTracks.length);
-  const seedLang = normalizedLanguage(seedTrack);
+  const requestedLimit = Math.min(limit, dedupedTracks.length);
+  const rawSeedLang = normalizedLanguage(seedTrack);
+  const seedSceneIdRaw = seedScene(seedTrack.artist, seedTrack.title);
+  const seedFamilyRaw = inferGenreFamily(seedTrack);
+  const WESTERN_SCENES = new Set(['modern-rap', 'classic-rap', 'global-pop', 'rnb', 'edm', 'rock']);
+  const hasNonLatinScript = /[\u0900-\u097f\u0a00-\u0a7f\uac00-\ud7af\u3040-\u30ff\u0600-\u06ff\u0b80-\u0cff]/.test(
+    `${seedTrack.title} ${seedTrack.artist} ${seedTrack.album}`
+  );
+  const seedLang =
+    rawSeedLang ||
+    (!hasNonLatinScript && (WESTERN_SCENES.has(seedSceneIdRaw) || ['hiphop', 'rnb', 'rock', 'metal', 'country', 'electronic', 'pop'].includes(seedFamilyRaw))
+      ? 'english'
+      : '');
   const seedArtist = primaryArtistKey(seedTrack);
 
   interface EnrichedCandidate extends QueueCandidateInput {
@@ -453,20 +538,28 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
     genreRelation: GenreRelation;
   }
 
+  const REGIONAL_OR_FOREIGN_LANGS = new Set([
+    'punjabi', 'haryanvi', 'hindi', 'tamil', 'telugu', 'malayalam', 'kannada',
+    'bhojpuri', 'marathi', 'gujarati', 'bengali', 'rajasthani', 'urdu',
+    'korean', 'japanese', 'arabic', 'spanish', 'latin',
+  ]);
   const sameLangCount = seedLang
     ? dedupedTracks.filter((t) => {
         const l = normalizedLanguage(t);
         return !l || l === seedLang;
       }).length
     : dedupedTracks.length;
-  const enforceLangCompat = Boolean(seedLang) && sameLangCount >= Math.min(targetLength, 3);
+  const enforceLangCompat = Boolean(seedLang) && sameLangCount >= Math.min(requestedLimit, 2);
 
   const allCandidates: EnrichedCandidate[] = dedupedTracks.map((track) => {
     const meta = entryById.get(track.id)!;
     const artist = primaryArtistKey(track);
     const channel = canonicalChannelKey(track);
     const lang = normalizedLanguage(track);
-    const languageMismatch = Boolean(enforceLangCompat && lang && seedLang && lang !== seedLang);
+    const isSeedOrShared = (Boolean(seedArtist) && artist === seedArtist) || hasSharedCredit(seedTrack, track);
+    const regionalVsEnglish =
+      seedLang === 'english' && Boolean(lang) && REGIONAL_OR_FOREIGN_LANGS.has(lang) && !isSeedOrShared;
+    const languageMismatch = Boolean((enforceLangCompat && lang && seedLang && lang !== seedLang && !isSeedOrShared) || regionalVsEnglish);
     const genreRelation = compareGenres(seedTrack, track);
     const clash = hasEnergyMoodClash(seedTrack, track) || languageMismatch;
     return {
@@ -482,18 +575,33 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
   });
 
   // 2b. Genre gate: a song from a clearly different genre family never enters the queue.
-  // When enough songs have confirmed matching genre, songs with no genre evidence are left out too.
+  // When enough songs have confirmed matching genre or YouTube radio picks, untagged non-radio Search match tracks are left out.
   const confirmedGenreCount = allCandidates.filter(
     (c) => c.genreRelation === 'same' || c.genreRelation === 'near'
   ).length;
-  const keepUnknownGenre = confirmedGenreCount < Math.min(targetLength, mode === 'strict' ? 2 : 3);
+  const hasRadioContext = allCandidates.some((c) => c.track.fromRadio);
+  const keepUnknownGenre =
+    !hasRadioContext && confirmedGenreCount < Math.min(requestedLimit, mode === 'strict' ? 2 : 3);
   const genreFiltered = allCandidates.filter(
     (c) =>
       c.genreRelation !== 'conflict' &&
       // Strict mode keeps only the same genre (or what the radio picked); neighbouring genres need explore/balanced.
       !(mode === 'strict' && c.genreRelation === 'near' && !c.track.fromRadio) &&
-      (keepUnknownGenre || c.genreRelation !== 'unknown' || Boolean(c.track.fromRadio))
+      (keepUnknownGenre ||
+        c.genreRelation !== 'unknown' ||
+        Boolean(c.track.fromRadio) ||
+        c.isSeedArtist ||
+        hasSharedCredit(seedTrack, c.track))
   );
+
+  // 2b-1b. Language gate: never pad a Western/English or regional queue with incompatible-language hits.
+  let langFiltered = genreFiltered;
+  if (mode !== 'explore' && seedLang) {
+    const compatLang = genreFiltered.filter((c) => !c.languageMismatch);
+    if (compatLang.length >= Math.min(requestedLimit, 2)) {
+      langFiltered = compatLang;
+    }
+  }
 
   // 2b-2. Era gate: for an older seed (2005 or earlier) songs from a much newer era are left out, so a 1995
   // song does not get a 2020 trap song next to it. Radio picks, the seed artist and shared credits are exempt,
@@ -501,8 +609,8 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
   const seedYear = seedTrack.releaseYear;
   const isTrusted = (c: EnrichedCandidate) =>
     Boolean(c.track.fromRadio) || c.isSeedArtist || hasSharedCredit(seedTrack, c.track);
-  const keepAtLeast = Math.min(targetLength, 5);
-  let genrePool = genreFiltered;
+  const keepAtLeast = Math.min(requestedLimit, 5);
+  let genrePool = langFiltered;
   if (mode !== 'explore' && seedYear && seedYear > 1900 && seedYear <= 2005) {
     const maxGap = mode === 'strict' ? 12 : 18;
     const sameEra = genrePool.filter((c) => {
@@ -511,21 +619,21 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
     });
     if (sameEra.length >= keepAtLeast) genrePool = sameEra;
   }
-  // 2b-2b. Scene gate: a seed with a known scene (modern rap, classic rap, Punjabi, Bollywood, pop, EDM, rock, K-pop, Latin) keeps out artists of clearly incompatible scenes when enough
-  // other songs remain; artists that bridge both worlds are never removed.
-  const seedSceneId = mode === 'explore' ? '' : seedScene(seedTrack.artist);
+  // 2b-2b. Scene gate: a seed with a known scene (modern rap, classic rap, Punjabi, Bollywood, pop, R&B, EDM, rock, K-pop, Latin)
+  // keeps out artists of clearly incompatible scenes when enough other songs remain; artists that bridge both worlds are never removed.
+  const seedSceneId = mode === 'explore' ? '' : seedSceneIdRaw;
   if (seedSceneId) {
     const sceneKept = genrePool.filter((c) => {
-      const sc = sceneOfArtist(c.track.artist);
+      const sc = sceneOfArtist(c.track.artist, c.track.title);
       return scenesCompatible(seedSceneId, sc) || c.isSeedArtist || hasSharedCredit(seedTrack, c.track);
     });
-    if (sceneKept.length >= keepAtLeast) genrePool = sceneKept;
+    if (sceneKept.length >= Math.min(requestedLimit, 3)) genrePool = sceneKept;
   }
-  // 2b-3. Neighbouring genres only fill gaps: when enough songs of the same genre exist, "close genre" songs
-  // (for example an Alternative-tagged outsider next to a rap song) stay out.
+  // 2b-3. Neighbouring genres only fill gaps: when enough same-genre or seed-scene songs exist, "close genre"
+  // tracks (like 2000s R&B or Alternative tracks next to rap) stay out.
   const sameGenreCount = genrePool.filter((c) => c.genreRelation === 'same').length;
-  if (mode !== 'explore' && sameGenreCount >= Math.min(targetLength, 8)) {
-    genrePool = genrePool.filter((c) => c.genreRelation !== 'near' || isTrusted(c));
+  if (mode !== 'explore' && sameGenreCount >= Math.min(requestedLimit, 4)) {
+    genrePool = genrePool.filter((c) => c.genreRelation !== 'near' || c.isSeedArtist || hasSharedCredit(seedTrack, c.track));
   }
 
   // 2c. When the YouTube Music radio gave enough songs, it decides who counts as similar: other songs must
@@ -545,6 +653,7 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
     );
   }
   if (pool.length === 0) return [];
+  const targetLength = Math.min(limit, pool.length);
 
   // 3. Anti-Repetition & Caps
   const uniqueArtistsCount = new Set(pool.map((c) => c.artist)).size;
@@ -608,7 +717,7 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
                 : -0.06
               : 0;
       const repeat = -(cand.repeatPenalty ?? 0);
-      const sceneBonus = seedSceneId && (sceneOfArtist(cand.track.artist) === seedSceneId) ? 0.1 : 0;
+      const sceneBonus = seedSceneId && (sceneOfArtist(cand.track.artist, cand.track.title) === seedSceneId) ? 0.1 : 0;
 
       if (stage === 1) {
         // Stage 1: Tightest match to seed vibe/subgenre/language (max 1-2 seed artist hits)

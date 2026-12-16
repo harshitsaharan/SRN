@@ -2,6 +2,7 @@ import type { PlaybackEvent, QueueMode, Track } from '../types/music';
 import {
   composeSmartQueue,
   normalizeCanonicalArtist,
+  primaryArtistKey as composerPrimaryArtistKey,
   type QueueCandidateInput,
 } from './queueComposer.ts';
 import { compareGenres, inferGenreFamily } from './genreFamily.ts';
@@ -11,7 +12,7 @@ type RandomSource = () => number;
 const normalize = (value?: string) => (value ?? '').trim().toLocaleLowerCase();
 const primaryArtistName = (artist?: string) => normalizeCanonicalArtist(artist);
 const primaryArtistKey = (track: Track) =>
-  primaryArtistName(track.artist) || normalize(track.artistId || track.artist) || `track:${track.id}`;
+  composerPrimaryArtistKey(track) || primaryArtistName(track.artist) || normalize(track.artistId || track.artist) || `track:${track.id}`;
 const artistKey = (track: Track) => primaryArtistKey(track);
 const albumKey = (track: Track) => normalize(track.albumId || track.album);
 

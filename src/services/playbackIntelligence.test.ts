@@ -1187,3 +1187,162 @@ test('saveSavedOnlineTracks preserves playlist, favorite, recent, and active que
     }
   }
 });
+
+test('modern-rap queue drops fan reuploads, channel-split duplicates, 2000s R&B, regional Indian, classic-rap channels, and untagged Search match spam', () => {
+  const seed = track('seed-x', 'XXXTENTACION', {
+    title: "XXXTENTACION - I Don't Wanna Do This Anymore",
+    genre: 'Worldwide',
+    genres: [],
+    duration: 89,
+    ytVideoId: 'yt-seed-x',
+  });
+
+  const noisyAndPeers: Track[] = [
+    // Duplicate / fan re-uploads of the playing song under different uploader channels
+    track('reupload-1', 'ignitor', {
+      title: "XXXTENTACION - I Don't Wanna Do This Anymore",
+      genre: 'Worldwide',
+      genres: [],
+      duration: 90,
+      fromRadio: true,
+      radioRank: 0,
+    }),
+    track('reupload-2', 'ITSOKTOKILL', {
+      title: "I DON'T WANNA DO THIS ANYMORE",
+      genre: 'Worldwide',
+      genres: [],
+      duration: 92,
+      fromRadio: true,
+      radioRank: 1,
+    }),
+    // Off-scene / pop / classic-rap channel picks
+    track('billie', 'Billie Eilish', {
+      title: 'Billie Eilish - WILDFLOWER',
+      genre: 'Alternative',
+      genres: ['Alternative'],
+      fromRadio: true,
+      radioRank: 2,
+    }),
+    track('eminem', 'EminemMusic', {
+      title: 'Eminem - Mockingbird',
+      genre: 'Hip-Hop/Rap',
+      genres: ['Hip-Hop/Rap'],
+      fromRadio: true,
+      radioRank: 3,
+    }),
+    // Close-genre 2000s R&B filler
+    track('kelly', 'Kelly Rowland', {
+      title: 'Motivation (feat. Lil Wayne)',
+      genre: 'R&B/Soul',
+      genres: ['R&B/Soul'],
+      language: 'english',
+    }),
+    track('usher', 'USHER', {
+      title: 'Love In This Club',
+      genre: 'R&B/Soul',
+      genres: ['R&B/Soul'],
+      language: 'english',
+    }),
+    // Regional Telugu/Tamil tracks from JioSaavn fuzzy fallback
+    track('telugu-1', 'Thaman S, Str, Raja Kumari', {
+      title: 'Firestorm',
+      genre: 'Telugu',
+      genres: ['Telugu'],
+      language: 'telugu',
+    }),
+    track('tamil-1', 'Devi Sri Prasad, Anurag Kulkarni', {
+      title: 'Fire Song',
+      genre: 'Tamil',
+      genres: ['Tamil'],
+      language: 'tamil',
+    }),
+    // Untagged Search match rock/pop spam
+    track('emf-1', 'EMF', {
+      title: 'Children',
+      genre: 'Worldwide',
+      genres: [],
+      language: 'english',
+    }),
+    track('firehouse-1', 'FireHouse', {
+      title: 'Unbelievable',
+      genre: 'Worldwide',
+      genres: [],
+      language: 'english',
+    }),
+    // Duplicate Lyrical Lemonade upload of the same song under different video titles
+    track('laroi-diva-1', 'Lyrical Lemonade', {
+      title: 'The Kid LAROI - DIVA (Official Video)',
+      genre: 'Worldwide',
+      genres: [],
+      duration: 185,
+      fromRadio: true,
+      radioRank: 4,
+    }),
+    track('laroi-diva-2', 'Lyrical Lemonade', {
+      title: 'The Kid LAROI - DIVA (Dir. by Cole Bennett)',
+      genre: 'Worldwide',
+      genres: [],
+      duration: 187,
+      fromRadio: true,
+      radioRank: 5,
+    }),
+    track('laroi-stay', 'The Kid LAROI', {
+      title: 'SO DONE',
+      genre: 'Hip-Hop/Rap',
+      genres: ['Hip-Hop/Rap'],
+      language: 'english',
+      duration: 165,
+      fromRadio: true,
+      radioRank: 6,
+    }),
+    // Genuine modern-rap peers
+    track('goldn', '24kGoldn', {
+      title: '24kGoldn - Mood',
+      genre: 'Hip-Hop/Rap',
+      genres: ['Hip-Hop/Rap'],
+      language: 'english',
+      fromRadio: true,
+      radioRank: 7,
+    }),
+    track('juice', 'Juice WRLD', {
+      title: 'Lucid Dreams',
+      genre: 'Hip-Hop/Rap',
+      genres: ['Hip-Hop/Rap'],
+      language: 'english',
+      fromRadio: true,
+      radioRank: 8,
+    }),
+    track('trippie', 'Trippie Redd', {
+      title: 'Love Scars',
+      genre: 'Hip-Hop/Rap',
+      genres: ['Hip-Hop/Rap'],
+      language: 'english',
+      fromRadio: true,
+      radioRank: 9,
+    }),
+    track('peep', 'Lil Peep', {
+      title: 'Save That Shit',
+      genre: 'Hip-Hop/Rap',
+      genres: ['Hip-Hop/Rap'],
+      language: 'english',
+      fromRadio: true,
+      radioRank: 10,
+    }),
+  ];
+
+  const picked = recommendCandidates(seed, noisyAndPeers, [], [], 12, 5000, [], [], seed);
+  const ids = new Set(picked.map((t) => t.id));
+
+  assert.equal(ids.has('reupload-1'), false, 'fan reupload with Artist - Title on ignitor must be excluded');
+  assert.equal(ids.has('reupload-2'), false, 'fan cover/reupload ITSOKTOKILL of seed song must be excluded');
+  assert.equal(ids.has('billie'), false, 'global-pop artist must be excluded from modern-rap queue');
+  assert.equal(ids.has('eminem'), false, 'classic-rap channel EminemMusic must be excluded from modern-rap queue');
+  assert.equal(ids.has('kelly'), false, '2000s R&B Kelly Rowland must be excluded when rap peers exist');
+  assert.equal(ids.has('usher'), false, '2000s R&B Usher must be excluded when rap peers exist');
+  assert.equal(ids.has('telugu-1'), false, 'Telugu Firestorm must never enter English rap queue');
+  assert.equal(ids.has('tamil-1'), false, 'Tamil Fire Song must never enter English rap queue');
+  assert.equal(ids.has('emf-1'), false, 'untagged Search match EMF must be excluded');
+  assert.equal(ids.has('firehouse-1'), false, 'untagged Search match FireHouse must be excluded');
+  assert.equal(ids.has('laroi-diva-2'), false, 'duplicate Lyrical Lemonade upload of DIVA must be deduped');
+  assert.ok(ids.has('juice') && ids.has('trippie') && ids.has('peep') && ids.has('goldn'));
+});

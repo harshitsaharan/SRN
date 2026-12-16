@@ -10,6 +10,7 @@ export type Scene =
   | 'desi-rap'
   | 'bollywood'
   | 'global-pop'
+  | 'rnb'
   | 'edm'
   | 'rock'
   | 'kpop'
@@ -20,7 +21,7 @@ const SCENES: Record<Scene, string[]> = {
     'xxxtentacion', 'juice wrld', 'trippie redd', 'lil uzi vert', 'lil peep', 'ski mask the slump god',
     'don toliver', 'travis scott', 'playboi carti', 'lil baby', 'gunna', 'young thug', 'future',
     'lil durk', 'polo g', 'nle choppa', 'pop smoke', '21 savage', 'offset', 'migos', 'lil tecca',
-    'iann dior', 'the kid laroi', 'metro boomin', 'roddy ricch', 'dababy', 'a boogie wit da hoodie',
+    'iann dior', 'the kid laroi', '24kgoldn', 'metro boomin', 'roddy ricch', 'dababy', 'a boogie wit da hoodie',
     'lil yachty', 'jid', 'denzel curry', 'ghostemane', 'night lovell', 'king von', '6ix9ine',
     'lil mosey', 'jack harlow', 'chief keef', 'lil skies', 'bryson tiller', 'post malone',
     'kodak black', 'nav', 'quavo', 'takeoff', 'sheck wes', 'bnyx', 'tyler the creator', 'kid cudi',
@@ -61,6 +62,11 @@ const SCENES: Record<Scene, string[]> = {
     'camila cabello', 'halsey', 'lizzo', 'sza', 'lana del rey', 'the chainsmokers', 'coldplay',
     'trevor daniel', 'conan gray', 'lauv', 'benson boone', 'tate mcrae', 'chappell roan',
   ],
+  rnb: [
+    'usher', 'kelly rowland', 'lloyd', 'ne yo', 'trey songz', 'chris brown', 'ciara', 'ashanti',
+    'mario', 'alicia keys', 'keyshia cole', 'kehlani', 'brent faiyaz', 'summer walker',
+    'jhene aiko', 'jeremih', 'tinashe', 'omarion', 'miguel', 'frank ocean', 'giveon',
+  ],
   edm: [
     'marshmello', 'alan walker', 'avicii', 'martin garrix', 'calvin harris', 'david guetta', 'zedd',
     'kygo', 'tiesto', 'skrillex', 'diplo', 'dj snake', 'illenium', 'odesza', 'deadmau5', 'kaskade',
@@ -91,7 +97,8 @@ const COMPATIBLE: Record<Scene, Scene[]> = {
   punjabi: ['punjabi', 'desi-rap'],
   'desi-rap': ['desi-rap', 'punjabi'],
   bollywood: ['bollywood'],
-  'global-pop': ['global-pop', 'edm'],
+  'global-pop': ['global-pop', 'edm', 'rnb'],
+  rnb: ['rnb', 'global-pop'],
   edm: ['edm', 'global-pop'],
   rock: ['rock'],
   kpop: ['kpop'],
@@ -131,6 +138,36 @@ for (const scene of Object.keys(SCENES) as Scene[]) {
 }
 const bridgeSet = new Set(BRIDGE.map(norm));
 
+function stripChannelSuffix(k: string): string {
+  return k
+    .replace(/\s*(?:topic|vevo|official|music|records|tv|channel)$/i, '')
+    .replace(/(?:vevo|topic|official|music|records)$/i, '')
+    .trim();
+}
+
+function lookupArtistScene(rawName: string): Scene | '' {
+  const k = norm(rawName);
+  if (!k) return '';
+  if (bridgeSet.has(k)) return '';
+  const direct = SCENE_BY_ARTIST.get(k);
+  if (direct) return direct;
+  const stripped = stripChannelSuffix(k);
+  if (stripped && stripped !== k) {
+    if (bridgeSet.has(stripped)) return '';
+    return SCENE_BY_ARTIST.get(stripped) ?? '';
+  }
+  return '';
+}
+
+function titlePerformerHint(title?: string): string {
+  if (!title) return '';
+  const idx = title.search(/\s+[-–—|]\s+/);
+  if (idx <= 1) return '';
+  const left = title.slice(0, idx).trim();
+  if (!left || left.length > 48 || /[()[\]]/.test(left)) return '';
+  return left;
+}
+
 export function creditsOf(artist: string): string[] {
   return artist
     .split(/,|&|\bfeat\.?\b|\bft\.?\b|\bx\b|\band\b|\bwith\b/i)
@@ -139,17 +176,37 @@ export function creditsOf(artist: string): string[] {
 }
 
 /** Scene of the lead credit as a candidate; '' when unknown or a bridge artist. */
-export function sceneOfArtist(artist: string): Scene | '' {
-  const first = creditsOf(artist)[0];
-  if (!first || bridgeSet.has(first)) return '';
-  return SCENE_BY_ARTIST.get(first) ?? '';
+export function sceneOfArtist(artist: string, title?: string): Scene | '' {
+  const firstRaw = artist.split(/,|&|\bfeat\.?\b|\bft\.?\b|\bx\b|\band\b|\bwith\b/i)[0] ?? '';
+  const first = norm(firstRaw);
+  const strippedFirst = stripChannelSuffix(first);
+  if (first && (bridgeSet.has(first) || bridgeSet.has(strippedFirst))) return '';
+  const direct = lookupArtistScene(firstRaw);
+  if (direct) return direct;
+  const performer = titlePerformerHint(title);
+  if (performer) {
+    const perfNorm = norm(performer.split(/,|&|\bfeat\.?\b|\bft\.?\b|\bx\b|\band\b|\bwith\b/i)[0] ?? '');
+    if (perfNorm && bridgeSet.has(perfNorm)) return '';
+    return lookupArtistScene(performer);
+  }
+  return '';
 }
 
 /** Scene of the lead credit as a seed (bridge artists such as Kanye still seed their home scene). */
-export function seedScene(artist: string): Scene | '' {
-  const first = creditsOf(artist)[0];
-  if (!first) return '';
-  return SEED_ONLY[first] ?? SCENE_BY_ARTIST.get(first) ?? '';
+export function seedScene(artist: string, title?: string): Scene | '' {
+  const firstRaw = artist.split(/,|&|\bfeat\.?\b|\bft\.?\b|\bx\b|\band\b|\bwith\b/i)[0] ?? '';
+  const first = norm(firstRaw);
+  const strippedFirst = stripChannelSuffix(first);
+  const seed =
+    (first ? SEED_ONLY[first] ?? SEED_ONLY[strippedFirst] : undefined) || lookupArtistScene(firstRaw);
+  if (seed) return seed;
+  const performer = titlePerformerHint(title);
+  if (performer) {
+    const pFirst = norm(performer.split(/,|&|\bfeat\.?\b|\bft\.?\b|\bx\b|\band\b|\bwith\b/i)[0] ?? '');
+    const pStripped = stripChannelSuffix(pFirst);
+    return (pFirst ? SEED_ONLY[pFirst] ?? SEED_ONLY[pStripped] : undefined) || lookupArtistScene(performer);
+  }
+  return '';
 }
 
 export function scenesCompatible(seed: Scene, candidate: Scene | ''): boolean {
