@@ -1,6 +1,6 @@
 import type { QueueMode, Track } from '../types/music';
 import { compareGenres, type GenreRelation } from './genreFamily.ts';
-import { sceneOfArtist, seedScene } from './sceneArtists.ts';
+import { sceneOfArtist, scenesCompatible, seedScene } from './sceneArtists.ts';
 
 export interface QueueCandidateInput {
   track: Track;
@@ -511,13 +511,13 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
     });
     if (sameEra.length >= keepAtLeast) genrePool = sameEra;
   }
-  // 2b-2b. Scene gate: a modern rap seed keeps out classic-rap artists (and the reverse) when enough
+  // 2b-2b. Scene gate: a seed with a known scene (modern rap, classic rap, Punjabi, Bollywood, pop, EDM, rock, K-pop, Latin) keeps out artists of clearly incompatible scenes when enough
   // other songs remain; artists that bridge both worlds are never removed.
   const seedSceneId = mode === 'explore' ? '' : seedScene(seedTrack.artist);
   if (seedSceneId) {
     const sceneKept = genrePool.filter((c) => {
       const sc = sceneOfArtist(c.track.artist);
-      return !sc || sc === seedSceneId || c.isSeedArtist || hasSharedCredit(seedTrack, c.track);
+      return scenesCompatible(seedSceneId, sc) || c.isSeedArtist || hasSharedCredit(seedTrack, c.track);
     });
     if (sceneKept.length >= keepAtLeast) genrePool = sceneKept;
   }
@@ -608,7 +608,7 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
                 : -0.06
               : 0;
       const repeat = -(cand.repeatPenalty ?? 0);
-      const sceneBonus = seedSceneId && sceneOfArtist(cand.track.artist) === seedSceneId ? 0.1 : 0;
+      const sceneBonus = seedSceneId && (sceneOfArtist(cand.track.artist) === seedSceneId) ? 0.1 : 0;
 
       if (stage === 1) {
         // Stage 1: Tightest match to seed vibe/subgenre/language (max 1-2 seed artist hits)

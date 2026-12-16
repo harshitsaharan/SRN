@@ -2764,6 +2764,12 @@ export async function fetchSmartShuffleRecommendations(
     sceneQueries.push(`${coArtist} ${effectiveLanguage}`.trim());
   }
 
+  // Non-rap scenes (Punjabi, Bollywood...) go through JioSaavn: add one real scene peer as a keyword search.
+  if (!seedFamily || (effectiveLanguage && effectiveLanguage !== 'english')) {
+    const peer = scenePeers(seedTrack.artist, seedTrack.id || seedTrack.title, 1)[0];
+    if (peer) sceneQueries.splice(Math.min(2, sceneQueries.length), 0, `${peer} ${effectiveLanguage}`.trim());
+  }
+
   const [playlistBatches, queryBatches] = await Promise.all([
     Promise.all(
       pickedPlaylists.map((pl) =>

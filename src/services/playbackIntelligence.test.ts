@@ -212,10 +212,9 @@ test('recommendations strongly favor matching language and diversify artists', (
   ];
 
   const recommendations = recommendCandidates(seed, candidates, [], [], 6, 2000);
-  assert.equal(recommendations.length, 6);
-  // None of the top 5 slots should pick Hindi over matching Punjabi tracks
-  const topFiveLanguages = recommendations.slice(0, 5).map((t) => t.language);
-  assert.ok(topFiveLanguages.every((lang) => lang === 'punjabi'));
+  // The Bollywood artist is outside the Punjabi scene, so it is left out while enough Punjabi songs remain.
+  assert.ok(recommendations.length >= 5);
+  assert.ok(recommendations.every((t) => t.language === 'punjabi'));
   // Primary artist streak (including featured collaborations) must not repeat back-to-back
   for (let i = 1; i < recommendations.length; i++) {
     const prevPrimary = recommendations[i - 1].artist.split(',')[0].trim();
@@ -1030,4 +1029,16 @@ test('modern rap seed keeps scene-mates and drops classic-rap artists when enoug
   const peers = scenePeers('Ski Mask The Slump God', 'seed-a', 2);
   assert.equal(peers.length, 2);
   assert.ok(!peers.includes('Ski Mask The Slump God'));
+});
+
+test('scenes: punjabi seed rejects bollywood/pop, pop seed accepts edm, bridge artists never conflict', async () => {
+  const { seedScene, sceneOfArtist, scenesCompatible } = await import('./sceneArtists.ts');
+  assert.equal(seedScene('Sidhu Moose Wala'), 'punjabi');
+  assert.equal(seedScene('Arijit Singh'), 'bollywood');
+  assert.equal(scenesCompatible('punjabi', sceneOfArtist('Arijit Singh')), false);
+  assert.equal(scenesCompatible('punjabi', sceneOfArtist('Divine')), true);
+  assert.equal(scenesCompatible('global-pop', sceneOfArtist('Alan Walker')), true);
+  assert.equal(scenesCompatible('global-pop', sceneOfArtist('Eminem')), false);
+  assert.equal(scenesCompatible('punjabi', sceneOfArtist('Diljit Dosanjh')), true);
+  assert.equal(scenesCompatible('bollywood', sceneOfArtist('Unknown Singer')), true);
 });

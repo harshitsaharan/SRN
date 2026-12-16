@@ -1,37 +1,135 @@
 /**
- * Small curated map of rap "scenes". A genre tag says "hip-hop"; a scene says which hip-hop.
- * Used to keep a modern melodic/trap seed next to its peers (Trippie Redd, Don Toliver, Pop Smoke)
- * instead of 2000s radio rap (Eminem, N.W.A), and to seed the peer search with real scene artists.
+ * Small curated map of music "scenes". A genre tag says "hip-hop"; a scene says which hip-hop
+ * (or which kind of Hindi / Punjabi / pop). Used to keep a seed next to its real peers instead of
+ * a famous but unrelated artist, and to seed the peer search with real scene artists.
  */
-export type Scene = 'modern-rap' | 'classic-rap';
+export type Scene =
+  | 'modern-rap'
+  | 'classic-rap'
+  | 'punjabi'
+  | 'desi-rap'
+  | 'bollywood'
+  | 'global-pop'
+  | 'edm'
+  | 'rock'
+  | 'kpop'
+  | 'latin';
 
-const MODERN: string[] = [
-  'xxxtentacion', 'juice wrld', 'trippie redd', 'lil uzi vert', 'lil peep', 'ski mask the slump god',
-  'don toliver', 'travis scott', 'playboi carti', 'lil baby', 'gunna', 'young thug', 'future',
-  'lil durk', 'polo g', 'nle choppa', 'pop smoke', '21 savage', 'offset', 'migos', 'lil tecca',
-  'iann dior', 'the kid laroi', 'metro boomin', 'roddy ricch', 'dababy', 'a boogie wit da hoodie',
-  'lil yachty', 'jid', 'denzel curry', 'ghostemane', 'night lovell', 'king von', 'lil wayne',
-  '6ix9ine', 'lil mosey', 'jack harlow', 'chief keef', 'lil skies', 'surfaces', 'bryson tiller',
-  'the weeknd', 'post malone', 'kodak black', 'nav', 'quavo', 'takeoff', 'lil gotit', 'sheck wes',
-  'bnyx', 'tyler the creator', 'kid cudi', 'cochise', 'yeat', 'ken carson', 'destroy lonely',
-  'central cee', 'sada baby', 'rod wave', 'youngboy never broke again', 'nba youngboy', 'moneybagg yo',
-  'kanye west', 'ye', 'drake', 'kendrick lamar', 'j cole', 'a$ap rocky', 'asap rocky', 'tyga',
+const SCENES: Record<Scene, string[]> = {
+  'modern-rap': [
+    'xxxtentacion', 'juice wrld', 'trippie redd', 'lil uzi vert', 'lil peep', 'ski mask the slump god',
+    'don toliver', 'travis scott', 'playboi carti', 'lil baby', 'gunna', 'young thug', 'future',
+    'lil durk', 'polo g', 'nle choppa', 'pop smoke', '21 savage', 'offset', 'migos', 'lil tecca',
+    'iann dior', 'the kid laroi', 'metro boomin', 'roddy ricch', 'dababy', 'a boogie wit da hoodie',
+    'lil yachty', 'jid', 'denzel curry', 'ghostemane', 'night lovell', 'king von', '6ix9ine',
+    'lil mosey', 'jack harlow', 'chief keef', 'lil skies', 'bryson tiller', 'post malone',
+    'kodak black', 'nav', 'quavo', 'takeoff', 'sheck wes', 'bnyx', 'tyler the creator', 'kid cudi',
+    'yeat', 'ken carson', 'destroy lonely', 'central cee', 'rod wave', 'nba youngboy', 'moneybagg yo',
+    'a ap rocky', 'asap rocky', 'tyga',
+  ],
+  'classic-rap': [
+    'eminem', 'n w a', 'nwa', 'dr dre', '50 cent', '2pac', 'tupac', 'the notorious b i g',
+    'notorious big', 'nas', 'ice cube', 'ludacris', 'nelly', 'dmx', 'busta rhymes', 'wu tang clan',
+    'run dmc', 'lil jon', 'bone thugs n harmony', 'method man', 'eazy e', 't pain', 'akon',
+    'flo rida', 'nf',
+  ],
+  punjabi: [
+    'sidhu moose wala', 'karan aujla', 'diljit dosanjh', 'ap dhillon', 'prem dhillon', 'shubh',
+    'ammy virk', 'gurdas maan', 'babbu maan', 'sharry maan', 'jazzy b', 'amrit maan', 'jass manak',
+    'guri', 'gur sidhu', 'sunanda sharma', 'jordan sandhu', 'harrdy sandhu', 'b praak', 'gippy grewal',
+    'sidhu', 'tarsem jassar', 'kulwinder billa', 'mankirt aulakh', 'param singh', 'ninja', 'gulab sidhu',
+    'imran khan', 'bohemia', 'raka', 'jassa dhillon', 'sultaan', 'cheema y', 'r nait', 'jay randhawa',
+  ],
+  'desi-rap': [
+    'divine', 'emiway bantai', 'raftaar', 'krsna', 'kr na', 'naezy', 'mc stan', 'seedhe maut',
+    'badshah', 'yo yo honey singh', 'honey singh', 'king', 'fotty seven', 'ikka', 'kaka',
+    'mc square', 'ranveer', 'ez mil', 'prabh deep', 'brodha v', 'baadshah',
+  ],
+  bollywood: [
+    'arijit singh', 'atif aslam', 'shreya ghoshal', 'sonu nigam', 'neha kakkar', 'jubin nautiyal',
+    'darshan raval', 'armaan malik', 'vishal mishra', 'pritam', 'a r rahman', 'sunidhi chauhan',
+    'kk', 'mohit chauhan', 'ankit tiwari', 'tulsi kumar', 'palak muchhal', 'rahat fateh ali khan',
+    'kumar sanu', 'udit narayan', 'alka yagnik', 'lata mangeshkar', 'kishore kumar', 'mohammed rafi',
+    'asees kaur', 'payal dev', 'stebin ben', 'sachet tandon', 'parampara tandon', 'dhvani bhanushali',
+    'shaan', 'mika singh', 'sukhwinder singh', 'amit trivedi', 'vishal shekhar', 'shankar ehsaan loy',
+  ],
+  'global-pop': [
+    'taylor swift', 'ed sheeran', 'dua lipa', 'ariana grande', 'billie eilish', 'justin bieber',
+    'selena gomez', 'shawn mendes', 'harry styles', 'olivia rodrigo', 'sabrina carpenter',
+    'charlie puth', 'bruno mars', 'katy perry', 'rihanna', 'lady gaga', 'sam smith', 'adele',
+    'sia', 'maroon 5', 'imagine dragons', 'onerepublic', 'lewis capaldi', 'doja cat', 'miley cyrus',
+    'camila cabello', 'halsey', 'lizzo', 'sza', 'lana del rey', 'the chainsmokers', 'coldplay',
+    'trevor daniel', 'conan gray', 'lauv', 'benson boone', 'tate mcrae', 'chappell roan',
+  ],
+  edm: [
+    'marshmello', 'alan walker', 'avicii', 'martin garrix', 'calvin harris', 'david guetta', 'zedd',
+    'kygo', 'tiesto', 'skrillex', 'diplo', 'dj snake', 'illenium', 'odesza', 'deadmau5', 'kaskade',
+    'swedish house mafia', 'afrojack', 'steve aoki', 'major lazer', 'the chainsmokers', 'imanbek',
+  ],
+  rock: [
+    'linkin park', 'metallica', 'nirvana', 'foo fighters', 'green day', 'ac dc', 'guns n roses',
+    'queen', 'led zeppelin', 'pink floyd', 'red hot chili peppers', 'u2', 'the beatles',
+    'imagine dragons', 'twenty one pilots', 'my chemical romance', 'fall out boy', 'arctic monkeys',
+    'maneskin', 'avenged sevenfold', 'system of a down', 'slipknot', 'paramore', 'blink 182',
+  ],
+  kpop: [
+    'bts', 'blackpink', 'twice', 'stray kids', 'newjeans', 'seventeen', 'exo', 'aespa', 'itzy',
+    'red velvet', 'txt', 'enhypen', 'ive', 'le sserafim', 'jungkook', 'jimin', 'v', 'jennie', 'rose',
+    'lisa', 'jisoo', 'psy', 'g dragon', 'ateez', 'nct 127', 'nct dream',
+  ],
+  latin: [
+    'bad bunny', 'j balvin', 'karol g', 'daddy yankee', 'ozuna', 'maluma', 'anuel aa', 'rauw alejandro',
+    'shakira', 'luis fonsi', 'myke towers', 'feid', 'peso pluma', 'becky g', 'nicky jam', 'farruko',
+    'sech', 'camilo', 'manuel turizo', 'rosalia',
+  ],
+};
+
+// Scenes that sit comfortably next to each other in one queue.
+const COMPATIBLE: Record<Scene, Scene[]> = {
+  'modern-rap': ['modern-rap'],
+  'classic-rap': ['classic-rap'],
+  punjabi: ['punjabi', 'desi-rap'],
+  'desi-rap': ['desi-rap', 'punjabi'],
+  bollywood: ['bollywood'],
+  'global-pop': ['global-pop', 'edm'],
+  edm: ['edm', 'global-pop'],
+  rock: ['rock'],
+  kpop: ['kpop'],
+  latin: ['latin'],
+};
+
+// Artists that belong to several worlds never trigger a conflict as candidates.
+const BRIDGE = [
+  'kanye west', 'ye', 'drake', 'kendrick lamar', 'j cole', 'jay z', 'lil wayne', 'the weeknd',
+  'snoop dogg', 'diljit dosanjh', 'badshah', 'yo yo honey singh', 'honey singh', 'sidhu', 'b praak',
+  'mika singh', 'neha kakkar', 'jasmine sandlas', 'the chainsmokers', 'imagine dragons', 'bruno mars',
+  'post malone', 'travis scott', 'bts', 'jungkook', 'rose', 'lisa', 'ed sheeran',
 ];
-const CLASSIC: string[] = [
-  'eminem', 'n w a', 'nwa', 'dr dre', 'snoop dogg', '50 cent', '2pac', 'tupac', 'the notorious b i g',
-  'notorious big', 'nas', 'ice cube', 'jay z', 'ludacris', 'nelly', 'dmx', 'busta rhymes',
-  'wu tang clan', 'run dmc', 'lil jon', 'bone thugs n harmony', 'method man', 'ice t', 'eazy e',
-  't pain', 'akon', 'flo rida', 'nf',
-];
-// Artists that belong to both worlds never trigger a conflict.
-const BRIDGE = new Set(['kanye west', 'ye', 'drake', 'kendrick lamar', 'j cole', 'jay z', 'lil wayne', 'the weeknd', 'snoop dogg']);
+// Artists that seed a scene even though they are bridges.
+const SEED_ONLY: Record<string, Scene> = {
+  'kanye west': 'modern-rap',
+  ye: 'modern-rap',
+  drake: 'modern-rap',
+  'kendrick lamar': 'modern-rap',
+  'j cole': 'modern-rap',
+  'lil wayne': 'modern-rap',
+  'the weeknd': 'global-pop',
+  'jay z': 'classic-rap',
+  'snoop dogg': 'classic-rap',
+};
 
 function norm(s: string): string {
-  return s.toLowerCase().replace(/[$]/g, 's').replace(/[^a-z0-9]+/g, ' ').trim();
+  return s.toLowerCase().replace(/\$/g, 's').replace(/[^a-z0-9]+/g, ' ').trim();
 }
-const modernSet = new Set(MODERN.map(norm));
-const classicSet = new Set(CLASSIC.map(norm));
-const bridgeSet = new Set([...BRIDGE].map(norm));
+
+const SCENE_BY_ARTIST = new Map<string, Scene>();
+for (const scene of Object.keys(SCENES) as Scene[]) {
+  for (const name of SCENES[scene]) {
+    const key = norm(name);
+    if (!SCENE_BY_ARTIST.has(key)) SCENE_BY_ARTIST.set(key, scene);
+  }
+}
+const bridgeSet = new Set(BRIDGE.map(norm));
 
 export function creditsOf(artist: string): string[] {
   return artist
@@ -40,25 +138,22 @@ export function creditsOf(artist: string): string[] {
     .filter(Boolean);
 }
 
-/** The scene of an artist credit string, or '' when unknown or mixed. */
+/** Scene of the lead credit as a candidate; '' when unknown or a bridge artist. */
 export function sceneOfArtist(artist: string): Scene | '' {
-  const credits = creditsOf(artist);
-  const first = credits[0];
-  if (!first) return '';
-  if (bridgeSet.has(first)) return '';
-  if (modernSet.has(first)) return 'modern-rap';
-  if (classicSet.has(first)) return 'classic-rap';
-  return '';
+  const first = creditsOf(artist)[0];
+  if (!first || bridgeSet.has(first)) return '';
+  return SCENE_BY_ARTIST.get(first) ?? '';
 }
 
-/** True when the scene is a clear known scene (bridge artists such as Kanye count as modern for seeding). */
+/** Scene of the lead credit as a seed (bridge artists such as Kanye still seed their home scene). */
 export function seedScene(artist: string): Scene | '' {
-  const credits = creditsOf(artist);
-  const first = credits[0];
+  const first = creditsOf(artist)[0];
   if (!first) return '';
-  if (modernSet.has(first) && !classicSet.has(first)) return 'modern-rap';
-  if (classicSet.has(first) && !modernSet.has(first)) return 'classic-rap';
-  return '';
+  return SEED_ONLY[first] ?? SCENE_BY_ARTIST.get(first) ?? '';
+}
+
+export function scenesCompatible(seed: Scene, candidate: Scene | ''): boolean {
+  return !candidate || COMPATIBLE[seed].includes(candidate);
 }
 
 function hash(s: string): number {
@@ -72,8 +167,9 @@ export function scenePeers(artist: string, seedKey: string, count: number): stri
   const scene = seedScene(artist);
   if (!scene) return [];
   const own = new Set(creditsOf(artist));
-  const list = (scene === 'modern-rap' ? MODERN : CLASSIC).filter((a) => !own.has(norm(a)) && !BRIDGE.has(a));
-  const start = hash(seedKey) % Math.max(1, list.length);
+  const list = SCENES[scene].filter((a) => !own.has(norm(a)) && a.length > 3 && !bridgeSet.has(norm(a)));
+  if (list.length === 0) return [];
+  const start = hash(seedKey) % list.length;
   const out: string[] = [];
   for (let i = 0; i < list.length && out.length < count; i++) out.push(list[(start + i * 7) % list.length]);
   return [...new Set(out)];
