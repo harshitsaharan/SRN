@@ -783,9 +783,11 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
         }
         if (pass === 0 && cand.clash) return false;
         if (pass <= 1 && cand.languageMismatch) return false;
-        if (pass === 2) {
-          if ((artistCounts.get(cand.artist) ?? 0) >= maxPerArtist + 1) return false;
-          if ((channelCounts.get(cand.channel) ?? 0) >= maxPerChannel + 1) return false;
+        if (pass >= 2) {
+          if (uniqueArtistsCount >= 3) {
+            if ((artistCounts.get(cand.artist) ?? 0) >= maxPerArtist + 1) return false;
+            if ((channelCounts.get(cand.channel) ?? 0) >= maxPerChannel + 1) return false;
+          }
         }
         return true;
       });

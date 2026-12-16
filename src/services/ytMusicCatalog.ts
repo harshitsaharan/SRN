@@ -1,4 +1,4 @@
-import { scenePeers, seedScene } from './sceneArtists.ts';
+import { sceneOfArtist, scenePeers, scenesCompatible, seedScene } from './sceneArtists.ts';
 import { dedupeArtistAliases } from './artistAliases';
 import { wideYoutubeThumb } from './artwork';
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
@@ -2590,11 +2590,16 @@ function resolveSeedGenreFromCatalog(seed: Track, artistSongs: Track[], primaryA
     const v = (value ?? '').trim();
     return v && !GENERIC_CATALOG_GENRES.has(v.toLowerCase()) ? v : '';
   };
+  const inferredOwn = inferGenreFamily({ artist: primaryArtist, title: seed.title, genre: '', genres: [] });
   const own = usable(seed.genres?.find((g) => usable(g))) || usable(seed.genre);
-  if (own) return own;
+  // If a core rap artist's single track is tagged Pop / Alternative / Latin, don't treat it as a Pop seed.
+  if (own && !(inferredOwn === 'hiphop' && /^(?:pop|latin|alternative)$/i.test(own))) return own;
   const seedTitleKey = stripTrackVariantKey(seed.title);
   const exact = artistSongs.find((t) => usable(t.genre) && stripTrackVariantKey(t.title) === seedTitleKey);
-  if (exact) return usable(exact.genre);
+  if (exact) {
+    const g = usable(exact.genre);
+    if (g && !(inferredOwn === 'hiphop' && /^(?:pop|latin|alternative)$/i.test(g))) return g;
+  }
   const artistKey = normalizeTitleKey(primaryArtist);
   const counts = new Map<string, number>();
   for (const t of artistSongs) {
@@ -2610,7 +2615,8 @@ function resolveSeedGenreFromCatalog(seed: Track, artistSongs: Track[], primaryA
       bestCount = count;
     }
   }
-  return best;
+  if (best && !(inferredOwn === 'hiphop' && /^(?:pop|latin|alternative)$/i.test(best))) return best;
+  return inferredOwn === 'hiphop' ? 'Hip-Hop/Rap' : best;
 }
 
 export async function fetchSmartShuffleRecommendations(
@@ -2837,16 +2843,23 @@ export async function fetchSmartShuffleRecommendations(
       ? appleArtistRes.filter((t) => normalizeTitleKey(t.album) === seedAlbumKey)
       : [];
     const discoveredPeers = new Set<string>();
+    const canSuggestPeer = (credit: string): boolean => {
+      const sc = sceneOfArtist(credit);
+      if (seedSceneHint && !scenesCompatible(seedSceneHint, sc)) return false;
+      return true;
+    };
     for (const song of [...albumMates, ...appleArtistRes]) {
       for (const credit of splitArtistCredits(song.artist)) {
         const creditKey = normalizeTitleKey(credit);
-        if (creditKey && creditKey !== normalizeTitleKey(resolvedArtist)) discoveredPeers.add(credit);
+        if (creditKey && creditKey !== normalizeTitleKey(resolvedArtist) && canSuggestPeer(credit)) {
+          discoveredPeers.add(credit);
+        }
       }
       if (discoveredPeers.size >= 3) break;
     }
     for (const co of coArtists) {
       if (discoveredPeers.size >= 4) break;
-      discoveredPeers.add(co);
+      if (canSuggestPeer(co)) discoveredPeers.add(co);
     }
     // Rap seeds also search real peers from the same scene, so the queue has scene-mates to choose from.
     const scenePeerNames = scenePeers(seedTrack.artist, seedTrack.id || seedTrack.title, 2);
@@ -2866,8 +2879,17 @@ export async function fetchSmartShuffleRecommendations(
 
     const peerFetchTasks: Promise<Track[]>[] = [...discoveredPeers]
       .slice(0, 3)
-      .concat(scenePeerNames)
-      .map((peer) => searchAppleOfficialSongs(peer, 8, signal));
+      .map(async (peer) => {
+        const list = await searchAppleOfficialSongs(peer, 8, signal);
+        if (!seedFamily) return list;
+        // Collaborators from another genre (e.g. a pop singer featured once) only contribute matching-genre or collab songs.
+        return list.filter(
+          (t) =>
+            compareGenres(seedWithGenre, t) === 'same' ||
+            splitArtistCredits(t.artist).some((c) => normalizeTitleKey(c) === normalizeTitleKey(resolvedArtist))
+        );
+      })
+      .concat(scenePeerNames.map((peer) => searchAppleOfficialSongs(peer, 8, signal)));
     for (const genreAppleQuery of genreAppleQueries) {
       if (genreAppleQuery.toLowerCase() === artistRadioQuery.toLowerCase()) continue;
       peerFetchTasks.push(searchAppleOfficialSongs(genreAppleQuery, 12, signal));

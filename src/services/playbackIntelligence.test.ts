@@ -1346,3 +1346,59 @@ test('modern-rap queue drops fan reuploads, channel-split duplicates, 2000s R&B,
   assert.equal(ids.has('laroi-diva-2'), false, 'duplicate Lyrical Lemonade upload of DIVA must be deduped');
   assert.ok(ids.has('juice') && ids.has('trippie') && ids.has('peep') && ids.has('goldn'));
 });
+
+test('crossover Pop-tagged XXXTENTACION seed keeps hiphop identity, drops Pop/Rock filler, and never exceeds maxPerArtist', () => {
+  const seed = track('seed-spanish', 'XXXTENTACION', {
+    title: "I don't even speak spanish lol",
+    album: '?',
+    genre: 'Pop',
+    genres: ['Pop'],
+    duration: 192,
+  });
+  assert.equal(inferGenreFamily(seed), 'hiphop');
+
+  const candidates: Track[] = [
+    // Collaborator Noah Cyrus solo pop ballads (4 tracks) + Harry Styles, *NSYNC, Fleetwood Mac, Lewis Capaldi, Billie Eilish
+    track('noah-1', 'Noah Cyrus', { title: 'Lonely', genre: 'Pop', genres: ['Pop'], language: 'english' }),
+    track('noah-2', 'Noah Cyrus', { title: 'Make Me (Cry) [feat. Labrinth]', genre: 'Pop', genres: ['Pop'], language: 'english' }),
+    track('noah-3', 'Noah Cyrus', { title: 'Young & Sad', genre: 'Pop', genres: ['Pop'], language: 'english' }),
+    track('noah-4', 'Noah Cyrus', { title: 'July', genre: 'Pop', genres: ['Pop'], language: 'english' }),
+    track('harry', 'Harry Styles', { title: 'Pop', genre: 'Pop', genres: ['Pop'], language: 'english' }),
+    track('nsync', '*NSYNC', { title: 'Pop (Radio Version)', genre: 'Pop', genres: ['Pop'], language: 'english' }),
+    track('fleetwood', 'Fleetwood Mac', { title: 'Dreams', genre: 'Rock', genres: ['Rock'], releaseYear: 1977, language: 'english' }),
+    track('lewis', 'Lewis Capaldi', { title: 'Before You Go', genre: 'Pop', genres: ['Pop'], language: 'english' }),
+    track('billie', 'Billie Eilish', { title: "when the party's over", genre: 'Alternative', genres: ['Alternative'], language: 'english' }),
+    // Authentic modern-rap peers + shared collab
+    track('again', 'Noah Cyrus', { title: 'Again (feat. XXXTENTACION)', genre: 'Pop', genres: ['Pop'], language: 'english' }),
+    track('arms', 'XXXTENTACION', { title: 'Arms Around You', genre: 'Worldwide', genres: [], fromRadio: true, radioRank: 0 }),
+    track('juice', 'Juice WRLD', { title: 'Lucid Dreams', genre: 'Hip-Hop/Rap', genres: ['Hip-Hop/Rap'], radioRank: 1 }),
+    track('trippie', 'Trippie Redd', { title: 'Love Scars', genre: 'Hip-Hop/Rap', genres: ['Hip-Hop/Rap'], radioRank: 2 }),
+    track('peep', 'Lil Peep', { title: 'Star Shopping', genre: 'Hip-Hop/Rap', genres: ['Hip-Hop/Rap'], radioRank: 3 }),
+    track('ski', 'Ski Mask The Slump God', { title: 'Catch Me Outside', genre: 'Hip-Hop/Rap', genres: ['Hip-Hop/Rap'], radioRank: 4 }),
+  ];
+
+  const picked = recommendCandidates(seed, candidates, [], [], 10, 5000, [], [], seed);
+  const ids = new Set(picked.map((t) => t.id));
+
+  assert.equal(ids.has('noah-1'), false);
+  assert.equal(ids.has('noah-2'), false);
+  assert.equal(ids.has('noah-3'), false);
+  assert.equal(ids.has('harry'), false);
+  assert.equal(ids.has('nsync'), false);
+  assert.equal(ids.has('fleetwood'), false);
+  assert.equal(ids.has('lewis'), false);
+  assert.equal(ids.has('billie'), false);
+  assert.ok(ids.has('juice') && ids.has('trippie') && ids.has('peep') && ids.has('ski'));
+
+  // Even when a queue only has 2 artists in a sparse pool, a non-seed artist must never fill 4 slots
+  const sparse = [
+    track('noah-a', 'Noah Cyrus', { title: 'Track A', genre: 'Worldwide', genres: [], fromRadio: true }),
+    track('noah-b', 'Noah Cyrus', { title: 'Track B', genre: 'Worldwide', genres: [], fromRadio: true }),
+    track('noah-c', 'Noah Cyrus', { title: 'Track C', genre: 'Worldwide', genres: [], fromRadio: true }),
+    track('noah-d', 'Noah Cyrus', { title: 'Track D', genre: 'Worldwide', genres: [], fromRadio: true }),
+    track('j-1', 'Juice WRLD', { title: 'Juice 1', genre: 'Hip-Hop/Rap', genres: ['Hip-Hop/Rap'] }),
+    track('t-1', 'Trippie Redd', { title: 'Trippie 1', genre: 'Hip-Hop/Rap', genres: ['Hip-Hop/Rap'] }),
+  ];
+  const sparsePicked = recommendCandidates(seed, sparse, [], [], 8, 5000, [], [], seed);
+  assert.ok(sparsePicked.filter((t) => t.artist === 'Noah Cyrus').length <= 3, 'pass 3 never floods 4+ songs of one artist');
+});

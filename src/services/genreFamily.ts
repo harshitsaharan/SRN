@@ -115,6 +115,19 @@ export function inferGenreFamilies(
     if (family && !found.includes(family)) found.push(family);
   }
   const artist = track.artist ?? '';
+  const leadArtist = artist.split(/[,&|•]|\bfeat(?:uring)?\.?\b|\bft\.?\b|\bwith\b/i)[0] ?? '';
+  const leadIsKnownRap =
+    Boolean(leadArtist.trim()) &&
+    KNOWN_RAP_ARTIST_RX.test(leadArtist) &&
+    !KNOWN_OTHER_ARTISTS.some(([, rx]) => rx.test(leadArtist));
+  // Crossover tracks by unmistakably core rap artists ("I don't even speak spanish lol" by XXXTENTACION)
+  // are often catalog-tagged Pop / Latin / Alternative; keep their hip-hop identity so pop filler isn't pulled.
+  if (
+    leadIsKnownRap &&
+    (found.length === 0 || found.every((f) => f === 'alt' || f === 'pop' || f === 'latin'))
+  ) {
+    return ['hiphop'];
+  }
   const matchArtistText = (text: string) => {
     const rapAt = text.search(KNOWN_RAP_ARTIST_RX);
     let otherAt = -1;

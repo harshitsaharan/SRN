@@ -61,6 +61,8 @@ const SCENES: Record<Scene, string[]> = {
     'sia', 'maroon 5', 'imagine dragons', 'onerepublic', 'lewis capaldi', 'doja cat', 'miley cyrus',
     'camila cabello', 'halsey', 'lizzo', 'sza', 'lana del rey', 'the chainsmokers', 'coldplay',
     'trevor daniel', 'conan gray', 'lauv', 'benson boone', 'tate mcrae', 'chappell roan',
+    'noah cyrus', 'nsync', 'backstreet boys', 'justin timberlake', 'charli xcx', 'zayn',
+    'ava max', 'ellie goulding', 'meghan trainor', 'one direction',
   ],
   rnb: [
     'usher', 'kelly rowland', 'lloyd', 'ne yo', 'trey songz', 'chris brown', 'ciara', 'ashanti',
@@ -77,6 +79,8 @@ const SCENES: Record<Scene, string[]> = {
     'queen', 'led zeppelin', 'pink floyd', 'red hot chili peppers', 'u2', 'the beatles',
     'imagine dragons', 'twenty one pilots', 'my chemical romance', 'fall out boy', 'arctic monkeys',
     'maneskin', 'avenged sevenfold', 'system of a down', 'slipknot', 'paramore', 'blink 182',
+    'fleetwood mac', 'eagles', 'bon jovi', 'aerosmith', 'journey', 'oasis', 'the rolling stones',
+    'creedence clearwater revival', 'bruce springsteen', 'the killers', 'muse', 'radiohead',
   ],
   kpop: [
     'bts', 'blackpink', 'twice', 'stray kids', 'newjeans', 'seventeen', 'exo', 'aespa', 'itzy',

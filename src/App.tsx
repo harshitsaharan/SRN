@@ -34,7 +34,7 @@ import { useScrollDock } from './hooks/useScrollDock';
 import { fetchRealLyricsForTrack } from './services/lyricsService';
 import { submitListenBrainz } from './services/listenBrainz';
 import { getRecommendedTracks, recordPlaybackEvent } from './services/playbackIntelligence';
-import { canonicalTrackTitle, dedupeCanonicalTracks } from './services/queueComposer';
+import { canonicalTrackTitle, dedupeCanonicalTracks, primaryArtistKey } from './services/queueComposer';
 import {
   clearUpcomingState,
   playNextInQueueState,
@@ -1894,12 +1894,29 @@ export function App() {
           return tr ? canonicalTrackTitle(tr.title, tr.artist) : '';
         })
         .filter(Boolean);
-      const dedupedRecs = dedupeCanonicalTracks(recs, {
+      const dedupedRaw = dedupeCanonicalTracks(recs, {
         seedTrack,
         excludeTrackIds: latest.queueIds,
         excludeTrackTitles: existingTitles,
         suppressChannelStemSpam: true,
       });
+      // Enforce max 2 tracks per artist across existing queue + extension batch so one artist never appears 4+ times
+      const existingArtistCounts = new Map<string, number>();
+      for (const id of latest.queueIds) {
+        const tr = latest.tracksById[id];
+        if (!tr) continue;
+        const ak = primaryArtistKey(tr);
+        if (ak) existingArtistCounts.set(ak, (existingArtistCounts.get(ak) ?? 0) + 1);
+      }
+      const cappedRecs: Track[] = [];
+      for (const r of dedupedRaw) {
+        const ak = primaryArtistKey(r);
+        const count = ak ? existingArtistCounts.get(ak) ?? 0 : 0;
+        if (ak && count >= 2) continue;
+        if (ak) existingArtistCounts.set(ak, count + 1);
+        cappedRecs.push(r);
+      }
+      const dedupedRecs = cappedRecs.length > 0 ? cappedRecs : dedupedRaw.slice(0, 3);
       if (dedupedRecs.length === 0) return;
 
       const newMap: Record<string, Track> = {};
