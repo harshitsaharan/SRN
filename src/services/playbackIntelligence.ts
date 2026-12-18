@@ -1,3 +1,4 @@
+import { withMeasuredFeatures } from './audioFeatures';
 import { PlaybackEvent, QueueMode, Track } from '../types/music';
 import {
   loadImportedTrackMetadata,
@@ -85,13 +86,14 @@ export async function getRecommendedTracks({
   const now = Date.now();
   // If the playing song has no usable genre of its own, rank with the genre the catalog lookup found.
   const resolvedGenre = getResolvedSeedGenre(currentTrack.id);
+  const [measuredSeed] = withMeasuredFeatures([currentTrack]);
   const rankingSeed: Track =
-    resolvedGenre && !inferGenreFamily(currentTrack)
-      ? { ...currentTrack, genre: resolvedGenre, genres: [resolvedGenre] }
-      : currentTrack;
+    resolvedGenre && !inferGenreFamily(measuredSeed)
+      ? { ...measuredSeed, genre: resolvedGenre, genres: [resolvedGenre] }
+      : measuredSeed;
   const picked = recommendCandidates(
     rankingSeed,
-    candidates,
+    withMeasuredFeatures(candidates),
     recentEvents,
     [...excluded],
     limit,

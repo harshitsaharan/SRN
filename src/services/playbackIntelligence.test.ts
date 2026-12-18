@@ -1402,3 +1402,35 @@ test('crossover Pop-tagged XXXTENTACION seed keeps hiphop identity, drops Pop/Ro
   const sparsePicked = recommendCandidates(seed, sparse, [], [], 8, 5000, [], [], seed);
   assert.ok(sparsePicked.filter((t) => t.artist === 'Noah Cyrus').length <= 3, 'pass 3 never floods 4+ songs of one artist');
 });
+
+test('audio features: tempo from a pulse train, energy from loudness, merge with stored track', async () => {
+  const { estimateTempo, FeatureAccumulator, foldTempo, withMeasuredFeatures } = await import('./audioFeatures.ts');
+  const rate = 50;
+  const pulses = (bpm: number, seconds: number) => {
+    const period = (60 / bpm) * rate;
+    return Array.from({ length: rate * seconds }, (_, i) => (Math.abs((i % period) - 0) < 1.2 || (i % period) > period - 1.2 ? 1 : 0.02));
+  };
+  const t120 = estimateTempo(pulses(120, 30), rate)!;
+  assert.ok(Math.abs(t120 - 120) <= 4, `got ${t120}`);
+  const t96 = estimateTempo(pulses(96, 30), rate)!;
+  assert.ok(Math.abs(t96 - 96) <= 4, `got ${t96}`);
+  assert.equal(foldTempo(60), 120);
+  assert.equal(foldTempo(280), 140);
+  assert.equal(estimateTempo(new Array(rate * 30).fill(0), rate), undefined);
+
+  const loud = new FeatureAccumulator(rate);
+  const quiet = new FeatureAccumulator(rate);
+  for (let i = 0; i < rate * 20; i++) {
+    loud.push(i % 25 < 2 ? 0.35 : 0.12, 3000);
+    quiet.push(i % 25 < 2 ? 0.05 : 0.02, 900);
+  }
+  assert.ok(loud.result()!.energy > quiet.result()!.energy + 0.25);
+  assert.equal(new FeatureAccumulator(rate).result(), null);
+
+  const base = { id: 'a', title: 't', artist: 'x' } as unknown as Track;
+  const [m] = withMeasuredFeatures([base], { a: { energy: 0.8, tempo: 140, brightness: 0.5, seconds: 60 } });
+  assert.equal(m.energy, 0.8);
+  assert.equal(m.tempo, 140);
+  const [keep] = withMeasuredFeatures([{ ...base, energy: 0.2 } as Track], { a: { energy: 0.8, tempo: 140, brightness: 0.5, seconds: 60 } });
+  assert.equal(keep.energy, 0.2);
+});
