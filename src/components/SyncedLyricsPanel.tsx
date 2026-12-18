@@ -49,12 +49,15 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = ({
   }
 
   useEffect(() => {
-    if (activeIdx >= 0 && lineRefs.current[activeIdx]) {
-      lineRefs.current[activeIdx]?.scrollIntoView({
-        behavior: 'smooth',
-        block: 'center',
-      });
-    }
+    // Scroll only the lyrics list itself. scrollIntoView also scrolls every scrollable ancestor,
+    // which made the whole player jump up and down each time the lyric line changed.
+    const container = containerRef.current;
+    const line = activeIdx >= 0 ? lineRefs.current[activeIdx] : null;
+    if (!container || !line || container.clientHeight === 0) return;
+    const c = container.getBoundingClientRect();
+    const l = line.getBoundingClientRect();
+    const delta = l.top - c.top - (c.height / 2 - l.height / 2);
+    if (Math.abs(delta) > 1) container.scrollBy({ top: delta, behavior: 'smooth' });
   }, [activeIdx, track?.id]);
 
   const handleLrcUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {

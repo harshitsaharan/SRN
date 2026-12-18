@@ -286,7 +286,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
   };
 
   return (
-    <div className="fixed inset-0 z-[35] flex flex-col bg-[#07070a] text-white overflow-y-auto lg:overflow-hidden srn-slide-up srn-gpu">
+    <div className="fixed inset-0 z-[35] flex flex-col bg-[#07070a] text-white overflow-y-auto overscroll-none [@media(min-height:660px)]:overflow-hidden lg:overflow-hidden srn-slide-up srn-gpu">
       {/* Lightweight GPU-friendly Ambient Backdrop */}
       <div className="fixed inset-0 pointer-events-none overflow-hidden">
         <img
