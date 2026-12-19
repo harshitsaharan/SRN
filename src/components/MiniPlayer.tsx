@@ -104,36 +104,22 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
             ? { transform: `translateX(${dragOffsetX}px)`, transition: 'none' }
             : undefined
         }
-        className={`pointer-events-auto relative mx-auto max-w-4xl rounded-full backdrop-blur-md overflow-hidden srn-card-interactive touch-pan-y ${
+        className={`pointer-events-auto relative mx-auto max-w-4xl rounded-full overflow-hidden srn-card-interactive touch-pan-y ${
           isLight
-            ? 'bg-white/95 border border-black/10 text-zinc-900 shadow-xl'
-            : 'liquid-glass-pill text-white'
+            ? 'bg-white/90 border border-black/10 text-zinc-900 shadow-xl backdrop-blur-2xl'
+            : 'liquid-glass-dock text-white'
         }`}
       >
-        <div className="flex items-center gap-2 px-2 py-1.5 pr-2.5">
-          <button
-            onClick={onTogglePlay}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white text-black shadow-md transition active:scale-90"
-            aria-label={isPlaying ? 'Pause' : 'Play'}
-          >
-            {isBuffering ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : isPlaying ? (
-              <Pause className="h-4 w-4 fill-current" />
-            ) : (
-              <Play className="ml-0.5 h-4 w-4 fill-current" />
-            )}
-          </button>
-
+        <div className="flex items-center gap-2.5 px-2.5 py-2 pr-3">
           <button
             onClick={() => {
               if (Date.now() < suppressClickUntilRef.current) return;
               onExpand();
             }}
-            className="flex min-w-0 flex-1 items-center gap-2 text-left group cursor-pointer active:scale-[0.98] transition-transform"
+            className="flex min-w-0 flex-1 items-center gap-2.5 text-left group cursor-pointer active:scale-[0.98] transition-transform"
             aria-label="Open Now Playing"
           >
-            <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-lg shadow-md ring-1 ring-white/15">
+            <div className="relative h-9 w-9 shrink-0 overflow-hidden rounded-[10px] shadow-md ring-1 ring-white/15">
               <img
                 src={track.coverUrl}
                 alt={track.title}
@@ -143,32 +129,45 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
 
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 min-w-0">
-                {!track.isBuiltIn && (
-                  <span className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-[3px] bg-white/15 text-[8px] font-black shrink-0 opacity-75">
-                    HQ
-                  </span>
-                )}
-                <span className="text-[12.5px] font-bold truncate">{track.title}</span>
+                <span className="text-[13px] font-bold tracking-tight truncate">{track.title}</span>
               </div>
-              <div className={`text-[10.5px] opacity-60 truncate ${compact ? 'max-lg:hidden' : ''}`}>{track.artist}</div>
+              <div className={`text-[11px] opacity-65 truncate ${compact ? 'max-lg:hidden' : ''}`}>{track.artist}</div>
             </div>
           </button>
 
           <button
+            onClick={onTogglePlay}
+            className={`grid h-8 w-8 shrink-0 place-items-center rounded-full transition active:scale-90 ${
+              isLight
+                ? 'text-zinc-900 hover:bg-black/5'
+                : 'text-white hover:bg-white/10'
+            }`}
+            aria-label={isPlaying ? 'Pause' : 'Play'}
+          >
+            {isBuffering ? (
+              <Loader2 className="h-[18px] w-[18px] animate-spin" />
+            ) : isPlaying ? (
+              <Pause className="h-[18px] w-[18px] fill-current" />
+            ) : (
+              <Play className="ml-0.5 h-[18px] w-[18px] fill-current" />
+            )}
+          </button>
+
+          <button
             onClick={onNext}
-            className={`grid h-7 w-7 shrink-0 place-items-center rounded-full transition active:scale-90 ${
+            className={`grid h-8 w-8 shrink-0 place-items-center rounded-full transition active:scale-90 ${
               isLight
                 ? 'text-zinc-700 hover:bg-black/5 hover:text-zinc-900'
-                : 'text-white/75 hover:bg-white/10 hover:text-white'
+                : 'text-white/85 hover:bg-white/10 hover:text-white'
             } ${compact ? 'max-lg:hidden' : ''}`}
             aria-label="Next track"
           >
-            <FastForward className="h-3.5 w-3.5 fill-current" />
+            <FastForward className="h-4 w-4 fill-current" />
           </button>
 
           <button
             onClick={() => onToggleLike(track.id)}
-            className={`grid h-8 w-8 shrink-0 place-items-center rounded-full transition active:scale-90 ${
+            className={`hidden sm:grid h-8 w-8 shrink-0 place-items-center rounded-full transition active:scale-90 ${
               isLight ? 'hover:bg-black/5' : 'hover:bg-white/10'
             } ${compact ? 'max-lg:hidden' : ''}`}
             aria-label={isLiked ? `Unlike ${track.title}` : `Like ${track.title}`}
@@ -184,7 +183,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
 
         {/* Subtle bottom micro-progress line */}
         <div
-          className={`absolute bottom-0 inset-x-5 h-[2px] rounded-full overflow-hidden ${
+          className={`absolute bottom-0 inset-x-6 h-[2px] rounded-full overflow-hidden ${
             isLight ? 'bg-black/10' : 'bg-white/10'
           }`}
         >

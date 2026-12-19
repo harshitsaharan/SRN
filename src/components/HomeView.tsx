@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
+  ChevronRight,
   LayoutGrid,
   Loader2,
-  MoreVertical,
+  MoreHorizontal,
   Music,
   Play,
   Plus,
@@ -1252,7 +1253,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                         title="Add to Playlist & Options"
                         aria-label={`Options for ${track.title}`}
                       >
-                        <MoreVertical className="w-4 h-4" />
+                        <MoreHorizontal className="w-4 h-4" />
                       </button>
                     ) : (
                       <>
@@ -1404,43 +1405,290 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         />
       )}
 
-      {/* Compact Replay & FLOW Shortcut Pills */}
-      <div className="grid grid-cols-2 gap-2.5">
-        <button
-          onClick={handlePlayReplayMix}
-          className={`flex items-center gap-2 rounded-xl p-1.5 pr-2.5 border text-left transition hover:scale-[1.01] active:scale-95 ${
-            isLight
-              ? 'bg-black/[0.04] border-black/10 hover:bg-black/[0.08]'
-              : 'bg-white/[0.09] border-white/[0.08] hover:bg-white/[0.14]'
-          }`}
-        >
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-amber-400 via-orange-500 to-fuchsia-600 flex flex-col items-start justify-end p-1 shrink-0 shadow relative overflow-hidden">
-            <Music className="w-2.5 h-2.5 text-white/90 absolute top-0.5 right-0.5" />
-            <span className="text-[7px] font-black text-white leading-none">Replay</span>
-          </div>
-          <span className="text-xs font-extrabold truncate">Replay</span>
-        </button>
+      {/* Top Picks for You (Apple Music Featured Tall Cards: Replay, FLOW, Personal Mixes) */}
+      <section className="space-y-3" aria-label="Top Picks for You">
+        <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={handlePlayReplayMix}
+            className="inline-flex items-center gap-1 text-left group"
+          >
+            <h2 className="text-[19px] sm:text-[21px] font-black tracking-tight">Top Picks for You</h2>
+            <ChevronRight className={`w-4 h-4 transition-transform group-hover:translate-x-0.5 ${muted}`} />
+          </button>
+        </div>
 
-        <button
-          onClick={onStartFlow}
-          className={`flex items-center gap-2 rounded-xl p-1.5 pr-2.5 border text-left transition hover:scale-[1.01] active:scale-95 ${
-            isLight
-              ? 'bg-black/[0.04] border-black/10 hover:bg-black/[0.08]'
-              : 'bg-white/[0.09] border-white/[0.08] hover:bg-white/[0.14]'
-          }`}
-        >
-          <div
-            className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 shadow"
+        <div className="flex gap-3.5 overflow-x-auto pb-1.5 snap-x">
+          {/* Replay Card */}
+          <button
+            type="button"
+            onClick={handlePlayReplayMix}
+            className="snap-start shrink-0 w-[166px] sm:w-[192px] h-[212px] sm:h-[238px] rounded-[20px] overflow-hidden relative text-left shadow-2xl border border-white/15 srn-card-interactive group"
             style={{
-              background:
-                'linear-gradient(135deg, #d8d4e8 0%, #f5e1e6 42%, #b8c0e6 100%)',
+              background: 'linear-gradient(155deg, #fbbf24 0%, #f97316 48%, #dc2626 100%)',
             }}
           >
-            <span className="text-[9px] font-black tracking-wider text-zinc-900">FLOW</span>
+            <div
+              className="absolute -right-8 -top-8 w-36 h-36 rounded-full blur-xl opacity-45 pointer-events-none"
+              style={{ background: 'radial-gradient(circle, #fef08a 0%, transparent 70%)' }}
+            />
+            <div className="relative h-full flex flex-col justify-between p-3.5">
+              <div className="flex items-start justify-between">
+                <span className="text-[22px] sm:text-[25px] font-black tracking-tight text-white drop-shadow">
+                  Replay
+                </span>
+                <div className="w-10 h-10 rounded-xl bg-white/18 backdrop-blur-md border border-white/25 flex items-center justify-center shadow-lg rotate-6 group-hover:rotate-12 transition-transform">
+                  <Music className="w-5 h-5 text-white" />
+                </div>
+              </div>
+              <div className="space-y-0.5 pt-8 bg-gradient-to-t from-black/55 via-black/25 to-transparent -mx-3.5 -mb-3.5 px-3.5 pb-3.5">
+                <div className="text-[14px] font-extrabold text-white leading-tight">Replay</div>
+                <div className="text-[11px] leading-snug text-white/85 line-clamp-2">
+                  Your top songs, artists, albums and genres
+                </div>
+              </div>
+            </div>
+          </button>
+
+          {/* FLOW Card */}
+          <button
+            type="button"
+            onClick={onStartFlow}
+            className="snap-start shrink-0 w-[166px] sm:w-[192px] h-[212px] sm:h-[238px] rounded-[20px] overflow-hidden relative text-left shadow-2xl border border-white/20 srn-card-interactive group"
+            style={{
+              background:
+                'linear-gradient(145deg, #f3e8ff 0%, #fde2e4 34%, #dbeafe 68%, #94a3b8 100%)',
+            }}
+          >
+            <div
+              className="absolute inset-0 opacity-70 pointer-events-none"
+              style={{
+                background:
+                  'radial-gradient(circle at 72% 28%, rgba(255,255,255,0.85) 0%, transparent 55%)',
+              }}
+            />
+            <div className="relative h-full flex flex-col justify-between p-3.5">
+              <div className="flex-1 flex items-center justify-center">
+                <span className="text-[28px] sm:text-[32px] font-black tracking-[0.14em] text-zinc-900/85 drop-shadow-sm group-hover:scale-105 transition-transform">
+                  FLOW
+                </span>
+              </div>
+              <div className="space-y-0.5 pt-6 bg-gradient-to-t from-zinc-950/75 via-zinc-950/40 to-transparent -mx-3.5 -mb-3.5 px-3.5 pb-3.5">
+                <div className="text-[14px] font-extrabold text-white leading-tight">FLOW</div>
+                <div className="text-[11px] leading-snug text-white/85 line-clamp-2">
+                  Your personal soundtrack, tuned as you listen
+                </div>
+              </div>
+            </div>
+          </button>
+
+          {/* Personal Artist Mix Cards */}
+          {topMixCards.slice(0, 6).map((mix) => {
+            const trendingArt = trendingTracks.find((t) =>
+              t.artist.toLowerCase().includes(mix.artist.toLowerCase())
+            )?.coverUrl;
+            const fallbackCover =
+              (isUsableAvatarUrl(mix.coverUrl) ? mix.coverUrl : '') ||
+              (isUsableAvatarUrl(trendingArt) ? trendingArt : '') ||
+              '';
+            return (
+              <button
+                key={`pick-${mix.id}`}
+                type="button"
+                onClick={() =>
+                  void handleOpenMix(
+                    mix.id,
+                    mix.title,
+                    mix.subtitle,
+                    fallbackCover,
+                    mix.accent,
+                    `${mix.artist} Mix`,
+                    [mix.artist]
+                  )
+                }
+                className="snap-start shrink-0 w-[166px] sm:w-[192px] h-[212px] sm:h-[238px] rounded-[20px] overflow-hidden relative text-left shadow-2xl border border-white/15 bg-zinc-900 srn-card-interactive group"
+              >
+                <ArtistAvatar
+                  src={fallbackCover}
+                  name={mix.artist}
+                  className="h-full w-full"
+                  imgClassName="transition-transform duration-500 group-hover:scale-105"
+                  textClassName="text-4xl opacity-80"
+                />
+                <div
+                  className="absolute inset-0"
+                  style={{
+                    background: `linear-gradient(180deg, rgba(0,0,0,0.06) 25%, rgba(0,0,0,0.88) 100%)`,
+                  }}
+                />
+                <span
+                  className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-white bg-black/50 backdrop-blur-md border border-white/15"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full" style={{ background: mix.accent }} />
+                  Mix
+                </span>
+                <div className="absolute inset-x-0 bottom-0 p-3.5 space-y-0.5">
+                  <div className="text-[14px] font-extrabold text-white truncate leading-tight">
+                    {mix.title}
+                  </div>
+                  <div className="text-[11px] leading-snug text-white/75 line-clamp-2">
+                    {mix.subtitle}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Recents — Apple Music Stacked Rows right under Top Picks */}
+      <section className="space-y-2.5" aria-label="Recents">
+        <div className="flex items-center justify-between">
+          <div className="inline-flex items-center gap-1">
+            <h2 className="text-[19px] sm:text-[21px] font-black tracking-tight">
+              {recentTracks.length > 0 ? 'Recents' : 'Trending Hits'}
+            </h2>
           </div>
-          <span className="text-xs font-extrabold truncate">FLOW</span>
-        </button>
-      </div>
+          <div className="flex items-center gap-1">
+            {recentTracks.length > 0 && (
+              <button
+                onClick={() => setHistoryOpen(true)}
+                className="rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-[var(--ink-primary)] hover:bg-white/10"
+              >
+                History
+              </button>
+            )}
+            <button
+              onClick={() => setRecentsGridMode((v) => !v)}
+              className="p-2 rounded-xl hover:bg-white/10 opacity-75 hover:opacity-100 transition"
+              title="Toggle layout"
+              aria-label="Toggle layout"
+            >
+              <LayoutGrid className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {recentsGridMode ? (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {displayRecentPool.slice(0, 8).map((t) => {
+              const isCurrent = t.id === currentTrackId;
+              return (
+                <button
+                  key={t.id}
+                  onClick={() =>
+                    (t.audioUrl?.startsWith('http') || Boolean(t.ytVideoId)) && onPlayOnlineTrack
+                      ? onPlayOnlineTrack(t, displayRecentPool, 'search')
+                      : onPlayTrack(t.id)
+                  }
+                  className="text-left group active:scale-[0.97] transition-transform"
+                >
+                  <div className="aspect-square rounded-2xl overflow-hidden mb-1.5 shadow">
+                    <img src={t.coverUrl} alt={t.title} className="w-full h-full object-cover" />
+                  </div>
+                  <div
+                    className={`text-xs font-bold truncate ${
+                      isCurrent ? 'text-[var(--ink-primary)]' : ''
+                    }`}
+                  >
+                    {t.title}
+                  </div>
+                  <div className={`text-[11px] truncate ${muted}`}>{t.artist}</div>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="flex gap-4 overflow-x-auto pb-1 snap-x">
+            {recentColumns.map((col, colIdx) => (
+              <div
+                key={colIdx}
+                className={`snap-start shrink-0 w-[86vw] sm:w-[340px] divide-y ${
+                  isLight ? 'divide-black/[0.07]' : 'divide-white/[0.08]'
+                }`}
+              >
+                {col.map((t) => {
+                  const isCurrent = t.id === currentTrackId;
+                  const isLiked = favoriteIds.includes(t.id);
+                  return (
+                    <div
+                      key={t.id}
+                      className="flex items-center justify-between gap-3 py-2 group"
+                    >
+                      <button
+                        onClick={() =>
+                          (t.audioUrl?.startsWith('http') || Boolean(t.ytVideoId)) && onPlayOnlineTrack
+                            ? onPlayOnlineTrack(t, displayRecentPool, 'search')
+                            : onPlayTrack(t.id)
+                        }
+                        className="flex items-center gap-3 min-w-0 flex-1 text-left active:scale-[0.98] transition-transform"
+                      >
+                        <div className="relative w-12 h-12 rounded-[10px] overflow-hidden shrink-0 shadow bg-white/10">
+                          <img
+                            src={t.coverUrl}
+                            alt={t.title}
+                            className="w-full h-full object-cover"
+                          />
+                          {isCurrent && (
+                            <div className="absolute inset-0 bg-black/50 flex items-end justify-center gap-0.5 pb-2">
+                              <span
+                                className={`w-1 h-3.5 rounded-full bg-[var(--ink-primary)] ${
+                                  isPlaying ? 'srn-eq-bar' : 'scale-y-50'
+                                }`}
+                                style={{ animationDelay: '0ms' }}
+                              />
+                              <span
+                                className={`w-1 h-4 rounded-full bg-[var(--ink-primary)] ${
+                                  isPlaying ? 'srn-eq-bar' : 'scale-y-75'
+                                }`}
+                                style={{ animationDelay: '180ms' }}
+                              />
+                              <span
+                                className={`w-1 h-3 rounded-full bg-[var(--ink-primary)] ${
+                                  isPlaying ? 'srn-eq-bar' : 'scale-y-50'
+                                }`}
+                                style={{ animationDelay: '340ms' }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div
+                            className={`text-[14px] font-semibold truncate ${
+                              isCurrent ? 'text-[var(--ink-primary)]' : ''
+                            }`}
+                          >
+                            {t.title}
+                          </div>
+                          <div className={`text-[12px] truncate ${muted}`}>{t.artist}</div>
+                        </div>
+                      </button>
+                      <button
+                        onClick={() => {
+                          if (onOpenTrackMenu) {
+                            onOpenTrackMenu(t);
+                          } else if ((t.audioUrl?.startsWith('http') || Boolean(t.ytVideoId)) && onAddOnlineTrackToQueue) {
+                            onAddOnlineTrackToQueue(t);
+                          } else if (isLiked) {
+                            onAddToQueue(t.id);
+                          } else {
+                            onToggleLike(t.id);
+                          }
+                        }}
+                        className="p-2 rounded-full opacity-60 hover:opacity-100 hover:bg-white/10 transition shrink-0"
+                        title="Add to Playlist & Options"
+                        aria-label={`Options for ${t.title}`}
+                      >
+                        <MoreHorizontal className="w-4 h-4" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       {/* Quick Language & Mood Filter Pills */}
       <section className="space-y-3" aria-label="Language and mood filters">
@@ -1545,66 +1793,79 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         )}
       </section>
 
-      {/* Personalized top mix carousel */}
+      {/* Row 3: Popular artists (Circular PFPs + 1-Tap Follow / Following) */}
       <section className="space-y-2.5">
         <div className="flex items-center justify-between">
-          <h2 className="text-base sm:text-lg font-black tracking-tight flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
-            <span>Your top mixes</span>
+          <h2 className="text-base sm:text-lg font-black tracking-tight">
+            {followedArtists.length > 0 ? 'Popular & Following artists' : 'Popular artists'}
           </h2>
         </div>
-
-        <div className="flex gap-3 overflow-x-auto pb-1 snap-x">
-          {topMixCards.map((mix) => {
-            const trendingArt = trendingTracks.find((t) =>
-              t.artist.toLowerCase().includes(mix.artist.toLowerCase())
-            )?.coverUrl;
-            const fallbackCover =
-              (isUsableAvatarUrl(mix.coverUrl) ? mix.coverUrl : '') ||
-              (isUsableAvatarUrl(trendingArt) ? trendingArt : '') ||
-              '';
-            return (
+        <div className="flex gap-2.5 overflow-x-auto pb-1.5 snap-x">
+          {orderedArtists.map((artist) => (
+            <div
+              key={artist.name}
+              className={`snap-start shrink-0 w-28 rounded-2xl border p-2 flex flex-col items-center text-center gap-1.5 transition ${
+                artist.followed
+                  ? 'border-[var(--ink-primary)]/45 bg-[var(--ink-primary)]/10'
+                  : cardBg
+              }`}
+            >
               <button
-                key={mix.id}
-                type="button"
-                onClick={() => void handleOpenMix(
-                  mix.id,
-                  mix.title,
-                  mix.subtitle,
-                  fallbackCover,
-                  mix.accent,
-                  `${mix.artist} Mix`,
-                  [mix.artist]
-                )}
-                className="snap-start shrink-0 w-36 sm:w-40 text-left group srn-card-interactive"
+                onClick={() =>
+                  void handleOpenSpotlightArtist(artist.name, {
+                    id: artist.id || `spot-${artist.name}`,
+                    name: artist.name,
+                    imageUrl: artist.imageUrl,
+                    token: artist.token,
+                  })
+                }
+                className="flex flex-col items-center gap-1.5 w-full group"
               >
-                <div className="relative h-36 w-36 sm:h-40 sm:w-40 overflow-hidden rounded-xl bg-zinc-900 shadow-xl border border-white/10">
-                  <ArtistAvatar
-                    src={fallbackCover}
-                    name={mix.artist}
-                    className="h-full w-full"
-                    imgClassName="transition-transform duration-300 group-hover:scale-105"
-                    textClassName="text-3xl opacity-80"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-transparent" />
-                  <span className="absolute left-2 top-2 grid h-4 w-4 place-items-center rounded-full bg-black/65 backdrop-blur-sm border border-white/20 text-[7px] font-black text-white shadow">
-                    S
-                  </span>
-                  <div className="absolute bottom-2 left-2 right-2 flex items-center gap-1.5">
-                    <span className="h-4 w-1 shrink-0 rounded-full" style={{ background: mix.accent }} />
-                    <span className="min-w-0 truncate text-[13px] font-black text-white drop-shadow">
-                      {mix.title}
-                    </span>
-                  </div>
-                </div>
-                <div className={`mt-1.5 line-clamp-2 text-[11px] leading-snug ${muted}`}>{mix.subtitle}</div>
+                <ArtistAvatar
+                  src={artist.imageUrl}
+                  name={artist.name}
+                  className="w-14 h-14 rounded-full border border-white/15 shadow-md shrink-0"
+                  imgClassName="group-hover:scale-105 transition-transform"
+                  textClassName="text-sm"
+                />
+                <div className="text-[11px] font-bold truncate w-full">{artist.name}</div>
               </button>
-            );
-          })}
+
+              {onToggleFollowArtist && (
+                <button
+                  onClick={() =>
+                    onToggleFollowArtist({
+                      id: artist.id,
+                      name: artist.name,
+                      imageUrl: artist.imageUrl,
+                      token: artist.token,
+                    })
+                  }
+                  className={`w-full py-1 px-2 rounded-full text-[10px] font-extrabold inline-flex items-center justify-center gap-1 transition active:scale-95 ${
+                    artist.followed
+                      ? 'bg-white text-black'
+                      : 'bg-white/10 hover:bg-white/20 text-white border border-white/15'
+                  }`}
+                >
+                  {artist.followed ? (
+                    <>
+                      <UserCheck className="w-2.5 h-2.5" />
+                      <span>Following</span>
+                    </>
+                  ) : (
+                    <>
+                      <UserPlus className="w-2.5 h-2.5" />
+                      <span>Follow</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+          ))}
         </div>
       </section>
 
-      {/* Row 2: Trending songs (Square Song Cards Row Matching Screenshot) */}
+      {/* Trending in India */}
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -1678,223 +1939,6 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
               })
           )}
         </div>
-      </section>
-
-      {/* Row 3: Popular artists (Circular PFPs + 1-Tap Follow / Following) */}
-      <section className="space-y-2.5">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base sm:text-lg font-black tracking-tight">
-            {followedArtists.length > 0 ? 'Popular & Following artists' : 'Popular artists'}
-          </h2>
-        </div>
-        <div className="flex gap-2.5 overflow-x-auto pb-1.5 snap-x">
-          {orderedArtists.map((artist) => (
-            <div
-              key={artist.name}
-              className={`snap-start shrink-0 w-28 rounded-2xl border p-2 flex flex-col items-center text-center gap-1.5 transition ${
-                artist.followed
-                  ? 'border-[var(--ink-primary)]/45 bg-[var(--ink-primary)]/10'
-                  : cardBg
-              }`}
-            >
-              <button
-                onClick={() =>
-                  void handleOpenSpotlightArtist(artist.name, {
-                    id: artist.id || `spot-${artist.name}`,
-                    name: artist.name,
-                    imageUrl: artist.imageUrl,
-                    token: artist.token,
-                  })
-                }
-                className="flex flex-col items-center gap-1.5 w-full group"
-              >
-                <ArtistAvatar
-                  src={artist.imageUrl}
-                  name={artist.name}
-                  className="w-14 h-14 rounded-full border border-white/15 shadow-md shrink-0"
-                  imgClassName="group-hover:scale-105 transition-transform"
-                  textClassName="text-sm"
-                />
-                <div className="text-[11px] font-bold truncate w-full">{artist.name}</div>
-              </button>
-
-              {onToggleFollowArtist && (
-                <button
-                  onClick={() =>
-                    onToggleFollowArtist({
-                      id: artist.id,
-                      name: artist.name,
-                      imageUrl: artist.imageUrl,
-                      token: artist.token,
-                    })
-                  }
-                  className={`w-full py-1 px-2 rounded-full text-[10px] font-extrabold inline-flex items-center justify-center gap-1 transition active:scale-95 ${
-                    artist.followed
-                      ? 'bg-white text-black'
-                      : 'bg-white/10 hover:bg-white/20 text-white border border-white/15'
-                  }`}
-                >
-                  {artist.followed ? (
-                    <>
-                      <UserCheck className="w-2.5 h-2.5" />
-                      <span>Following</span>
-                    </>
-                  ) : (
-                    <>
-                      <UserPlus className="w-2.5 h-2.5" />
-                      <span>Follow</span>
-                    </>
-                  )}
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Recents — Compact Apple Music Stacked Horizontal Rows */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg sm:text-xl font-extrabold tracking-tight">
-            {recentTracks.length > 0 ? 'Recents' : 'Trending Hits'}
-          </h2>
-          <div className="flex items-center gap-1">
-            {recentTracks.length > 0 && (
-              <button
-                onClick={() => setHistoryOpen(true)}
-                className="rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-[var(--ink-primary)] hover:bg-white/10"
-              >
-                History
-              </button>
-            )}
-            <button
-              onClick={() => setRecentsGridMode((v) => !v)}
-              className="p-2 rounded-xl hover:bg-white/10 opacity-75 hover:opacity-100 transition"
-              title="Toggle layout"
-              aria-label="Toggle layout"
-            >
-              <LayoutGrid className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-
-        {recentsGridMode ? (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {displayRecentPool.slice(0, 8).map((t) => {
-              const isCurrent = t.id === currentTrackId;
-              return (
-                <button
-                  key={t.id}
-                  onClick={() =>
-                    (t.audioUrl?.startsWith('http') || Boolean(t.ytVideoId)) && onPlayOnlineTrack
-                      ? onPlayOnlineTrack(t, displayRecentPool, 'search')
-                      : onPlayTrack(t.id)
-                  }
-                  className="text-left group active:scale-[0.97] transition-transform"
-                >
-                  <div className="aspect-square rounded-2xl overflow-hidden mb-1.5 shadow">
-                    <img src={t.coverUrl} alt={t.title} className="w-full h-full object-cover" />
-                  </div>
-                  <div
-                    className={`text-xs font-bold truncate ${
-                      isCurrent ? 'text-[var(--ink-primary)]' : ''
-                    }`}
-                  >
-                    {t.title}
-                  </div>
-                  <div className={`text-[11px] truncate ${muted}`}>{t.artist}</div>
-                </button>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="flex gap-4 overflow-x-auto pb-2 snap-x">
-            {recentColumns.map((col, colIdx) => (
-              <div
-                key={colIdx}
-                className="snap-start shrink-0 w-[84vw] sm:w-[340px] space-y-2.5"
-              >
-                {col.map((t) => {
-                  const isCurrent = t.id === currentTrackId;
-                  const isLiked = favoriteIds.includes(t.id);
-                  return (
-                    <div
-                      key={t.id}
-                      className="flex items-center justify-between gap-3 py-1 rounded-xl group"
-                    >
-                      <button
-                        onClick={() =>
-                          (t.audioUrl?.startsWith('http') || Boolean(t.ytVideoId)) && onPlayOnlineTrack
-                            ? onPlayOnlineTrack(t, displayRecentPool, 'search')
-                            : onPlayTrack(t.id)
-                        }
-                        className="flex items-center gap-3 min-w-0 flex-1 text-left active:scale-[0.98] transition-transform"
-                      >
-                        <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 shadow bg-white/10">
-                          <img
-                            src={t.coverUrl}
-                            alt={t.title}
-                            className="w-full h-full object-cover"
-                          />
-                          {isCurrent && (
-                            <div className="absolute inset-0 bg-black/50 flex items-end justify-center gap-0.5 pb-2">
-                              <span
-                                className={`w-1 h-3.5 rounded-full bg-[var(--ink-primary)] ${
-                                  isPlaying ? 'srn-eq-bar' : 'scale-y-50'
-                                }`}
-                                style={{ animationDelay: '0ms' }}
-                              />
-                              <span
-                                className={`w-1 h-4 rounded-full bg-[var(--ink-primary)] ${
-                                  isPlaying ? 'srn-eq-bar' : 'scale-y-75'
-                                }`}
-                                style={{ animationDelay: '180ms' }}
-                              />
-                              <span
-                                className={`w-1 h-3 rounded-full bg-[var(--ink-primary)] ${
-                                  isPlaying ? 'srn-eq-bar' : 'scale-y-50'
-                                }`}
-                                style={{ animationDelay: '340ms' }}
-                              />
-                            </div>
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div
-                            className={`text-[14px] font-semibold truncate ${
-                              isCurrent ? 'text-[var(--ink-primary)]' : ''
-                            }`}
-                          >
-                            {t.title}
-                          </div>
-                          <div className={`text-xs truncate ${muted}`}>{t.artist}</div>
-                        </div>
-                      </button>
-                      <button
-                        onClick={() => {
-                          if (onOpenTrackMenu) {
-                            onOpenTrackMenu(t);
-                          } else if ((t.audioUrl?.startsWith('http') || Boolean(t.ytVideoId)) && onAddOnlineTrackToQueue) {
-                            onAddOnlineTrackToQueue(t);
-                          } else if (isLiked) {
-                            onAddToQueue(t.id);
-                          } else {
-                            onToggleLike(t.id);
-                          }
-                        }}
-                        className="p-2 rounded-full opacity-65 hover:opacity-100 hover:bg-white/10 transition shrink-0"
-                        title="Add to Playlist & Options"
-                        aria-label={`Options for ${t.title}`}
-                      >
-                        <MoreVertical className="w-4 h-4" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
-          </div>
-        )}
       </section>
 
       {historyOpen && (

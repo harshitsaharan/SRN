@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   Ban,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   CloudDownload,
   Copy,
@@ -292,54 +293,60 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
         <img
           src={track.coverUrl}
           alt=""
-          className="w-full h-full object-cover scale-125 opacity-[0.38] blur-3xl"
+          className="w-full h-full object-cover scale-125 opacity-[0.52] blur-3xl transition-opacity duration-700"
         />
         <div
           className="absolute inset-0"
           style={{
             background:
-              'radial-gradient(620px circle at 30% 25%, var(--ink-glow), transparent 60%), linear-gradient(180deg, rgba(8,8,12,0.55) 0%, rgba(5,5,8,0.95) 85%)',
+              'radial-gradient(640px circle at 50% 24%, var(--ink-glow), transparent 62%), linear-gradient(180deg, rgba(12,10,12,0.34) 0%, rgba(10,10,14,0.58) 54%, rgba(7,7,10,0.92) 100%)',
           }}
         />
       </div>
 
       {/* Top Header */}
       <header className="relative z-10 flex items-center justify-between px-4 sm:px-8 pt-[max(0.85rem,env(safe-area-inset-top))] pb-2 shrink-0">
-        <button
-          onClick={() => {
-            if (mobileSubPane !== 'none') {
-              setMobileSubPane('none');
-            } else {
-              onClose();
-            }
-          }}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold active:scale-95 transition"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>{mobileSubPane !== 'none' ? 'Player' : 'Back'}</span>
-        </button>
+        {mobileSubPane !== 'none' ? (
+          <button
+            onClick={() => setMobileSubPane('none')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/12 backdrop-blur-md border border-white/15 hover:bg-white/20 text-xs font-semibold active:scale-95 transition"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Player</span>
+          </button>
+        ) : (
+          <button
+            onClick={onClose}
+            className="grid h-9 w-9 place-items-center rounded-full bg-white/12 backdrop-blur-md border border-white/15 hover:bg-white/20 active:scale-95 transition"
+            aria-label="Minimize player"
+            title="Minimize"
+          >
+            <ChevronDown className="w-5 h-5" />
+          </button>
+        )}
 
         <div className="text-center min-w-0 px-2">
           <div className="text-[10px] font-bold tracking-[0.18em] uppercase text-white/55">
             {flowActive ? 'SRN Flow Radio' : 'Playing From'}
           </div>
-          <div className="text-xs font-bold truncate max-w-[180px] sm:max-w-[260px]">
-            {track.album || 'SRN Studio'}
+          <div className="text-xs font-bold truncate max-w-[190px] sm:max-w-[260px] text-white/95">
+            {track.album || 'Global Music Catalog'}
           </div>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             onClick={onOpenDsp}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold transition"
+            className="grid h-9 w-9 sm:w-auto sm:px-3 sm:flex items-center justify-center gap-1.5 rounded-full bg-white/12 backdrop-blur-md border border-white/15 hover:bg-white/20 text-xs font-semibold transition active:scale-95"
             title="Audio DSP & Equalizer"
+            aria-label="Audio DSP and Equalizer"
           >
             <Sliders className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
             <span className="hidden sm:inline">EQ</span>
           </button>
           <button
             onClick={() => setMoreMenuOpen(true)}
-            className="p-2 rounded-full bg-white/10 hover:bg-white/20 transition"
+            className="grid h-9 w-9 place-items-center rounded-full bg-white/12 backdrop-blur-md border border-white/15 hover:bg-white/20 transition active:scale-95"
             aria-label="More options"
             title="More options"
           >
@@ -417,11 +424,11 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
           mobileSubPane !== 'none' ? 'hidden lg:grid' : 'grid'
         } grid-cols-1 lg:grid-cols-12`}
       >
-        {/* Left: Framed Rounded-3xl Artwork + Spectrum + Transport */}
-        <div className="lg:col-span-5 flex flex-col lg:justify-center max-lg:justify-start gap-3 sm:gap-4 min-h-0 max-lg:h-full">
-          {/* Classic Rounded-3xl Framed Album Artwork (Double-tap to Love) */}
+        {/* Left: Immersive Expanding Artwork + Track Meta + Live Inline Lyric + Transport */}
+        <div className="lg:col-span-5 flex flex-col lg:justify-center max-lg:justify-between gap-2.5 sm:gap-4 min-h-0 max-lg:h-full">
+          {/* Expanding Album Artwork (Double-tap to Love, Swipe to Skip) */}
           <div className="mx-auto w-full lg:max-w-[400px]">
-          <div className="relative mx-auto w-[min(100%,400px,max(200px,calc(100svh-450px)))] lg:w-full">
+          <div className="relative mx-auto w-[min(100%,410px,max(220px,calc(100svh-390px)))] lg:w-full transition-all duration-700 ease-out">
             {isPlaying && (
               <div
                 className="absolute -inset-4 rounded-[2rem] blur-2xl pointer-events-none srn-breath-glow"
@@ -444,18 +451,19 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                   : undefined
               }
               title="Swipe artwork to skip • Double-tap to favorite"
-              className="relative aspect-square rounded-2xl overflow-hidden shadow-[0_20px_55px_rgba(0,0,0,0.6)] cursor-pointer select-none srn-card-interactive touch-pan-y"
+              className={`relative aspect-square overflow-hidden shadow-[0_24px_65px_rgba(0,0,0,0.68)] cursor-pointer select-none srn-card-interactive srn-art-expand touch-pan-y transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                isPlaying ? 'rounded-[18px] scale-100' : 'rounded-[22px] scale-[0.92]'
+              }`}
             >
               <img
                 src={hdCoverUrl(track.coverUrl)}
                 alt={track.title}
                 draggable={false}
-                className={`w-full h-full object-cover transition-transform duration-700 ease-out ${
-                  isPlaying ? 'scale-100' : 'scale-[0.94]'
-                }`}
+                className="w-full h-full object-cover"
               />
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/30 to-transparent" />
               {settings.spatialEnabled && (
-                <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-black/65 border border-white/20">
+                <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-black/65 backdrop-blur-md border border-white/20">
                   <Headphones className="w-3 h-3 text-[var(--ink-primary)]" />
                   SPATIAL
                 </span>
@@ -480,19 +488,17 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             <SpectrumVisualizer isPlaying={isPlaying} height={28} barCount={32} />
           </div>
 
-          {/* Track Title, Artist, Like & Live Lyric Preview */}
-          <div className="mx-auto w-full max-w-[360px] space-y-1.5">
-            <div className="flex items-center justify-between gap-3">
+          {/* Track Title, Artist, Favorite, More & Live Inline Synced Lyric */}
+          <div className="mx-auto w-full max-w-[380px] space-y-1">
+            <div className="flex items-start justify-between gap-3">
               <div className="min-w-0 flex-1">
-                <div className="flex flex-col justify-end">
-                  <h1
-                    className={`${
-                      track.title.length > 62 ? 'text-base' : track.title.length > 34 ? 'text-lg' : 'text-xl'
-                    } font-bold tracking-tight leading-snug break-words line-clamp-3`}
-                  >
-                    {track.title}
-                  </h1>
-                </div>
+                <h1
+                  className={`${
+                    track.title.length > 58 ? 'text-base' : track.title.length > 32 ? 'text-lg' : 'text-[21px] sm:text-[22px]'
+                  } font-extrabold tracking-tight leading-snug break-words line-clamp-2`}
+                >
+                  {track.title}
+                </h1>
                 <div className="flex items-center gap-1.5 min-w-0 mt-0.5">
                   {!track.isBuiltIn && (
                     <span className="inline-flex items-center justify-center px-1 py-0.5 rounded bg-white/15 text-[9px] font-black shrink-0">
@@ -505,48 +511,59 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                       OFFLINE
                     </span>
                   )}
-                  <p className="text-lg text-white/60 truncate min-w-0">{track.artist}</p>
+                  <p className="text-[15px] sm:text-base text-white/70 font-medium truncate min-w-0">{track.artist}</p>
                 </div>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
                 <button
                   onClick={() => onToggleLike(track.id)}
-                  className="p-2.5 rounded-full hover:bg-white/10 active:scale-90 transition shrink-0"
+                  className="grid h-9 w-9 place-items-center rounded-full bg-white/[0.1] hover:bg-white/20 active:scale-90 transition shrink-0"
                   title={isLiked ? 'Favorited' : 'Favorite track'}
                   aria-label="Favorite track"
                 >
                   <Heart
-                    className="w-6 h-6"
+                    className="w-[18px] h-[18px]"
                     style={isLiked ? { fill: 'var(--ink-primary)', color: 'var(--ink-primary)' } : undefined}
                   />
                 </button>
                 <button
                   onClick={() => setMoreMenuOpen(true)}
-                  className="p-2.5 rounded-full hover:bg-white/10 active:scale-90 transition shrink-0"
+                  className="grid h-9 w-9 place-items-center rounded-full bg-white/[0.1] hover:bg-white/20 active:scale-90 transition shrink-0"
                   aria-label="Song options"
                   title="Song options"
                 >
-                  <MoreHorizontal className="w-6 h-6" />
+                  <MoreHorizontal className="w-[18px] h-[18px]" />
                 </button>
               </div>
             </div>
 
-            {/* Live Active Lyric Preview Strip (tap to open full synced lyrics) */}
+            {/* Live Inline Synced Lyric Line directly under Artist (Apple Music style) */}
             <button
-              onClick={() => setMobileSubPane('lyrics')}
-              className="lg:hidden w-full flex items-center justify-between gap-2 py-1 text-left text-sm font-medium text-white/80"
+              onClick={() => {
+                setMobileSubPane('lyrics');
+                setRightPane('lyrics');
+              }}
+              className={`w-full flex items-center gap-1 pt-0.5 pb-1 text-left text-[13.5px] font-medium text-white/85 hover:text-white transition ${
+                rightPane === 'lyrics' ? 'lg:hidden' : ''
+              }`}
+              aria-label="Open full synced lyrics"
             >
-              <span className="truncate">
-                {lyricsLoading
-                  ? 'Fetching live synced lyrics...'
-                  : activeLyricText || 'Tap to open synced lyrics'}
+              <span
+                key={activeLyricText || (lyricsLoading ? 'loading' : 'tap')}
+                className="srn-lyric-line-in inline-flex items-center gap-1 min-w-0 max-w-full"
+              >
+                <span className="truncate">
+                  {lyricsLoading
+                    ? 'Fetching live synced lyrics...'
+                    : activeLyricText || 'Tap to open synced lyrics'}
+                </span>
+                <ChevronRight className="w-3.5 h-3.5 shrink-0 text-white/60" />
               </span>
-              <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-65" />
             </button>
           </div>
 
-          {/* Live Seekbar (on phones the spare height is shared evenly between these blocks instead of becoming one big gap) */}
-          <div className="mx-auto w-full max-w-[360px] space-y-1 max-lg:mt-auto">
+          {/* Sleek Apple Music Pill Seekbar */}
+          <div className="mx-auto w-full max-w-[380px] space-y-1.5">
             <input
               type="range"
               min={0}
@@ -555,19 +572,19 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
               value={currentTime}
               onChange={(e) => onSeek(parseFloat(e.target.value))}
               aria-label="Seek track position"
-              className="srn-slider w-full"
+              className="srn-apple-slider w-full"
               style={{
-                background: `linear-gradient(to right, #ffffff ${progressPct}%, rgba(255,255,255,0.22) ${progressPct}%)`,
+                background: `linear-gradient(to right, rgba(255,255,255,0.92) ${progressPct}%, rgba(255,255,255,0.22) ${progressPct}%)`,
               }}
             />
-            <div className="flex justify-between text-[11px] font-mono text-white/55">
+            <div className="flex justify-between text-[11px] font-mono tabular-nums text-white/55">
               <span>{formatTime(currentTime)}</span>
               <span>-{formatTime(remaining)}</span>
             </div>
           </div>
 
           {/* Transport: Previous, Play/Pause, Next */}
-          <div className="flex items-center justify-center gap-12 mx-auto w-full max-w-[340px] py-1 max-lg:mt-auto">
+          <div className="flex items-center justify-center gap-12 mx-auto w-full max-w-[340px] py-1">
             <button
               onClick={onPrev}
               className="p-3 rounded-full active:scale-90 transition"
@@ -599,8 +616,8 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             </button>
           </div>
 
-          {/* Slim Volume Slider */}
-          <div className="mx-auto w-full max-w-[360px] flex items-center gap-2.5 max-lg:mt-auto">
+          {/* Slim Volume Slider (Desktop; mobile uses hardware buttons or More Menu) */}
+          <div className="hidden lg:flex mx-auto w-full max-w-[380px] items-center gap-2.5">
             <button
               onClick={() => onUpdateSettings({ muted: !settings.muted })}
               className="text-white/65 hover:text-white"
@@ -631,24 +648,26 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             />
           </div>
 
-          {/* Bottom icon row: Lyrics, Shuffle, Repeat, Queue */}
-          <div className="flex items-center justify-between mx-auto w-full max-w-[360px] px-2 pt-1 max-lg:pt-4 max-lg:mt-auto">
+          {/* Bottom icon row: Lyrics, Shuffle, Audio/Spatial, Repeat, Queue */}
+          <div className="flex items-center justify-between mx-auto w-full max-w-[380px] px-2 pt-1 pb-1">
             <button
               onClick={() => {
                 setMobileSubPane('lyrics');
                 setRightPane('lyrics');
               }}
-              className="p-3 rounded-full text-white/75 hover:text-white active:scale-90 transition"
+              className={`p-2.5 rounded-full active:scale-90 transition ${
+                rightPane === 'lyrics' ? 'lg:bg-white/15 lg:text-white text-white/80' : 'text-white/75 hover:text-white'
+              }`}
               aria-label="Lyrics"
               title="Lyrics"
             >
-              <MessageSquareQuote className="w-6 h-6" />
+              <MessageSquareQuote className="w-5 h-5 sm:w-6 sm:h-6" />
             </button>
 
             <button
               onClick={onToggleShuffle}
-              className={`relative p-3 rounded-full active:scale-90 transition ${
-                settings.shuffleEnabled ? 'text-[var(--ink-primary)] bg-white/10' : 'text-white/75 hover:text-white'
+              className={`relative p-2.5 rounded-full active:scale-90 transition ${
+                settings.shuffleEnabled ? 'text-[var(--ink-primary)] bg-white/12' : 'text-white/75 hover:text-white'
               }`}
               title={
                 settings.shuffleEnabled
@@ -659,21 +678,32 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
               }
               aria-label="Shuffle"
             >
-              <Shuffle className="w-6 h-6" />
+              <Shuffle className="w-5 h-5 sm:w-6 sm:h-6" />
               {settings.shuffleEnabled && settings.smartShuffleEnabled && (
-                <Sparkles className="absolute top-1.5 right-1.5 w-3 h-3" />
+                <Sparkles className="absolute top-1 right-1 w-3 h-3" />
               )}
             </button>
 
             <button
+              onClick={onOpenDsp}
+              className={`p-2.5 rounded-full active:scale-90 transition ${
+                settings.spatialEnabled ? 'text-[var(--ink-primary)] bg-white/12' : 'text-white/75 hover:text-white'
+              }`}
+              title="Audio Output & Spatial EQ"
+              aria-label="Audio Output and Spatial EQ"
+            >
+              <Headphones className="w-5 h-5 sm:w-6 sm:h-6" />
+            </button>
+
+            <button
               onClick={cycleRepeat}
-              className={`p-3 rounded-full active:scale-90 transition ${
-                settings.repeatMode !== 'off' ? 'text-[var(--ink-primary)] bg-white/10' : 'text-white/75 hover:text-white'
+              className={`p-2.5 rounded-full active:scale-90 transition ${
+                settings.repeatMode !== 'off' ? 'text-[var(--ink-primary)] bg-white/12' : 'text-white/75 hover:text-white'
               }`}
               title={`Repeat: ${settings.repeatMode}`}
               aria-label="Repeat mode"
             >
-              {settings.repeatMode === 'one' ? <Repeat1 className="w-6 h-6" /> : <Repeat className="w-6 h-6" />}
+              {settings.repeatMode === 'one' ? <Repeat1 className="w-5 h-5 sm:w-6 sm:h-6" /> : <Repeat className="w-5 h-5 sm:w-6 sm:h-6" />}
             </button>
 
             <button
@@ -681,13 +711,13 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 setMobileSubPane('queue');
                 setRightPane('queue');
               }}
-              className={`p-3 rounded-full active:scale-90 transition ${
+              className={`p-2.5 rounded-full active:scale-90 transition ${
                 rightPane === 'queue' ? 'lg:bg-white lg:text-black text-white' : 'text-white/75 hover:text-white'
               }`}
               aria-label="Queue"
               title="Queue"
             >
-              <ListMusic className="w-6 h-6" />
+              <ListMusic className="w-5 h-5 sm:w-6 sm:h-6" />
             </button>
           </div>
         </div>
@@ -903,6 +933,40 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 <Ban className="w-4 h-4" />
                 <span>Skip &amp; Ban Track from Flow</span>
               </button>
+            </div>
+
+            <div className="flex items-center gap-2.5 px-3 py-2 rounded-2xl bg-white/[0.05] text-xs">
+              <button
+                onClick={() => onUpdateSettings({ muted: !settings.muted })}
+                className="text-white/70 hover:text-white shrink-0"
+                aria-label="Mute"
+              >
+                {settings.muted || settings.volume === 0 ? (
+                  <VolumeX className="w-4 h-4 text-[var(--ink-primary)]" />
+                ) : (
+                  <Volume2 className="w-4 h-4 text-[var(--ink-primary)]" />
+                )}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                value={settings.muted ? 0 : settings.volume}
+                onChange={(e) =>
+                  onUpdateSettings({ volume: parseFloat(e.target.value), muted: false })
+                }
+                aria-label="Master volume"
+                className="srn-slider flex-1"
+                style={{
+                  background: `linear-gradient(to right, #ffffff ${
+                    (settings.muted ? 0 : settings.volume) * 100
+                  }%, rgba(255,255,255,0.22) ${(settings.muted ? 0 : settings.volume) * 100}%)`,
+                }}
+              />
+              <span className="text-[11px] font-mono text-white/60 w-8 text-right shrink-0">
+                {Math.round((settings.muted ? 0 : settings.volume) * 100)}%
+              </span>
             </div>
 
             <div className="flex items-center justify-between gap-2 pt-1 px-3 py-2 rounded-2xl bg-white/[0.05] text-xs">

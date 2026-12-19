@@ -4874,26 +4874,37 @@ export function App() {
         </div>
       </aside>
 
-      {/* Mobile & Tablet Clean Header with User Greeting */}
+      {/* Mobile & Tablet Clean Header (Apple Music bold Home title + Profile Avatar) */}
       <header
-        className={`lg:hidden sticky top-0 z-30 backdrop-blur-md srn-gpu px-4 pt-[max(0.65rem,env(safe-area-inset-top))] pb-2 ${
+        className={`lg:hidden sticky top-0 z-30 backdrop-blur-xl srn-gpu px-4 pt-[max(0.65rem,env(safe-area-inset-top))] pb-2.5 ${
           isLight
-            ? 'bg-white/95'
+            ? 'bg-white/90'
             : settings.theme === 'oled'
-            ? 'bg-black/95'
-            : 'bg-zinc-950/90'
+            ? 'bg-black/90'
+            : 'bg-zinc-950/80'
         }`}
       >
         <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <SrnLogo size={22} animated playing={isPlaying} className="shrink-0" />
-            <h1 className="text-[18px] sm:text-[21px] leading-tight font-black tracking-tight truncate">
-              {activeTab === 'home'
-                ? userProfile.name && userProfile.name !== 'Listener'
-                  ? `${getTimeGreeting()}, ${userProfile.name}`
-                  : getTimeGreeting()
-                : navItems.find((n) => n.id === activeTab)?.label ?? 'Home'}
-            </h1>
+          <div className="min-w-0">
+            {activeTab === 'home' ? (
+              <div className="flex flex-col">
+                <span className="text-[10px] font-bold uppercase tracking-[0.14em] opacity-50 truncate">
+                  {userProfile.name && userProfile.name !== 'Listener'
+                    ? `${getTimeGreeting()} · ${userProfile.name}`
+                    : getTimeGreeting()}
+                </span>
+                <h1 className="text-[28px] sm:text-[32px] leading-tight font-black tracking-tight">
+                  Home
+                </h1>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2.5 min-w-0">
+                <SrnLogo size={22} animated playing={isPlaying} className="shrink-0" />
+                <h1 className="text-[24px] sm:text-[26px] leading-tight font-black tracking-tight truncate">
+                  {navItems.find((n) => n.id === activeTab)?.label ?? 'Home'}
+                </h1>
+              </div>
+            )}
           </div>
 
           <button
@@ -4901,7 +4912,7 @@ export function App() {
               setAccountMenuView('main');
               setAccountMenuOpen((v) => !v);
             }}
-            className="w-8 h-8 rounded-full bg-white/[0.09] border border-white/10 font-black text-xs flex items-center justify-center shrink-0 active:scale-95 transition relative overflow-hidden"
+            className="w-9 h-9 rounded-full bg-white/[0.1] border border-white/15 font-black text-xs flex items-center justify-center shrink-0 active:scale-95 transition relative overflow-hidden shadow-md"
             title="Account & Settings"
             aria-label="Account and Settings"
           >
@@ -4910,7 +4921,7 @@ export function App() {
             ) : userProfile.name !== 'Listener' ? (
               <span>{userProfile.name[0]?.toUpperCase()}</span>
             ) : (
-              <User className="w-3.5 h-3.5 text-white/85" />
+              <User className="w-4 h-4 text-white/85" />
             )}
           </button>
         </div>
@@ -5435,9 +5446,11 @@ export function App() {
           onClick={() => {
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
-          className={`grid h-[52px] w-[52px] place-items-center rounded-full border border-white/10 bg-zinc-900/90 text-[var(--ink-primary)] shadow-xl backdrop-blur-xl active:scale-90 transition ${
-            dockCompact ? 'pointer-events-auto' : 'pointer-events-none'
-          }`}
+          className={`grid h-[52px] w-[52px] place-items-center rounded-full shadow-xl active:scale-90 transition ${
+            isLight
+              ? 'bg-white/90 border border-black/10 text-[var(--ink-primary)] backdrop-blur-2xl'
+              : 'liquid-glass-dock text-[var(--ink-primary)]'
+          } ${dockCompact ? 'pointer-events-auto' : 'pointer-events-none'}`}
           aria-label={`Back to top of ${navItems.find((n) => n.id === activeTab)?.label ?? 'page'}`}
         >
           {React.createElement(navItems.find((n) => n.id === activeTab)?.icon ?? Home, { className: 'h-[22px] w-[22px]' })}
@@ -5445,16 +5458,18 @@ export function App() {
         <button
           tabIndex={dockCompact ? 0 : -1}
           onClick={() => navigateTab('search')}
-          className={`grid h-[52px] w-[52px] place-items-center rounded-full border border-white/10 bg-zinc-900/90 text-white/85 shadow-xl backdrop-blur-xl active:scale-90 transition ${
-            dockCompact ? 'pointer-events-auto' : 'pointer-events-none'
-          }`}
+          className={`grid h-[52px] w-[52px] place-items-center rounded-full shadow-xl active:scale-90 transition ${
+            isLight
+              ? 'bg-white/90 border border-black/10 text-zinc-900 backdrop-blur-2xl'
+              : 'liquid-glass-dock text-white/90'
+          } ${dockCompact ? 'pointer-events-auto' : 'pointer-events-none'}`}
           aria-label="Search"
         >
           <Search className="h-[22px] w-[22px]" />
         </button>
       </div>
 
-      {/* Mobile bottom navigation: Home, Search, Library, Pod */}
+      {/* Mobile bottom navigation: Floating Liquid Glass Pill Dock */}
       <div
         className={`lg:hidden fixed bottom-0 left-3 right-3 z-30 pb-[max(0.6rem,env(safe-area-inset-bottom))] srn-gpu transition-all duration-300 ease-out ${
           dockCompact ? 'translate-y-[130%] opacity-0 pointer-events-none' : 'translate-y-0 opacity-100'
@@ -5462,7 +5477,11 @@ export function App() {
         aria-hidden={dockCompact}
       >
         <nav
-          className="grid h-[52px] w-full grid-cols-5 items-center gap-0.5 rounded-full border border-white/10 bg-gradient-to-b from-zinc-800/95 to-zinc-950/95 px-1.5 shadow-2xl backdrop-blur-xl"
+          className={`grid h-[56px] w-full grid-cols-5 items-center gap-1 rounded-full px-1.5 ${
+            isLight
+              ? 'bg-white/90 border border-black/10 shadow-2xl backdrop-blur-2xl text-zinc-900'
+              : 'liquid-glass-dock text-white'
+          }`}
           aria-label="Mobile Navigation"
         >
           {navItems.map((item) => {
@@ -5473,11 +5492,21 @@ export function App() {
                 key={item.id}
                 onClick={() => navigateTab(item.id)}
                 aria-current={active ? 'page' : undefined}
-                className={`h-[44px] min-w-0 rounded-full flex flex-col items-center justify-center gap-0.5 text-[9px] font-semibold transition active:scale-95 ${
-                  active ? 'text-white' : 'text-white/55 hover:text-white/90'
+                className={`h-[44px] min-w-0 rounded-full flex flex-col items-center justify-center gap-0.5 text-[9.5px] font-bold transition-all active:scale-95 ${
+                  active
+                    ? isLight
+                      ? 'bg-black/[0.08] text-[var(--ink-primary)] shadow-inner'
+                      : 'bg-white/[0.14] text-white shadow-inner'
+                    : isLight
+                    ? 'text-zinc-600 hover:text-zinc-950'
+                    : 'text-white/60 hover:text-white/95'
                 }`}
               >
-                <Icon className={`h-[15px] w-[15px] ${active ? 'stroke-[2.2]' : 'stroke-[1.7]'}`} />
+                <Icon
+                  className={`h-[16px] w-[16px] transition-transform ${
+                    active ? 'stroke-[2.3] scale-105 text-[var(--ink-primary)]' : 'stroke-[1.8]'
+                  }`}
+                />
                 <span className="max-w-full truncate">{item.shortLabel}</span>
               </button>
             );

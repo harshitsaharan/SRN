@@ -30,6 +30,32 @@
     inset 0 -1px 0 rgba(255, 255, 255, 0.08);
 }
 
+.liquid-glass-dock {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(28, 28, 34, 0.72) 26%,
+    rgba(16, 16, 20, 0.84) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  backdrop-filter: blur(28px) saturate(195%);
+  -webkit-backdrop-filter: blur(28px) saturate(195%);
+  box-shadow:
+    0 18px 42px -10px rgba(0, 0, 0, 0.85),
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+}
+
+[data-glass="frosted"] .liquid-glass-dock {
+  background: rgba(24, 24, 30, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(30px) saturate(125%);
+  -webkit-backdrop-filter: blur(30px) saturate(125%);
+  box-shadow:
+    0 14px 34px -8px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
 .liquid-glass-sheet {
   background: linear-gradient(
     162deg,
@@ -168,6 +194,44 @@ input[type="range"].srn-slider:hover::-webkit-slider-thumb {
   transform: scale(1.18);
 }
 
+/* Sleek Apple Music pill seekbar (clean bar at rest, crisp pill glow on drag/hover) */
+input[type="range"].srn-apple-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 5px;
+  border-radius: 9999px;
+  cursor: pointer;
+  transition: height 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+input[type="range"].srn-apple-slider:hover,
+input[type="range"].srn-apple-slider:active {
+  height: 7px;
+}
+
+input[type="range"].srn-apple-slider::-webkit-slider-runnable-track {
+  height: 100%;
+  border-radius: 9999px;
+}
+
+input[type="range"].srn-apple-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: #ffffff;
+  opacity: 0;
+  transform: scale(0.7);
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+
+input[type="range"].srn-apple-slider:hover::-webkit-slider-thumb,
+input[type="range"].srn-apple-slider:active::-webkit-slider-thumb {
+  opacity: 1;
+  transform: scale(1.15);
+}
+
 /* ============================================================
    SRN App-Wide GPU-Composited Animation System
    ============================================================ */
@@ -191,6 +255,30 @@ input[type="range"].srn-slider:hover::-webkit-slider-thumb {
   to {
     opacity: 1;
     transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes srnLyricLineIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes srnArtExpand {
+  from {
+    opacity: 0.85;
+    transform: scale(0.88);
+    border-radius: 1.5rem;
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+    border-radius: 1rem;
   }
 }
 
@@ -343,6 +431,16 @@ input[type="range"].srn-slider:hover::-webkit-slider-thumb {
 
 .srn-fade-in {
   animation: srnFadeIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.srn-lyric-line-in {
+  animation: srnLyricLineIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.srn-art-expand {
+  animation: srnArtExpand 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
   will-change: transform, opacity;
 }
 
