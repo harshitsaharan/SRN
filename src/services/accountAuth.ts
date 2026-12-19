@@ -93,44 +93,50 @@ export function validatePasswordStrength(password: string): string | null {
   return null;
 }
 
-export async function hashSecret(secret: string, existingSaltHex?: string): Promise<HashedSecret> {
+// The password check value is derived with a domain-separated salt. If it used the plain salt it would be
+// identical to the AES vault key (same password, salt, iterations and hash), and anyone who could read the
+// stored hash from localStorage could decrypt the vault without knowing the password.
+const VERIFIER_DOMAIN = encoder.encode('srn-password-verifier-v2');
+
+async function pbkdf2Bits(secret: string, saltBytes: Uint8Array): Promise<string> {
   const cryptoApi = getCryptoApi();
-  const saltHex = existingSaltHex || generateSaltHex(16);
-  const keyMaterial = await cryptoApi.subtle.importKey(
-    'raw',
-    encoder.encode(secret),
-    'PBKDF2',
-    false,
-    ['deriveBits']
-  );
+  const keyMaterial = await cryptoApi.subtle.importKey('raw', encoder.encode(secret), 'PBKDF2', false, ['deriveBits']);
   const bits = await cryptoApi.subtle.deriveBits(
-    {
-      name: 'PBKDF2',
-      salt: toArrayBuffer(hexToBytes(saltHex)),
-      iterations: PBKDF2_ITERATIONS,
-      hash: 'SHA-256',
-    },
+    { name: 'PBKDF2', salt: toArrayBuffer(saltBytes), iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' },
     keyMaterial,
     256
   );
-  return {
-    hashHex: bytesToHex(new Uint8Array(bits)),
-    saltHex,
-  };
+  return bytesToHex(new Uint8Array(bits));
 }
 
-export async function verifySecret(
+export async function hashSecret(secret: string, existingSaltHex?: string): Promise<HashedSecret> {
+  const saltHex = existingSaltHex || generateSaltHex(16);
+  const salt = hexToBytes(saltHex);
+  const separated = new Uint8Array(salt.length + VERIFIER_DOMAIN.length);
+  separated.set(salt, 0);
+  separated.set(VERIFIER_DOMAIN, salt.length);
+  return { hashHex: await pbkdf2Bits(secret, separated), saltHex };
+}
+
+/** 'v2' = current scheme; 'legacy' = old hash that equals the vault key (should be upgraded after login). */
+export async function verifySecretDetailed(
   secret: string,
   expectedHashHex?: string,
   saltHex?: string
-): Promise<boolean> {
-  if (!secret || !expectedHashHex || !saltHex) return false;
+): Promise<'v2' | 'legacy' | null> {
+  if (!secret || !expectedHashHex || !saltHex) return null;
   try {
     const derived = await hashSecret(secret, saltHex);
-    return constantTimeEqualHex(derived.hashHex, expectedHashHex);
+    if (constantTimeEqualHex(derived.hashHex, expectedHashHex)) return 'v2';
+    const legacy = await pbkdf2Bits(secret, hexToBytes(saltHex));
+    return constantTimeEqualHex(legacy, expectedHashHex) ? 'legacy' : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export async function verifySecret(secret: string, expectedHashHex?: string, saltHex?: string): Promise<boolean> {
+  return (await verifySecretDetailed(secret, expectedHashHex, saltHex)) !== null;
 }
 
 export async function deriveVaultKey(

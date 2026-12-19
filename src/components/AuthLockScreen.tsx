@@ -17,6 +17,7 @@ import {
   hashSecret,
   validatePasswordStrength,
   verifySecret,
+  verifySecretDetailed,
 } from '../services/accountAuth';
 import {
   createLocalProfileId,
@@ -120,7 +121,24 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [failedAttempts, setFailedAttempts] = useState(0);
-  const [lockoutUntil, setLockoutUntil] = useState(0);
+  // The cool-down survives a reload, so refreshing the page does not give unlimited password guesses.
+  const [lockoutUntil, setLockoutUntilState] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('srn_auth_lockout_until_v1') || 0);
+      return saved > Date.now() ? saved : 0;
+    } catch {
+      return 0;
+    }
+  });
+  const setLockoutUntil = (value: number) => {
+    setLockoutUntilState(value);
+    try {
+      if (value) localStorage.setItem('srn_auth_lockout_until_v1', String(value));
+      else localStorage.removeItem('srn_auth_lockout_until_v1');
+    } catch {
+      /* storage unavailable */
+    }
+  };
   const [cooldownRemainingSec, setCooldownRemainingSec] = useState(0);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -402,10 +420,11 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
 
     setBusy(true);
     try {
-      const verified =
+      const scheme =
         usePinMode && resolvedTarget.pinHash && resolvedTarget.pinSalt
-          ? await verifySecret(password, resolvedTarget.pinHash, resolvedTarget.pinSalt)
-          : await verifySecret(password, resolvedTarget.passwordHash, resolvedTarget.passwordSalt);
+          ? await verifySecretDetailed(password, resolvedTarget.pinHash, resolvedTarget.pinSalt)
+          : await verifySecretDetailed(password, resolvedTarget.passwordHash, resolvedTarget.passwordSalt);
+      const verified = scheme !== null;
 
       if (!verified) {
         registerFailure(usePinMode ? 'Incorrect PIN.' : 'Incorrect email or password.');
@@ -429,8 +448,14 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
         setBusy(false);
         return;
       }
+      // Accounts made before the verifier was separated from the vault key get a fresh, independent check value.
+      let signedInProfile = resolvedTarget;
+      if (scheme === 'legacy' && !usePinMode) {
+        const upgraded = await hashSecret(password);
+        signedInProfile = { ...resolvedTarget, passwordHash: upgraded.hashHex, passwordSalt: upgraded.saltHex };
+      }
       await onAuthenticated({
-        profile: resolvedTarget,
+        profile: signedInProfile,
         snapshot: decrypted.snapshot,
         key: decrypted.key,
         saltHex: decrypted.saltHex,
