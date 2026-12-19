@@ -8,10 +8,10 @@ def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
 android {
-    namespace = "com.auris.musicplayer"
+    namespace = "com.srn.musicplayer"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.auris.musicplayer"
+        applicationId "com.srn.musicplayer"
         minSdkVersion rootProject.ext.minSdkVersion
         def buildVersionCode = (project.findProperty('versionCode') ?: '1').toString()
         versionCode = buildVersionCode.toInteger()

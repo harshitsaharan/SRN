@@ -3,9 +3,9 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    tools:context="com.auris.musicplayer.MainActivity">
+    tools:context="com.srn.musicplayer.MainActivity">
 
-    <com.auris.musicplayer.SrnBackgroundWebView
+    <com.srn.musicplayer.SrnBackgroundWebView
         android:id="@+id/webview"
         android:layout_width="fill_parent"
         android:layout_height="fill_parent" />

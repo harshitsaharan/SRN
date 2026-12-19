@@ -1,8 +1,8 @@
--keep public class com.auris.musicplayer.SrnBackgroundWebView {
+-keep public class com.srn.musicplayer.SrnBackgroundWebView {
     public <init>(android.content.Context, android.util.AttributeSet);
     *;
 }
--keep public class com.auris.musicplayer.SrnMediaService { *; }
+-keep public class com.srn.musicplayer.SrnMediaService { *; }
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }

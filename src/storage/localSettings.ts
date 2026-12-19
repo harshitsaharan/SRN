@@ -11,27 +11,9 @@ const KEY_SAVED_ONLINE_TRACKS = 'srn_saved_online_tracks_v1';
 const KEY_PLAYBACK_STATE = 'srn_playback_state_v1';
 const KEY_SMART_SHUFFLE_MIGRATED = 'srn_smart_shuffle_default_v2';
 
-const LEGACY_KEYS: Record<string, string> = {
-  [KEY_SETTINGS]: 'auris_settings_v1',
-  [KEY_FAVORITES]: 'auris_favorites_v1',
-  [KEY_BANNED]: 'auris_banned_v1',
-  [KEY_RECENT]: 'auris_recent_v1',
-  [KEY_FLOW_STATS]: 'auris_flow_stats_v1',
-  [KEY_SEARCH_HISTORY]: 'auris_search_history_v1',
-};
-
 function readStorageItem(key: string): string | null {
   try {
-    const val = localStorage.getItem(key);
-    if (val !== null) return val;
-    const legacyKey = LEGACY_KEYS[key];
-    if (legacyKey) {
-      const legacyVal = localStorage.getItem(legacyKey);
-      if (legacyVal !== null) {
-        localStorage.setItem(key, legacyVal);
-        return legacyVal;
-      }
-    }
+    return localStorage.getItem(key);
   } catch {
     // Ignore storage access errors
   }

@@ -1,7 +1,11 @@
 node_modules/
 build/
 dist/
+dev-dist/
 coverage/
+.aistudio/
+*.tsbuildinfo
+*.apk
 .DS_Store
 *.log
 .env*

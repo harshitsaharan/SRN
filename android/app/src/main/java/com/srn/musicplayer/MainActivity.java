@@ -1,4 +1,4 @@
-package com.auris.musicplayer;
+package com.srn.musicplayer;
 
 import android.Manifest;
 import android.app.DownloadManager;

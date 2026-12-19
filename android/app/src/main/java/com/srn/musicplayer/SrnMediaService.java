@@ -1,4 +1,4 @@
-package com.auris.musicplayer;
+package com.srn.musicplayer;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -29,11 +29,11 @@ public class SrnMediaService extends Service {
     public static final String CHANNEL_ID = "snr_media_playback_channel";
     public static final int NOTIFICATION_ID = 4109;
 
-    public static final String ACTION_UPDATE = "com.auris.musicplayer.ACTION_UPDATE";
-    public static final String ACTION_PREV = "com.auris.musicplayer.ACTION_PREV";
-    public static final String ACTION_PLAY_PAUSE = "com.auris.musicplayer.ACTION_PLAY_PAUSE";
-    public static final String ACTION_NEXT = "com.auris.musicplayer.ACTION_NEXT";
-    public static final String ACTION_STOP = "com.auris.musicplayer.ACTION_STOP";
+    public static final String ACTION_UPDATE = "com.srn.musicplayer.ACTION_UPDATE";
+    public static final String ACTION_PREV = "com.srn.musicplayer.ACTION_PREV";
+    public static final String ACTION_PLAY_PAUSE = "com.srn.musicplayer.ACTION_PLAY_PAUSE";
+    public static final String ACTION_NEXT = "com.srn.musicplayer.ACTION_NEXT";
+    public static final String ACTION_STOP = "com.srn.musicplayer.ACTION_STOP";
 
     private static volatile boolean keepAliveActive = false;
 

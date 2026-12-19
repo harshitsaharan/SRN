@@ -1,4 +1,4 @@
-package com.auris.musicplayer;
+package com.srn.musicplayer;
 
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;

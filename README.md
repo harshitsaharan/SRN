@@ -1,22 +1,50 @@
-# SRN - Web Audio Player
+# SRN — Web Audio Player
 
-Modern Liquid Glass & Frosted Glass music player for Web and Android (`SRN.apk`), featuring:
+A modern, cross-platform music player for Web, PWA, and Android built with React, TypeScript, Web Audio DSP, and Capacitor.
 
-- 320kbps online streaming & synced lyrics
-- 10-band EQ (`Vocal Clarity`, `Bass Boost`, `Club`), Spatial Atmos Wide Mode & Automix V2
-- Native Android lock screen & notification player controls (`SrnMediaService`)
-- Direct local song downloading (`Downloads/SRN/`) & resume-where-left-off playback persistence
-- 5-step SRN Setup Studio & Listener Pass, Playlists, and non-repeating Fisher-Yates Shuffle
+## Features
 
-## Checking queue quality (dev tool)
+- **Adaptive Audio Engine**: Multi-band equalizer presets, spatial audio enhancement, loudness normalization, and smooth track transitions.
+- **Smart Queue & Discovery**: Context-aware playback queues, personalized mixes, rewind stats, and synced lyrics support.
+- **Offline & Local Library**: Import local audio and `.lrc` lyrics files, manage playlists, and cache tracks for offline listening.
+- **Cross-Platform Experience**: Responsive Liquid & Frosted Glass UI for desktop/mobile browsers, installable PWA, and native Android playback controls.
 
-Run `npm run dev`, open http://localhost:3000, press F12 and in the Console run:
+## Tech Stack
 
-```js
-await srnQueueReport()                                      // built-in list of well-known songs
-await srnQueueReport(['2pac all eyez on me', 'arijit singh tum hi ho'])
-copy(await srnQueueReport())                                // copy the whole report to the clipboard
+- **Frontend**: React 19, TypeScript, Vite, Tailwind CSS
+- **Audio & Storage**: Web Audio API, IndexedDB, LocalStorage
+- **Mobile**: Capacitor (Android)
+
+## Getting Started
+
+### Prerequisites
+
+- Node.js 20+ and npm
+
+### Installation & Development
+
+```bash
+npm install
+npm run dev
 ```
 
-It builds the real queue for each song with the real network and flags rows that look wrong
-(`OFF-GENRE`, `NO-GENRE-INFO`, `SAME-ARTIST-4+`, `DUPLICATE`). The tool exists only in dev mode and is not in the app build.
+The development server runs at `http://localhost:3000`.
+
+### Available Scripts
+
+| Command | Description |
+| --- | --- |
+| `npm run dev` | Start the local Vite development server |
+| `npm run build` | Type-check and build production assets to `dist/` |
+| `npm run preview` | Preview the production build locally |
+| `npm run lint` | Run TypeScript type checking (`tsc --noEmit`) |
+| `npm test` | Run the unit test suite |
+
+## Android Build
+
+```bash
+npm run build
+npx cap sync android
+```
+
+Open the `android/` directory in Android Studio or build using the Gradle wrapper inside `android/` to generate an APK.
