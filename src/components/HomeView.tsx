@@ -1423,78 +1423,85 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           <button
             type="button"
             onClick={() => setRewindOpen(true)}
-            className="inline-flex items-center gap-1 text-left group"
+            className="flex w-full items-center justify-between text-left group"
           >
-            <h2 className="text-[19px] sm:text-[21px] font-black tracking-tight">Top Picks for You</h2>
+            <h2 className="inline-flex items-center gap-2 text-[19px] sm:text-[21px] font-black tracking-tight">
+              <Sparkles className="w-4 h-4 text-white/90 shrink-0" />
+              <span>Top Picks for You</span>
+            </h2>
             <ChevronRight className={`w-4 h-4 transition-transform group-hover:translate-x-0.5 ${muted}`} />
           </button>
         </div>
 
         <div className="flex gap-3.5 overflow-x-auto pb-1.5 snap-x">
-          {/* Replay Card -> opens full Replay stats screen */}
+          {/* Replay Card -> 1:1 Square visual + below-card title & subtitle */}
           <button
             type="button"
             onClick={() => setRewindOpen(true)}
-            className="snap-start shrink-0 w-[166px] sm:w-[192px] h-[212px] sm:h-[238px] rounded-[20px] overflow-hidden relative text-left shadow-2xl border border-white/15 srn-card-interactive group"
-            style={{
-              background: 'linear-gradient(155deg, #fbbf24 0%, #f97316 48%, #dc2626 100%)',
-            }}
+            className="snap-start shrink-0 w-[164px] sm:w-[186px] text-left srn-card-interactive group"
           >
             <div
-              className="absolute -right-8 -top-8 w-36 h-36 rounded-full blur-xl opacity-45 pointer-events-none"
-              style={{ background: 'radial-gradient(circle, #fef08a 0%, transparent 70%)' }}
-            />
-            <div className="relative h-full flex flex-col justify-between p-3.5">
-              <div className="flex items-start justify-between">
-                <span className="text-[22px] sm:text-[25px] font-black tracking-tight text-white drop-shadow">
-                  Replay
-                </span>
-                <div className="w-10 h-10 rounded-xl bg-white/18 backdrop-blur-md border border-white/25 flex items-center justify-center shadow-lg rotate-6 group-hover:rotate-12 transition-transform">
-                  <Music className="w-5 h-5 text-white" />
+              className="relative w-[164px] h-[164px] sm:w-[186px] sm:h-[186px] rounded-[14px] overflow-hidden shadow-xl border border-white/10"
+              style={{
+                background: 'linear-gradient(145deg, #ff512f 0%, #ff9900 48%, #d946ef 100%)',
+              }}
+            >
+              <div
+                className="absolute -right-6 -top-6 w-28 h-28 rounded-full blur-xl opacity-45 pointer-events-none"
+                style={{ background: 'radial-gradient(circle, #fef08a 0%, transparent 70%)' }}
+              />
+              <div className="relative h-full flex flex-col justify-between p-3.5">
+                <div className="flex justify-end">
+                  <Music className="w-5 h-5 text-white drop-shadow group-hover:rotate-12 transition-transform" />
                 </div>
-              </div>
-              <div className="space-y-0.5 pt-8 bg-gradient-to-t from-black/55 via-black/25 to-transparent -mx-3.5 -mb-3.5 px-3.5 pb-3.5">
-                <div className="text-[14px] font-extrabold text-white leading-tight">Replay</div>
-                <div className="text-[11px] leading-snug text-white/85 line-clamp-2">
-                  Your top songs, artists, albums and genres
+                <div className="space-y-0.5">
+                  <div className="text-[18px] font-black text-white leading-tight drop-shadow-sm">
+                    Replay
+                  </div>
+                  <div className="text-[12px] leading-snug text-white/90 font-medium line-clamp-3">
+                    Your top songs, artists, albums and genres
+                  </div>
                 </div>
               </div>
             </div>
+            <div className="mt-2 text-[14px] font-bold truncate">Replay</div>
+            <div className={`text-[12px] truncate ${muted}`}>
+              Your top songs, artists, albums and genres
+            </div>
           </button>
 
-          {/* FLOW Card (opens Flow mood sheet when available) */}
+          {/* FLOW Card -> 1:1 Square iridescent silver visual + below-card title & subtitle */}
           <button
             type="button"
             onClick={() => (onUpdateFlowTuner ? setFlowSheetOpen(true) : onStartFlow())}
-            className="snap-start shrink-0 w-[166px] sm:w-[192px] h-[212px] sm:h-[238px] rounded-[20px] overflow-hidden relative text-left shadow-2xl border border-white/20 srn-card-interactive group"
-            style={{
-              background:
-                'linear-gradient(145deg, #f3e8ff 0%, #fde2e4 34%, #dbeafe 68%, #94a3b8 100%)',
-            }}
+            className="snap-start shrink-0 w-[164px] sm:w-[186px] text-left srn-card-interactive group"
           >
             <div
-              className="absolute inset-0 opacity-70 pointer-events-none"
+              className="relative w-[164px] h-[164px] sm:w-[186px] sm:h-[186px] rounded-[14px] overflow-hidden shadow-xl border border-white/15"
               style={{
                 background:
-                  'radial-gradient(circle at 72% 28%, rgba(255,255,255,0.85) 0%, transparent 55%)',
+                  'linear-gradient(125deg, #d8d4d0 0%, #f5e6e0 22%, #e0c3fc 38%, #fde2b8 54%, #a8edea 68%, #e9d5ff 84%, #d6d3d1 100%)',
               }}
-            />
-            <div className="relative h-full flex flex-col justify-between p-3.5">
-              <div className="flex-1 flex items-center justify-center">
-                <span className="text-[28px] sm:text-[32px] font-black tracking-[0.14em] text-zinc-900/85 drop-shadow-sm group-hover:scale-105 transition-transform">
+            >
+              <div
+                className="absolute inset-0 opacity-65 pointer-events-none"
+                style={{
+                  background:
+                    'linear-gradient(115deg, transparent 22%, rgba(255,255,255,0.65) 45%, transparent 68%)',
+                }}
+              />
+              <div className="relative h-full w-full flex items-center justify-center">
+                <Music className="absolute w-20 h-20 text-white/55 drop-shadow-md -rotate-6 group-hover:scale-105 transition-transform" />
+                <span className="relative z-10 text-[25px] sm:text-[28px] font-black tracking-tight text-zinc-950">
                   FLOW
                 </span>
               </div>
-              <div className="space-y-0.5 pt-6 bg-gradient-to-t from-zinc-950/75 via-zinc-950/40 to-transparent -mx-3.5 -mb-3.5 px-3.5 pb-3.5">
-                <div className="text-[14px] font-extrabold text-white leading-tight">FLOW</div>
-                <div className="text-[11px] leading-snug text-white/85 line-clamp-2">
-                  Your personal soundtrack, tuned as you listen
-                </div>
-              </div>
             </div>
+            <div className="mt-2 text-[14px] font-bold truncate">Flow</div>
+            <div className={`text-[12px] truncate ${muted}`}>Your personal soundtrack</div>
           </button>
 
-          {/* Personal Artist Mix Cards */}
+          {/* Personal Artist Mix Cards -> matching 1:1 Square + below-card title & subtitle */}
           {topMixCards.slice(0, 6).map((mix) => {
             const trendingArt = trendingTracks.find((t) =>
               t.artist.toLowerCase().includes(mix.artist.toLowerCase())
@@ -1518,35 +1525,19 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                     [mix.artist]
                   )
                 }
-                className="snap-start shrink-0 w-[166px] sm:w-[192px] h-[212px] sm:h-[238px] rounded-[20px] overflow-hidden relative text-left shadow-2xl border border-white/15 bg-zinc-900 srn-card-interactive group"
+                className="snap-start shrink-0 w-[164px] sm:w-[186px] text-left srn-card-interactive group"
               >
-                <ArtistAvatar
-                  src={fallbackCover}
-                  name={mix.artist}
-                  className="h-full w-full"
-                  imgClassName="transition-transform duration-500 group-hover:scale-105"
-                  textClassName="text-4xl opacity-80"
-                />
-                <div
-                  className="absolute inset-0"
-                  style={{
-                    background: `linear-gradient(180deg, rgba(0,0,0,0.06) 25%, rgba(0,0,0,0.88) 100%)`,
-                  }}
-                />
-                <span
-                  className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-white bg-black/50 backdrop-blur-md border border-white/15"
-                >
-                  <span className="w-1.5 h-1.5 rounded-full" style={{ background: mix.accent }} />
-                  Mix
-                </span>
-                <div className="absolute inset-x-0 bottom-0 p-3.5 space-y-0.5">
-                  <div className="text-[14px] font-extrabold text-white truncate leading-tight">
-                    {mix.title}
-                  </div>
-                  <div className="text-[11px] leading-snug text-white/75 line-clamp-2">
-                    {mix.subtitle}
-                  </div>
+                <div className="relative w-[164px] h-[164px] sm:w-[186px] sm:h-[186px] rounded-[14px] overflow-hidden shadow-xl border border-white/10 bg-zinc-900">
+                  <ArtistAvatar
+                    src={fallbackCover}
+                    name={mix.artist}
+                    className="h-full w-full"
+                    imgClassName="transition-transform duration-500 group-hover:scale-105"
+                    textClassName="text-4xl opacity-80"
+                  />
                 </div>
+                <div className="mt-2 text-[14px] font-bold truncate">{mix.title}</div>
+                <div className={`text-[12px] truncate ${muted}`}>{mix.subtitle}</div>
               </button>
             );
           })}
