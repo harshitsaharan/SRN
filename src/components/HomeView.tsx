@@ -2249,44 +2249,6 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         </section>
       )}
 
-      {/* Rewind: stats page built from the listener's own plays */}
-      <button
-        onClick={() => setRewindOpen(true)}
-        className="group relative flex w-full items-center gap-4 overflow-hidden rounded-3xl p-4 text-left text-white shadow-lg srn-card-interactive"
-        style={{ background: 'linear-gradient(120deg, var(--ink-primary), #1b1230 90%)' }}
-        aria-label="Open Rewind, your listening stats"
-      >
-        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-white/20">
-          <Sparkles className="h-7 w-7" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="text-[11px] font-bold uppercase tracking-widest text-white/70">Your listening</div>
-          <div className="truncate text-xl font-black leading-tight">Rewind</div>
-          <div className="truncate text-[12px] text-white/80">Top songs, artists, minutes and habits</div>
-        </div>
-        <Play className="h-5 w-5 shrink-0 fill-white" />
-      </button>
-      {rewindOpen &&
-        createPortal(
-          <RewindView
-            userId={userId ?? 'srn-default'}
-            userName={userName}
-            tracksById={tracksById}
-            currentTrackId={currentTrackId}
-            isLight={isLight}
-            onClose={() => setRewindOpen(false)}
-            onPlayList={(list, start) => {
-              setRewindOpen(false);
-              playList(list, start);
-            }}
-            onShuffleList={(list) => {
-              setRewindOpen(false);
-              shuffleList(list);
-            }}
-          />,
-          document.body
-        )}
-
       {/* Personal shelves: blends, because-you-played, dusty gems */}
       <PersonalShelves
         shelves={personalShelves}
@@ -2322,7 +2284,8 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         </>
       )}
 
-      {/* Vibe Stations */}
+      {/* Vibe Stations (shown on Radio, hidden on Home) */}
+      {radioMode && (
       <section className="space-y-2.5">
         <div className="flex items-center justify-between">
           <h2 className="text-base sm:text-lg font-extrabold tracking-tight">Vibe Stations</h2>
@@ -2416,6 +2379,47 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           </div>
         )}
       </section>
+      )}
+
+      {/* Rewind banner shown on Radio tab (hidden on Home); modal portal mounts for both Home Replay & Radio Rewind */}
+      {rewindOpen &&
+        createPortal(
+          <RewindView
+            userId={userId ?? 'srn-default'}
+            userName={userName}
+            tracksById={tracksById}
+            currentTrackId={currentTrackId}
+            isLight={isLight}
+            onClose={() => setRewindOpen(false)}
+            onPlayList={(list, start) => {
+              setRewindOpen(false);
+              playList(list, start);
+            }}
+            onShuffleList={(list) => {
+              setRewindOpen(false);
+              shuffleList(list);
+            }}
+          />,
+          document.body
+        )}
+      {radioMode && (
+        <button
+          onClick={() => setRewindOpen(true)}
+          className="group relative flex w-full items-center gap-4 overflow-hidden rounded-3xl p-4 text-left text-white shadow-lg srn-card-interactive"
+          style={{ background: 'linear-gradient(120deg, var(--ink-primary), #1b1230 90%)' }}
+          aria-label="Open Rewind, your listening stats"
+        >
+          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-white/20">
+            <Sparkles className="h-7 w-7" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-[11px] font-bold uppercase tracking-widest text-white/70">Your listening</div>
+            <div className="truncate text-xl font-black leading-tight">Rewind</div>
+            <div className="truncate text-[12px] text-white/80">Top songs, artists, minutes and habits</div>
+          </div>
+          <Play className="h-5 w-5 shrink-0 fill-white" />
+        </button>
+      )}
 
       <section className={`rounded-3xl border p-4 sm:p-5 space-y-3 ${cardBg}`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2489,7 +2493,9 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         )}
       </section>
 
-      {/* Popular radio & Featured Charts */}
+      {/* Popular radio & Featured Charts (shown on Radio, hidden on Home) */}
+      {radioMode && (
+      <>
       <section className="space-y-2.5">
         <div className="flex items-center justify-between">
           <h2 className="text-base sm:text-lg font-extrabold tracking-tight">Popular radio</h2>
@@ -2602,6 +2608,8 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           })}
         </div>
       </section>
+      </>
+      )}
     </div>
   );
 });
