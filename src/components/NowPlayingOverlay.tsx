@@ -22,6 +22,7 @@ import {
   Mic2,
   Moon,
   MoreHorizontal,
+  Music,
   Pause,
   Play,
   Radio,
@@ -154,7 +155,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
   const [artSwipeOffsetX, setArtSwipeOffsetX] = useState(0);
   const [downloading, setDownloading] = useState(false);
   const [heartBurstKey, setHeartBurstKey] = useState(0);
-  const [coverFramed, setCoverFramed] = useState(false);
+  const [coverExpanded, setCoverExpanded] = useState(false);
   const [closing, setClosing] = useState(false);
   const [dragY, setDragY] = useState(0);
   const [outputOpen, setOutputOpen] = useState(false);
@@ -182,12 +183,12 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
     if (isOpen) {
       setClosing(false);
       setDragY(0);
-      setCoverFramed(false);
+      setCoverExpanded(false);
     } else {
-      setCoverFramed(false);
+      setCoverExpanded(false);
       setOutputOpen(false);
     }
-  }, [isOpen]);
+  }, [isOpen, track?.id]);
 
   // Background takes the colour of the cover (purple cover, purple player; black-and-white cover, grey player).
   const tintCoverUrl = track?.coverUrl;
@@ -311,8 +312,8 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
     closeTimerRef.current = window.setTimeout(onClose, 240);
   };
 
-  const toggleCoverFramed = () => {
-    setCoverFramed((prev) => !prev);
+  const toggleCoverExpanded = () => {
+    setCoverExpanded((prev) => !prev);
   };
 
   const handleHeaderTouchStart = (e: React.TouchEvent) => {
@@ -344,9 +345,9 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
       }
     } else {
       lastArtTapRef.current = now;
-      // Single tap toggles between full-bleed edge-to-edge art and framed card; double-tap still favorites.
+      // Single tap toggles full-bleed expanded art vs centered rounded cover; double-tap favorites.
       if (tapTimerRef.current) window.clearTimeout(tapTimerRef.current);
-      tapTimerRef.current = window.setTimeout(toggleCoverFramed, 330);
+      tapTimerRef.current = window.setTimeout(toggleCoverExpanded, 330);
     }
   };
 
@@ -433,14 +434,14 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
         />
       </div>
 
-      {/* Top Header (floats cleanly over top edge of full-bleed cover on mobile; supports swipe-down to close) */}
+      {/* Top Header (minimal: clean down chevron + PLAYING FROM; floats over cover when expanded) */}
       <header
         onTouchStart={handleHeaderTouchStart}
         onTouchMove={handleHeaderTouchMove}
         onTouchEnd={handleHeaderTouchEnd}
         onTouchCancel={handleHeaderTouchEnd}
         className={`relative z-20 flex items-center justify-between px-4 sm:px-8 pt-[max(0.85rem,env(safe-area-inset-top))] pb-2 shrink-0 ${
-          mobileSubPane === 'none'
+          mobileSubPane === 'none' && coverExpanded
             ? 'max-lg:absolute max-lg:top-0 max-lg:inset-x-0 max-lg:bg-gradient-to-b max-lg:from-black/55 max-lg:via-black/25 max-lg:to-transparent max-lg:pb-6'
             : ''
         }`}
@@ -455,12 +456,15 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
           </button>
         ) : (
           <button
-            onClick={requestClose}
-            className="grid h-9 w-9 place-items-center rounded-full bg-black/25 lg:bg-white/12 backdrop-blur-md hover:bg-white/20 active:scale-95 transition"
-            aria-label="Minimize player"
-            title="Minimize"
+            onClick={() => {
+              if (coverExpanded) setCoverExpanded(false);
+              else requestClose();
+            }}
+            className="grid h-9 w-9 place-items-center rounded-full hover:bg-white/15 active:scale-95 transition"
+            aria-label={coverExpanded ? 'Shrink artwork' : 'Minimize player'}
+            title={coverExpanded ? 'Shrink artwork' : 'Minimize'}
           >
-            <ChevronDown className="w-5 h-5" />
+            <ChevronDown className="w-6 h-6" />
           </button>
         )}
 
@@ -473,25 +477,27 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        {/* Clean minimal spacer on mobile (matches 01:13-01:21); desktop keeps quick EQ & More */}
+        <div className="hidden lg:flex items-center gap-1.5 shrink-0">
           <button
             onClick={onOpenDsp}
-            className="grid h-9 w-9 sm:w-auto sm:px-3 sm:flex items-center justify-center gap-1.5 rounded-full bg-black/25 lg:bg-white/12 backdrop-blur-md hover:bg-white/20 text-xs font-semibold transition active:scale-95"
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-full bg-white/12 backdrop-blur-md border border-white/15 hover:bg-white/20 text-xs font-semibold transition active:scale-95"
             title="Audio DSP & Equalizer"
             aria-label="Audio DSP and Equalizer"
           >
             <Sliders className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
-            <span className="hidden sm:inline">EQ</span>
+            <span>EQ</span>
           </button>
           <button
             onClick={() => setMoreMenuOpen(true)}
-            className="grid h-9 w-9 place-items-center rounded-full bg-black/25 lg:bg-white/12 backdrop-blur-md hover:bg-white/20 transition active:scale-95"
+            className="grid h-9 w-9 place-items-center rounded-full bg-white/12 backdrop-blur-md border border-white/15 hover:bg-white/20 transition active:scale-95"
             aria-label="More options"
             title="More options"
           >
             <MoreHorizontal className="w-4 h-4" />
           </button>
         </div>
+        <span className="lg:hidden w-9 shrink-0" />
       </header>
 
       {/* Mobile Full Lyrics / Queue Sub-Pane */}
@@ -563,21 +569,21 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
           mobileSubPane !== 'none' ? 'hidden lg:grid' : 'grid'
         } grid-cols-1 lg:grid-cols-12`}
       >
-        {/* Left: Edge-to-Edge Expanding Artwork + Track Meta + Live Inline Lyric + Transport */}
-        <div className="lg:col-span-5 flex flex-col lg:justify-center max-lg:justify-between gap-2 sm:gap-3.5 min-h-0 max-lg:h-full">
-          {/* Full-Bleed Feathered Cover on Mobile (auto-expands on open; single-tap toggles framed) */}
-          <div className="mx-auto w-full lg:max-w-[400px]">
+        {/* Left: Centered Rounded Cover (taps to expand full-bleed edge-to-edge) + Track Meta + Live Lyric + Transport */}
+        <div className="lg:col-span-5 flex flex-col lg:justify-center max-lg:justify-between gap-2.5 sm:gap-3.5 min-h-0 max-lg:h-full">
+          {/* Album Artwork (starts crisp centered rounded-2xl; single tap expands full-bleed edge-to-edge) */}
+          <div className={`mx-auto w-full lg:max-w-[400px] ${!coverExpanded ? 'max-lg:mt-auto max-lg:px-5' : ''}`}>
           <div
             ref={coverRef}
             className={`relative mx-auto transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-              coverFramed
-                ? 'max-lg:mt-[max(4rem,calc(env(safe-area-inset-top)+3.25rem))] max-lg:w-[min(82%,380px)] lg:w-full'
-                : 'w-full lg:w-full'
+              coverExpanded
+                ? 'w-full lg:w-full'
+                : 'w-[min(100%,390px,max(220px,calc(100svh-410px)))] lg:w-full'
             }`}
           >
-            {isPlaying && coverFramed && (
+            {isPlaying && !coverExpanded && (
               <div
-                className="hidden lg:block absolute -inset-4 rounded-[2rem] blur-2xl pointer-events-none srn-breath-glow"
+                className="absolute -inset-4 rounded-[2rem] blur-2xl pointer-events-none srn-breath-glow"
                 style={{ background: 'var(--ink-glow)' }}
               />
             )}
@@ -595,7 +601,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                       transition: 'none',
                     }
                   : {}),
-                ...(!coverFramed
+                ...(coverExpanded
                   ? {
                       WebkitMaskImage:
                         'linear-gradient(180deg, rgba(0,0,0,0.88) 0%, #000 14%, #000 74%, transparent 100%)',
@@ -604,11 +610,11 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                     }
                   : {}),
               }}
-              title="Tap to toggle framed view • Swipe artwork to skip • Double-tap to favorite"
-              className={`relative w-full aspect-square max-lg:max-h-[54svh] overflow-hidden cursor-pointer select-none srn-art-expand touch-pan-y transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                coverFramed
-                  ? 'rounded-2xl shadow-[0_24px_65px_rgba(0,0,0,0.68)] lg:rounded-2xl'
-                  : 'rounded-none lg:rounded-2xl lg:shadow-[0_24px_65px_rgba(0,0,0,0.68)]'
+              title="Tap to expand full-bleed • Swipe artwork to skip • Double-tap to favorite"
+              className={`relative w-full aspect-square overflow-hidden cursor-pointer select-none touch-pan-y transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                coverExpanded
+                  ? 'max-lg:max-h-[54svh] rounded-none lg:rounded-2xl lg:shadow-[0_24px_65px_rgba(0,0,0,0.68)]'
+                  : 'rounded-2xl shadow-[0_24px_65px_rgba(0,0,0,0.68)]'
               }`}
             >
               <img
@@ -616,7 +622,9 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 src={hdCoverUrl(track.coverUrl)}
                 alt={track.title}
                 draggable={false}
-                className="w-full h-full object-cover srn-cover-in"
+                className={`w-full h-full object-cover srn-cover-in transition-transform duration-700 ease-out ${
+                  isPlaying || coverExpanded ? 'scale-100' : 'scale-[0.95]'
+                }`}
               />
               {Math.abs(artSwipeOffsetX) > 16 && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/30 backdrop-blur-[2px] transition-opacity">
@@ -630,7 +638,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 </div>
               )}
               {settings.spatialEnabled && (
-                <span className="max-lg:top-[max(4rem,calc(env(safe-area-inset-top)+3.2rem))] lg:top-3 left-3 absolute inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-black/65 backdrop-blur-md border border-white/20">
+                <span className={`${coverExpanded ? 'max-lg:top-[max(4rem,calc(env(safe-area-inset-top)+3.2rem))] lg:top-3' : 'top-3'} left-3 absolute inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-black/65 backdrop-blur-md border border-white/20`}>
                   <Headphones className="w-3 h-3 text-[var(--ink-primary)]" />
                   SPATIAL
                 </span>
@@ -656,7 +664,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
           </div>
 
           {/* Controls Container (horizontal padding on mobile sits cleanly on controls only) */}
-          <div className={`max-lg:px-6 flex flex-col gap-3 sm:gap-3.5 ${!coverFramed ? 'max-lg:-mt-7 relative z-10' : ''}`}>
+          <div className={`max-lg:px-6 flex flex-col gap-3 sm:gap-3.5 ${coverExpanded ? 'max-lg:-mt-7 relative z-10' : 'max-lg:mt-auto'}`}>
 
           {/* Track Title, Artist, Favorite, More & Live Inline Synced Lyric */}
           <div className="mx-auto w-full max-w-[380px] space-y-1">
@@ -716,14 +724,17 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             >
               <span
                 key={activeLyricText || (lyricsLoading ? 'loading' : 'tap')}
-                className="srn-lyric-line-in inline-flex items-center gap-1 min-w-0 max-w-full"
+                className="srn-lyric-line-in inline-flex items-center gap-1.5 min-w-0 max-w-full"
               >
+                {!lyricsLoading && activeLyricText && (
+                  <Music className="w-3.5 h-3.5 shrink-0 text-white/75" />
+                )}
                 <span className="truncate">
                   {lyricsLoading
-                    ? 'Fetching the verses'
+                    ? 'Getting the lyrics'
                     : activeLyricText || 'Tap to open synced lyrics'}
                 </span>
-                <ChevronRight className="w-3.5 h-3.5 shrink-0 text-white/60" />
+                {!lyricsLoading && <ChevronRight className="w-3.5 h-3.5 shrink-0 text-white/60" />}
               </span>
             </button>
           </div>

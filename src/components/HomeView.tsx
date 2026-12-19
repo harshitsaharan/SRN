@@ -391,6 +391,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   const [activeMoodId, setActiveMoodId] = useState('all');
   const [flowSheetOpen, setFlowSheetOpen] = useState(false);
   const [flowTunerOpen, setFlowTunerOpen] = useState(false);
+  const [flowChipLabel, setFlowChipLabel] = useState('Flow');
   const [moodTracks, setMoodTracks] = useState<Track[]>([]);
   const [moodLoading, setMoodLoading] = useState(false);
   const [artistAvatars, setArtistAvatars] = useState<Record<string, ArtistMatch>>({});
@@ -1789,22 +1790,27 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
               )}
             </div>
 
-            {/* Flow Mood Chips (Flow, Chill, Workout, Focus, Discover) */}
+            {/* Flow Mood Chips (Flow, Love, Workout, Chill, Sad, Focus, Party) */}
             <div className="mt-5 flex gap-2 overflow-x-auto pb-1">
               {(
                 [
-                  ['flow', 'Flow'],
-                  ['chill', 'Chill'],
-                  ['energy', 'Workout'],
-                  ['focus', 'Focus'],
-                  ['discovery', 'Discover'],
+                  { id: 'Flow', mood: 'flow' },
+                  { id: 'Love', mood: 'chill' },
+                  { id: 'Workout', mood: 'energy' },
+                  { id: 'Chill', mood: 'chill' },
+                  { id: 'Sad', mood: 'focus' },
+                  { id: 'Focus', mood: 'focus' },
+                  { id: 'Party', mood: 'discovery' },
                 ] as const
-              ).map(([id, label]) => {
-                const active = settings.flowTuner.mood === id;
+              ).map(({ id, mood }) => {
+                const active = flowChipLabel === id;
                 return (
                   <button
                     key={id}
-                    onClick={() => onUpdateFlowTuner?.({ mood: id })}
+                    onClick={() => {
+                      setFlowChipLabel(id);
+                      onUpdateFlowTuner?.({ mood });
+                    }}
                     className={`shrink-0 rounded-full px-4 py-2 text-xs font-bold transition active:scale-95 ${
                       active
                         ? isLight
@@ -1815,7 +1821,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                         : 'bg-white/[0.09] text-white/85 hover:bg-white/15'
                     }`}
                   >
-                    {label}
+                    {id}
                   </button>
                 );
               })}

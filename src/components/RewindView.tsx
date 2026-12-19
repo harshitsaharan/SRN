@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Clock, Flame, Music, Play, Share2, Shuffle, Sparkles } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Clock, Flame, Music, Play, Share2, Shuffle, Sparkles } from 'lucide-react';
 import type { PlaybackEvent, Track } from '../types/music';
 import { loadPlaybackEvents } from '../storage/indexedDb';
 import { loadFlowStats } from '../storage/localSettings';
@@ -153,55 +153,124 @@ export const RewindView: React.FC<RewindViewProps> = ({
 
         {result && !empty && (
           <>
-            <div
-              className="relative mt-5 overflow-hidden rounded-3xl p-5 text-white shadow-2xl border border-white/10"
-              style={{ background: 'linear-gradient(150deg, #2d1f18 0%, #1b171d 55%, #111116 100%)' }}
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="text-[11px] font-bold uppercase tracking-widest text-white/60">
-                    {rewindTitle(period)}
+            {/* Horizontal Swipeable Replay Stat Cards (Minutes Listened, Top Song, Top Album) */}
+            <div className="mt-5 flex gap-3 overflow-x-auto pb-2 snap-x">
+              {/* Card 1: Minutes Listened */}
+              <div
+                className="snap-start shrink-0 w-[82vw] max-w-[330px] rounded-3xl p-5 text-white shadow-2xl border border-white/10 flex flex-col justify-between min-h-[168px]"
+                style={{ background: 'linear-gradient(150deg, #2d1f18 0%, #1b171d 55%, #111116 100%)' }}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="text-5xl font-black leading-none tracking-tight">{minutes.value}</div>
+                    <div className="mt-1.5 text-[11px] font-extrabold uppercase tracking-wider text-white/70">
+                      {minutes.unit}
+                    </div>
                   </div>
-                  <div className="mt-2 text-6xl font-black leading-none tracking-tight">{minutes.value}</div>
-                  <div className="mt-1 text-[11px] font-extrabold uppercase tracking-wider text-white/70">
-                    {minutes.unit}
-                  </div>
+                  <Music className="h-5 w-5 text-white/80 shrink-0" />
                 </div>
-                <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white/10 border border-white/15">
-                  <Music className="h-5 w-5 text-amber-300" />
-                </div>
-              </div>
-              <div className="mt-4 flex items-center justify-between gap-4 border-t border-white/10 pt-3.5 text-sm">
-                <div className="min-w-0">
-                  <div className="text-sm font-black uppercase tracking-wide truncate">
-                    {userName && userName !== 'Listener' ? userName : 'SRN Listener'}
+                <div className="mt-5 flex items-end justify-between gap-4 border-t border-white/10 pt-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-black uppercase tracking-wide truncate">
+                      {userName && userName !== 'Listener' ? userName : 'SRN LISTENER'}
+                    </div>
+                    <div className="text-[11px] text-white/60">
+                      {result.plays} Plays · {new Date().getFullYear()}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-white/60">
-                    {result.plays} Plays · {result.uniqueSongs} Songs
+                  <div className="text-right shrink-0">
+                    <div className="text-[10px] uppercase tracking-wider text-white/50">Period</div>
+                    <div className="text-xs font-extrabold">{rewindTitle(period)}</div>
                   </div>
-                </div>
-                <div className="text-right shrink-0">
-                  <div className="text-sm font-extrabold truncate max-w-[140px]">
-                    {result.artists.length > 0 ? result.artists[0].name : '-'}
-                  </div>
-                  <div className="text-[11px] text-white/60">Top artist</div>
                 </div>
               </div>
-              <div className="mt-5 flex gap-2">
+
+              {/* Card 2: Top Song */}
+              {result.songs[0] && (
                 <button
-                  onClick={() => onPlayList(topTracks, topTracks[0])}
-                  className="flex flex-1 items-center justify-center gap-2 rounded-full bg-white py-2.5 text-sm font-extrabold text-black active:scale-[0.98] transition"
+                  type="button"
+                  onClick={() => onPlayList(topTracks, result.songs[0].track)}
+                  className="snap-start shrink-0 w-[82vw] max-w-[330px] rounded-3xl p-5 text-white text-left shadow-2xl border border-white/10 flex flex-col justify-between min-h-[168px]"
+                  style={{ background: 'linear-gradient(150deg, #2d1f18 0%, #1b171d 55%, #111116 100%)' }}
                 >
-                  <Play className="h-4 w-4 fill-black" /> Play your Replay
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-2xl font-black leading-tight line-clamp-2">
+                        {result.songs[0].track.title}
+                      </div>
+                      <div className="mt-1 text-[11px] font-extrabold uppercase tracking-wider text-white/70">
+                        TOP SONG
+                      </div>
+                    </div>
+                    <Music className="h-5 w-5 text-white/80 shrink-0" />
+                  </div>
+                  <div className="mt-5 flex items-end justify-between gap-4 border-t border-white/10 pt-3 w-full">
+                    <div className="min-w-0">
+                      <div className="text-xs font-black uppercase tracking-wide truncate">
+                        {userName && userName !== 'Listener' ? userName : 'SRN LISTENER'}
+                      </div>
+                      <div className="text-[11px] text-white/60 truncate">
+                        {result.songs[0].track.artist} · {result.songs[0].plays} Plays
+                      </div>
+                    </div>
+                  </div>
                 </button>
+              )}
+
+              {/* Card 3: Top Album */}
+              {result.albums[0] && (
                 <button
-                  onClick={() => onShuffleList(topTracks)}
-                  aria-label="Shuffle your Replay"
-                  className="flex h-11 w-11 items-center justify-center rounded-full bg-white/15 hover:bg-white/25 transition"
+                  type="button"
+                  onClick={() => onPlayList(result.albums[0].tracks, result.albums[0].tracks[0])}
+                  className="snap-start shrink-0 w-[82vw] max-w-[330px] rounded-3xl p-5 text-white text-left shadow-2xl border border-white/10 flex flex-col justify-between min-h-[168px]"
+                  style={{ background: 'linear-gradient(150deg, #2d1f18 0%, #1b171d 55%, #111116 100%)' }}
                 >
-                  <Shuffle className="h-4 w-4" />
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-2xl font-black leading-tight line-clamp-2">
+                        {result.albums[0].title}
+                      </div>
+                      <div className="mt-1 text-[11px] font-extrabold uppercase tracking-wider text-white/70">
+                        TOP ALBUM
+                      </div>
+                    </div>
+                    <Music className="h-5 w-5 text-white/80 shrink-0" />
+                  </div>
+                  <div className="mt-5 flex items-end justify-between gap-4 border-t border-white/10 pt-3 w-full">
+                    <div className="min-w-0">
+                      <div className="text-xs font-black uppercase tracking-wide truncate">
+                        {userName && userName !== 'Listener' ? userName : 'SRN LISTENER'}
+                      </div>
+                      <div className="text-[11px] text-white/60 truncate">
+                        {result.albums[0].artist}
+                      </div>
+                    </div>
+                  </div>
                 </button>
-              </div>
+              )}
+            </div>
+
+            <div className="mt-3 flex gap-2">
+              <button
+                onClick={() => onPlayList(topTracks, topTracks[0])}
+                className={`flex flex-1 items-center justify-between rounded-2xl px-4 py-3.5 text-sm font-extrabold transition active:scale-[0.98] ${
+                  isLight ? 'bg-zinc-900 text-white' : 'bg-white/[0.08] border border-white/10 text-white hover:bg-white/[0.14]'
+                }`}
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <Play className="h-4 w-4 fill-current" /> Play your Replay
+                </span>
+                <ChevronRight className="h-4 w-4 opacity-60" />
+              </button>
+              <button
+                onClick={() => onShuffleList(topTracks)}
+                aria-label="Shuffle your Replay"
+                className={`flex h-12 w-12 items-center justify-center rounded-2xl transition active:scale-95 ${
+                  isLight ? 'bg-black/[0.06]' : 'bg-white/[0.08] border border-white/10 hover:bg-white/[0.14]'
+                }`}
+              >
+                <Shuffle className="h-4 w-4" />
+              </button>
             </div>
 
             <section className="mt-7" aria-label="Top songs">
@@ -273,21 +342,35 @@ export const RewindView: React.FC<RewindViewProps> = ({
             <section className="mt-7" aria-label="Listening pattern">
               <h2 className="text-xl font-extrabold tracking-tight">Your listening pattern</h2>
               <div className="mt-3 grid grid-cols-3 gap-2.5">
+                <div className={`rounded-2xl p-3.5 ${panel}`}>
+                  <div className="text-xl font-black leading-tight">{result.uniqueSongs}</div>
+                  <div className={`mt-0.5 text-[11px] ${muted}`}>Songs</div>
+                </div>
+                <div className={`rounded-2xl p-3.5 ${panel}`}>
+                  <div className="text-xl font-black leading-tight">{result.artists.length}</div>
+                  <div className={`mt-0.5 text-[11px] ${muted}`}>Artists</div>
+                </div>
+                <div className={`rounded-2xl p-3.5 ${panel}`}>
+                  <div className="text-xl font-black leading-tight">{result.albums.length}</div>
+                  <div className={`mt-0.5 text-[11px] ${muted}`}>Albums</div>
+                </div>
+              </div>
+              <div className="mt-2.5 grid grid-cols-3 gap-2.5">
                 <div className={`rounded-2xl p-3 ${panel}`}>
                   <Clock className="h-4 w-4 text-[var(--ink-primary)]" />
-                  <div className="mt-2 text-lg font-black leading-tight">{result.peakHour !== null ? formatHour(result.peakHour) : '-'}</div>
+                  <div className="mt-2 text-base font-black leading-tight">{result.peakHour !== null ? formatHour(result.peakHour) : '-'}</div>
                   <div className={`text-[11px] ${muted}`}>peak hour</div>
                 </div>
                 <div className={`rounded-2xl p-3 ${panel}`}>
                   <Sparkles className="h-4 w-4 text-[var(--ink-primary)]" />
-                  <div className="mt-2 text-lg font-black leading-tight">
+                  <div className="mt-2 text-base font-black leading-tight">
                     {result.busiestWeekday !== null ? WEEKDAYS[result.busiestWeekday] : '-'}
                   </div>
                   <div className={`text-[11px] ${muted}`}>busiest day</div>
                 </div>
                 <div className={`rounded-2xl p-3 ${panel}`}>
                   <Flame className="h-4 w-4 text-[var(--ink-primary)]" />
-                  <div className="mt-2 text-lg font-black leading-tight">{result.longestStreak}</div>
+                  <div className="mt-2 text-base font-black leading-tight">{result.longestStreak}</div>
                   <div className={`text-[11px] ${muted}`}>day streak</div>
                 </div>
               </div>
