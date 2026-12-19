@@ -1694,7 +1694,7 @@ export async function searchOnlineCatalogPage(
     if (seenIds.has(t.id)) continue;
     if (isCompilationOrJunkVideo(t.title, t.duration, t.artist, cleanQuery)) continue;
     if (isLowQualityVariant(t, queryLower)) continue;
-    const dedupeKey = `${stripTrackVariantKey(t.title) || normalizeTitleKey(t.title)}::${normalizeTitleKey(t.artist).split(' ')[0] || ''}`;
+    const dedupeKey = `${stripTrackVariantKey(t.title) || normalizeTitleKey(t.title)}::${normalizeTitleKey(t.artist).split(' ')[0] || ''}::${variantSignature(t.title)}`;
     if (dedupeKey.length > 4 && seenKeys.has(dedupeKey)) continue;
     seenIds.add(t.id);
     if (dedupeKey.length > 4) seenKeys.add(dedupeKey);
@@ -2196,6 +2196,14 @@ function stripTrackVariantKey(title: string): string {
     .trim();
 }
 
+/** Musical variants named in a title (also inside brackets), so "Song (Live)" and "Song" stay separate results. */
+function variantSignature(title: string): string {
+  const found = title
+    .toLowerCase()
+    .match(/\b(slowed|reverb|lofi|lo-fi|remix|unplugged|acoustic|karaoke|instrumental|live|sped up|nightcore|8d|edit|mashup)\b/g);
+  return found ? Array.from(new Set(found)).sort().join('+') : '';
+}
+
 function isLowQualityVariant(candidate: Track, seedOrQuery: Track | string): boolean {
   if (isGenericBeatOrCompilation(candidate, seedOrQuery)) return true;
   const seedTitleLower =
@@ -2204,7 +2212,7 @@ function isLowQualityVariant(candidate: Track, seedOrQuery: Track | string): boo
       : `${seedOrQuery.title} ${seedOrQuery.artist} ${seedOrQuery.album}`.toLowerCase();
   const metaLower = `${candidate.title} ${candidate.artist}`.toLowerCase();
   if (
-    /\b(karaoke|ringtone|8d audio|reaction|tutorial|interview|tribute|sound-?alike|cover version|8-?bit|chiptune|emulation|bootleg|zzang|top\s*\d+|best\s+of|jukebox|full\s+album|compilation|megamix)\b/i.test(
+    /\b(karaoke|ringtone|8d audio|reaction (?:video|to)|reacts? to|tutorial|interview|tribute|sound-?alike|cover version|8-?bit|chiptune|emulation|bootleg|zzang|top\s*\d+|best\s+of(?!\s+(?:me|you|us|both|my|him|her|them|it|the)\b)|jukebox|full\s+album|compilation|megamix)\b/i.test(
       metaLower
     ) &&
     !/\b(karaoke|8d|tribute|cover|top\s*\d+|best\s+of|jukebox|compilation)\b/i.test(seedTitleLower)
