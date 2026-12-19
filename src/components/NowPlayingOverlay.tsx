@@ -413,7 +413,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
 
       {/* Main Player Layout (Mobile single-column artwork + controls; Desktop 2-column with Lyrics/Queue) */}
       <div
-        className={`relative z-10 flex-1 min-h-0 px-5 sm:px-10 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-1 grid gap-4 items-stretch lg:items-center grid-rows-[minmax(0,1fr)] lg:grid-rows-none max-w-6xl mx-auto w-full ${
+        className={`relative z-10 flex-1 min-h-0 px-5 sm:px-10 pb-[max(1rem,env(safe-area-inset-bottom))] pt-1 grid gap-4 items-stretch lg:items-center grid-rows-[minmax(0,1fr)] lg:grid-rows-none max-w-6xl mx-auto w-full ${
           mobileSubPane !== 'none' ? 'hidden lg:grid' : 'grid'
         } grid-cols-1 lg:grid-cols-12`}
       >
@@ -632,7 +632,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
           </div>
 
           {/* Bottom icon row: Lyrics, Shuffle, Repeat, Queue */}
-          <div className="flex items-center justify-between mx-auto w-full max-w-[360px] px-2 pt-1 max-lg:mt-auto">
+          <div className="flex items-center justify-between mx-auto w-full max-w-[360px] px-2 pt-1 max-lg:pt-4 max-lg:mt-auto">
             <button
               onClick={() => {
                 setMobileSubPane('lyrics');
