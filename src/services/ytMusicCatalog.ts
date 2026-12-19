@@ -1690,6 +1690,23 @@ export async function searchOnlineCatalogPage(
 
   // Interleave authentic official catalog tracks + regional 320k + clean global streams
   const rawPool = [...p1.tracks, ...enrichedApple, ...globalTracks, ...p2.tracks, ...audiusTracks];
+
+  // Every provider already ranks its own results by popularity. Keep that signal: a song near the top of
+  // a provider's list, or found by several providers, is the famous one people mean by a title search.
+  const popularityByKey = new Map<string, { best: number; providers: Set<number> }>();
+  const keyOf = (t: Track) =>
+    `${stripTrackVariantKey(t.title) || normalizeTitleKey(t.title)}::${normalizeTitleKey(t.artist).split(' ')[0] || ''}::${variantSignature(t.title)}`;
+  [p1.tracks, enrichedApple, globalTracks, p2.tracks].forEach((list, providerIdx) => {
+    list.forEach((t, rank) => {
+      const key = keyOf(t);
+      const entry = popularityByKey.get(key) ?? { best: 0, providers: new Set<number>() };
+      entry.best = Math.max(entry.best, Math.max(0, 36 - rank * 4));
+      entry.providers.add(providerIdx === 3 ? 0 : providerIdx);
+      popularityByKey.set(key, entry);
+    });
+  });
+  const popularityBonus = new Map<string, number>();
+
   for (const t of rawPool) {
     if (seenIds.has(t.id)) continue;
     if (isCompilationOrJunkVideo(t.title, t.duration, t.artist, cleanQuery)) continue;
@@ -1698,6 +1715,8 @@ export async function searchOnlineCatalogPage(
     if (dedupeKey.length > 4 && seenKeys.has(dedupeKey)) continue;
     seenIds.add(t.id);
     if (dedupeKey.length > 4) seenKeys.add(dedupeKey);
+    const pop = popularityByKey.get(dedupeKey);
+    if (pop) popularityBonus.set(t.id, pop.best + (pop.providers.size - 1) * 14);
     combined.push(t);
   }
 
@@ -1736,7 +1755,11 @@ export async function searchOnlineCatalogPage(
     ? filterOfficialArtistTracks(combined, exactArtist.name)
     : combined;
   const queryTracks = filteredArtistTracks.length >= 3 ? filteredArtistTracks : combined;
-  queryTracks.sort((a, b) => scoreTrackRelevance(b, queryLower) - scoreTrackRelevance(a, queryLower));
+  queryTracks.sort(
+    (a, b) =>
+      scoreTrackRelevance(b, queryLower) + (popularityBonus.get(b.id) ?? 0) -
+      (scoreTrackRelevance(a, queryLower) + (popularityBonus.get(a.id) ?? 0))
+  );
 
   const totalAvailable = Math.max(p1.total, p2.total, queryTracks.length);
   const nextPage = startPage === 1 ? 3 : startPage + 1;
