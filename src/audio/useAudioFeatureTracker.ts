@@ -53,7 +53,7 @@ export function useAudioFeatureTracker(track: Track | null, isPlaying: boolean):
         }
         centroid = den > 0 ? num / den : undefined;
       }
-      acc.push(rms, centroid);
+      acc.push(rms, centroid, nowMs);
       if (acc.seconds - lastSaved >= 30) save();
     }, 1000 / FEATURE_RATE_HZ);
     return () => {

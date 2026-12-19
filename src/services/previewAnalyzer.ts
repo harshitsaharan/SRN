@@ -32,21 +32,19 @@ async function analyzeOne(track: Track): Promise<void> {
     return;
   }
   try {
-    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = new Ctx();
-    try {
-      const decoded = await ctx.decodeAudioData(bytes);
-      const mono = new Float32Array(decoded.length);
-      for (let c = 0; c < decoded.numberOfChannels; c++) {
-        const data = decoded.getChannelData(c);
-        for (let i = 0; i < data.length; i++) mono[i] += data[i] / decoded.numberOfChannels;
-      }
-      const f = featuresFromPcm(mono, decoded.sampleRate);
-      if (f) saveAudioFeatures(key, f);
-      else failed.add(key);
-    } finally {
-      void ctx.close();
+    // One throw-away offline context per clip: decoding needs no user gesture and, unlike a normal
+    // AudioContext, browsers do not cap how many can exist at once.
+    const Offline = window.OfflineAudioContext ?? (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext }).webkitOfflineAudioContext;
+    const ctx = new Offline(1, 1, 44100);
+    const decoded = await ctx.decodeAudioData(bytes);
+    const mono = new Float32Array(decoded.length);
+    for (let c = 0; c < decoded.numberOfChannels; c++) {
+      const data = decoded.getChannelData(c);
+      for (let i = 0; i < data.length; i++) mono[i] += data[i] / decoded.numberOfChannels;
     }
+    const f = featuresFromPcm(mono, decoded.sampleRate);
+    if (f) saveAudioFeatures(key, f);
+    else failed.add(key);
   } catch {
     failed.add(key);
   }

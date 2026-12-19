@@ -64,6 +64,7 @@ export function estimateTempo(envelope: number[], rate: number = FEATURE_RATE_HZ
 /** Collects measurements for one track while it plays. */
 export class FeatureAccumulator {
   private env: number[] = [];
+  private times: number[] = [];
   private dbSum = 0;
   private dbCount = 0;
   private brightSum = 0;
@@ -82,13 +83,17 @@ export class FeatureAccumulator {
   }
 
   /** rms 0..1 of the latest audio window; centroidHz optional spectral centroid. */
-  push(rms: number, centroidHz?: number): void {
+  push(rms: number, centroidHz?: number, timeMs?: number): void {
     const audible = rms > 0.004;
     const db = 20 * Math.log10(Math.max(rms, 1e-5));
     // Onset strength: rise in loudness (dB) from the previous window.
     const prevDb = 20 * Math.log10(Math.max(this.lastRms, 1e-5));
     this.env.push(audible ? Math.max(0, db - prevDb) : 0);
-    if (this.env.length > this.maxEnv) this.env.shift();
+    if (timeMs !== undefined) this.times.push(timeMs);
+    if (this.env.length > this.maxEnv) {
+      this.env.shift();
+      if (this.times.length > this.env.length) this.times.shift();
+    }
     this.lastRms = rms;
     if (!audible) return;
     this.dbSum += db;
@@ -97,6 +102,21 @@ export class FeatureAccumulator {
       this.brightSum += centroidHz;
       this.brightCount += 1;
     }
+  }
+
+  /** Timer ticks are never perfectly even, so lay the onsets back onto an even grid by their real timestamps. */
+  private uniformEnvelope(): number[] {
+    if (this.times.length !== this.env.length || this.times.length < 2) return this.env;
+    const t0 = this.times[0];
+    const span = this.times[this.times.length - 1] - t0;
+    const bins = Math.floor((span / 1000) * this.rate);
+    if (bins < 2) return this.env;
+    const grid = new Array<number>(bins).fill(0);
+    for (let i = 0; i < this.env.length; i++) {
+      const b = Math.min(bins - 1, Math.floor(((this.times[i] - t0) / 1000) * this.rate));
+      if (this.env[i] > grid[b]) grid[b] = this.env[i];
+    }
+    return grid;
   }
 
   result(): AudioFeatures | null {
@@ -108,7 +128,7 @@ export class FeatureAccumulator {
     const energy = Math.round((loud * 0.7 + brightness * 0.3) * 100) / 100;
     return {
       energy,
-      tempo: estimateTempo(this.env, this.rate),
+      tempo: estimateTempo(this.uniformEnvelope(), this.rate),
       brightness: Math.round(brightness * 100) / 100,
       seconds: Math.round(this.seconds),
     };
@@ -158,8 +178,8 @@ export function saveAudioFeatures(trackId: string, next: AudioFeatures): void {
 /** Same song under different ids (YouTube upload, Apple, JioSaavn) shares one key. */
 export function featureKeyFor(track: Pick<Track, 'artist' | 'title'>): string {
   const plain = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-  const artist = plain((track.artist.split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0] ?? ''));
-  return `k:${artist}|${plain(cleanSongTitle(track.title))}`;
+  const artist = plain(((track.artist ?? '').split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0] ?? ''));
+  return `k:${artist}|${plain(cleanSongTitle(track.title ?? ''))}`;
 }
 
 /** Measure a decoded clip (mono or mixed-down samples) the same way live playback is measured. */

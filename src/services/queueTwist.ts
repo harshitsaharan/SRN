@@ -11,7 +11,7 @@ export interface TwistStat {
 const DAY = 86400000;
 
 function firstArtist(t: Track): string {
-  return (t.artist.split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0] ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return ((t.artist ?? '').split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0] ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
 /**
