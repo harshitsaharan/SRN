@@ -109,6 +109,7 @@ import {
   getMemorySessionKey,
   hasEncryptedProfileVault,
   restoreMemorySessionKey,
+  setKeepSignedIn,
   hydrateActiveWorkingData,
   isSessionLocked,
   markSessionLocked,
@@ -3802,6 +3803,24 @@ export function App() {
       if (ok) setVaultKeyTick((t) => t + 1);
     });
   }, [userProfile.id, userProfile.authProtected]);
+
+  // "Stay signed in" follows the profile's launch-login setting. Accounts made before this setting
+  // existed defaulted to asking on every launch; switch them once so login is not asked again and again.
+  useEffect(() => {
+    if (!userProfile.authProtected || !userProfile.id || isSessionLocked(userProfile)) return;
+    let profile = userProfile;
+    try {
+      if (profile.requireLoginOnLaunch && localStorage.getItem('srn_signin_default_migrated_v1') !== '1') {
+        profile = { ...profile, requireLoginOnLaunch: false };
+        setSavedProfiles(saveProfileToRegistry(profile));
+        setUserProfile(profile);
+      }
+      localStorage.setItem('srn_signin_default_migrated_v1', '1');
+    } catch {
+      /* ignore */
+    }
+    setKeepSignedIn(!profile.requireLoginOnLaunch);
+  }, [userProfile.id, userProfile.authProtected, userProfile.requireLoginOnLaunch, vaultKeyTick]);
 
   // Keep AES-256 encrypted vault synced whenever user data changes while unlocked
   useEffect(() => {

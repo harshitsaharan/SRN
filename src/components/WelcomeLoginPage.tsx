@@ -162,7 +162,7 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [requireLoginOnLaunch, setRequireLoginOnLaunch] = useState(
-    initialProfile?.requireLoginOnLaunch ?? true
+    initialProfile?.requireLoginOnLaunch ?? false
   );
   const [accent, setAccent] = useState(initialProfile?.accentColor ?? initialAccent);
   const [glassStyle, setGlassStyle] = useState<GlassStyle>(initialProfile?.glassStyle ?? initialGlassStyle);

@@ -113,7 +113,7 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
   const [quickPin, setQuickPin] = useState('');
   const [usePinMode, setUsePinMode] = useState(false);
   const [requireLoginOnLaunch, setRequireLoginOnLaunch] = useState(
-    Boolean(targetProfile?.requireLoginOnLaunch ?? true)
+    Boolean(targetProfile?.requireLoginOnLaunch ?? false)
   );
   const [showPassword, setShowPassword] = useState(false);
   const [backupFileContent, setBackupFileContent] = useState<string | null>(null);
@@ -828,7 +828,7 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
                   onChange={(e) => setRequireLoginOnLaunch(e.target.checked)}
                   className="rounded accent-emerald-400"
                 />
-                <span>Lock app and ask for login on every launch</span>
+                <span>Ask for password every time I open the app</span>
               </label>
             </>
           )}

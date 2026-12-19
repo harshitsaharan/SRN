@@ -82,6 +82,53 @@ let memoryVaultSalt = '';
 let memoryProfileId = '';
 
 const SESSION_KEY_STORE = 'srn_auth_session_key_v1';
+const KEEP_SIGNED_IN_KEY = 'srn_keep_signed_in_v1';
+
+function keepSignedInEnabled(): boolean {
+  try {
+    return localStorage.getItem(KEEP_SIGNED_IN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function persistKeyCopy(profileId: string, key: CryptoKey, saltHex: string): void {
+  void exportKeyJwk(key)
+    .then((jwk) => {
+      const payload = JSON.stringify({ profileId, saltHex, jwk });
+      try {
+        sessionStorage.setItem(SESSION_KEY_STORE, payload);
+      } catch {
+        /* ignore */
+      }
+      try {
+        if (keepSignedInEnabled()) localStorage.setItem(SESSION_KEY_STORE, payload);
+      } catch {
+        /* ignore */
+      }
+    })
+    .catch(() => {});
+}
+
+/**
+ * "Stay signed in": when on, the vault key survives closing the app, so the password is only asked
+ * after an explicit Lock & Sign Out. Trade-off: the key is kept on this device.
+ */
+export function setKeepSignedIn(enabled: boolean): void {
+  try {
+    if (enabled) {
+      localStorage.setItem(KEEP_SIGNED_IN_KEY, '1');
+      if (memoryVaultKey && memoryVaultSalt && memoryProfileId) {
+        persistKeyCopy(memoryProfileId, memoryVaultKey, memoryVaultSalt);
+      }
+    } else {
+      localStorage.removeItem(KEEP_SIGNED_IN_KEY);
+      localStorage.removeItem(SESSION_KEY_STORE);
+    }
+  } catch {
+    /* ignore */
+  }
+}
 
 export function setMemorySessionKey(profileId: string, key: CryptoKey | null, saltHex = ''): void {
   memoryProfileId = key ? profileId : '';
@@ -91,10 +138,9 @@ export function setMemorySessionKey(profileId: string, key: CryptoKey | null, sa
   try {
     if (!key) {
       sessionStorage.removeItem(SESSION_KEY_STORE);
+      localStorage.removeItem(SESSION_KEY_STORE);
     } else {
-      void exportKeyJwk(key)
-        .then((jwk) => sessionStorage.setItem(SESSION_KEY_STORE, JSON.stringify({ profileId, saltHex, jwk })))
-        .catch(() => {});
+      persistKeyCopy(profileId, key, saltHex);
     }
   } catch {
     /* sessionStorage unavailable */
@@ -105,7 +151,8 @@ export function setMemorySessionKey(profileId: string, key: CryptoKey | null, sa
 export async function restoreMemorySessionKey(profileId: string): Promise<boolean> {
   if (getMemorySessionKey(profileId)) return true;
   try {
-    const raw = sessionStorage.getItem(SESSION_KEY_STORE);
+    let raw = sessionStorage.getItem(SESSION_KEY_STORE);
+    if (!raw && keepSignedInEnabled()) raw = localStorage.getItem(SESSION_KEY_STORE);
     if (!raw) return false;
     const saved = JSON.parse(raw) as { profileId: string; saltHex: string; jwk: JsonWebKey };
     if (saved.profileId !== profileId || !saved.saltHex || !saved.jwk) return false;
@@ -140,6 +187,7 @@ export function markSessionLocked(): void {
   memoryProfileId = '';
   try {
     sessionStorage.removeItem(SESSION_KEY_STORE);
+    localStorage.removeItem(SESSION_KEY_STORE);
   } catch {
     /* ignore */
   }
