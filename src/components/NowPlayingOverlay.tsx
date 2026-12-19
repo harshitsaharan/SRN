@@ -440,9 +440,9 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
         onTouchMove={handleHeaderTouchMove}
         onTouchEnd={handleHeaderTouchEnd}
         onTouchCancel={handleHeaderTouchEnd}
-        className={`relative z-20 flex items-center justify-between px-4 sm:px-8 pt-[max(0.85rem,env(safe-area-inset-top))] pb-2 shrink-0 ${
+        className={`relative z-20 flex items-center justify-between px-4 sm:px-8 pt-[max(2.35rem,calc(env(safe-area-inset-top)+0.75rem))] lg:pt-4 pb-2 shrink-0 ${
           mobileSubPane === 'none' && coverExpanded
-            ? 'max-lg:absolute max-lg:top-0 max-lg:inset-x-0 max-lg:bg-gradient-to-b max-lg:from-black/55 max-lg:via-black/25 max-lg:to-transparent max-lg:pb-6'
+            ? 'max-lg:absolute max-lg:top-0 max-lg:inset-x-0 max-lg:bg-gradient-to-b max-lg:from-black/60 max-lg:via-black/25 max-lg:to-transparent max-lg:pb-8'
             : ''
         }`}
       >
@@ -570,20 +570,24 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
         } grid-cols-1 lg:grid-cols-12`}
       >
         {/* Left: Centered Rounded Cover (taps to expand full-bleed edge-to-edge) + Track Meta + Live Lyric + Transport */}
-        <div className="lg:col-span-5 flex flex-col lg:justify-center max-lg:justify-between gap-2.5 sm:gap-3.5 min-h-0 max-lg:h-full">
-          {/* Album Artwork (starts crisp centered rounded-2xl; single tap expands full-bleed edge-to-edge) */}
-          <div className={`mx-auto w-full lg:max-w-[400px] ${!coverExpanded ? 'max-lg:mt-auto max-lg:px-5' : ''}`}>
+        <div
+          className={`lg:col-span-5 flex flex-col lg:justify-center gap-2 sm:gap-3.5 min-h-0 max-lg:h-full ${
+            coverExpanded ? 'max-lg:justify-start' : 'max-lg:justify-evenly'
+          }`}
+        >
+          {/* Album Artwork (starts crisp centered rounded-2xl; single tap expands full-bleed 58svh edge-to-edge) */}
+          <div className={`mx-auto w-full lg:max-w-[400px] ${!coverExpanded ? 'max-lg:px-5' : ''}`}>
           <div
             ref={coverRef}
             className={`relative mx-auto transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
               coverExpanded
                 ? 'w-full lg:w-full'
-                : 'w-[min(100%,390px,max(220px,calc(100svh-410px)))] lg:w-full'
+                : 'w-[min(86vw,390px,46svh)] lg:w-full'
             }`}
           >
             {isPlaying && !coverExpanded && (
               <div
-                className="absolute -inset-4 rounded-[2rem] blur-2xl pointer-events-none srn-breath-glow"
+                className="hidden lg:block absolute -inset-4 rounded-[2rem] blur-2xl pointer-events-none srn-breath-glow"
                 style={{ background: 'var(--ink-glow)' }}
               />
             )}
@@ -604,17 +608,17 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 ...(coverExpanded
                   ? {
                       WebkitMaskImage:
-                        'linear-gradient(180deg, rgba(0,0,0,0.88) 0%, #000 14%, #000 74%, transparent 100%)',
+                        'linear-gradient(180deg, rgba(0,0,0,0.92) 0%, #000 12%, #000 84%, transparent 100%)',
                       maskImage:
-                        'linear-gradient(180deg, rgba(0,0,0,0.88) 0%, #000 14%, #000 74%, transparent 100%)',
+                        'linear-gradient(180deg, rgba(0,0,0,0.92) 0%, #000 12%, #000 84%, transparent 100%)',
                     }
                   : {}),
               }}
               title="Tap to expand full-bleed • Swipe artwork to skip • Double-tap to favorite"
-              className={`relative w-full aspect-square overflow-hidden cursor-pointer select-none touch-pan-y transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              className={`relative w-full overflow-hidden cursor-pointer select-none touch-pan-y transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                 coverExpanded
-                  ? 'max-lg:max-h-[54svh] rounded-none lg:rounded-2xl lg:shadow-[0_24px_65px_rgba(0,0,0,0.68)]'
-                  : 'rounded-2xl shadow-[0_24px_65px_rgba(0,0,0,0.68)]'
+                  ? 'max-lg:h-[58svh] lg:aspect-square rounded-none lg:rounded-2xl lg:shadow-[0_24px_65px_rgba(0,0,0,0.68)]'
+                  : 'aspect-square rounded-2xl shadow-[0_24px_65px_rgba(0,0,0,0.68)]'
               }`}
             >
               <img
@@ -638,7 +642,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 </div>
               )}
               {settings.spatialEnabled && (
-                <span className={`${coverExpanded ? 'max-lg:top-[max(4rem,calc(env(safe-area-inset-top)+3.2rem))] lg:top-3' : 'top-3'} left-3 absolute inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-black/65 backdrop-blur-md border border-white/20`}>
+                <span className="hidden lg:inline-flex top-3 left-3 absolute items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-black/65 backdrop-blur-md border border-white/20">
                   <Headphones className="w-3 h-3 text-[var(--ink-primary)]" />
                   SPATIAL
                 </span>
@@ -663,8 +667,12 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             <SpectrumVisualizer isPlaying={isPlaying} height={28} barCount={32} />
           </div>
 
-          {/* Controls Container (horizontal padding on mobile sits cleanly on controls only) */}
-          <div className={`max-lg:px-6 flex flex-col gap-3 sm:gap-3.5 ${coverExpanded ? 'max-lg:-mt-7 relative z-10' : 'max-lg:mt-auto'}`}>
+          {/* Controls Container (overlaps cleanly into the soft bottom feather when expanded) */}
+          <div
+            className={`max-lg:px-6 flex flex-col gap-3 sm:gap-3.5 ${
+              coverExpanded ? 'max-lg:-mt-12 max-lg:flex-1 max-lg:justify-evenly relative z-10' : ''
+            }`}
+          >
 
           {/* Track Title, Artist, Favorite, More & Live Inline Synced Lyric */}
           <div className="mx-auto w-full max-w-[380px] space-y-1">
@@ -674,11 +682,6 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                   <MarqueeText text={track.title} />
                 </h1>
                 <div className="flex items-center gap-1.5 min-w-0 mt-0.5">
-                  {!track.isBuiltIn && (
-                    <span className="inline-flex items-center justify-center px-1 py-0.5 rounded bg-white/15 text-[9px] font-black shrink-0">
-                      320K
-                    </span>
-                  )}
                   {track.cachedOffline && (
                     <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[9px] font-extrabold shrink-0">
                       <CheckCircle2 className="w-2.5 h-2.5" />
@@ -843,9 +846,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
 
             <button
               onClick={() => setOutputOpen(true)}
-              className={`p-2.5 rounded-full active:scale-90 transition ${
-                settings.spatialEnabled ? 'text-[var(--ink-primary)] bg-white/12' : 'text-white/75 hover:text-white'
-              }`}
+              className="p-2.5 rounded-full text-white/75 hover:text-white active:scale-90 transition"
               aria-label="Sound output"
               title="Sound output"
             >
