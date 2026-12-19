@@ -1657,3 +1657,34 @@ test('profileVault: session locking wipes plain active data and restores from en
     else (globalThis as { sessionStorage?: Storage }).sessionStorage = originalSs;
   }
 });
+
+test('profileRegistry: isValidEmail and email lookup normalize case and enforce unique emails', async () => {
+  const originalLs = (globalThis as { localStorage?: Storage }).localStorage;
+  const map = new Map<string, string>();
+  (globalThis as { localStorage?: Storage }).localStorage = {
+    get length() { return map.size; },
+    clear() { map.clear(); },
+    getItem(k: string) { return map.has(k) ? map.get(k)! : null; },
+    key(i: number) { return Array.from(map.keys())[i] ?? null; },
+    removeItem(k: string) { map.delete(k); },
+    setItem(k: string, v: string) { map.set(k, String(v)); },
+  };
+  try {
+    const { isValidEmail, saveProfileToRegistry, findProfileByIdentifier, loadSavedProfiles } = await import(
+      '../storage/profileRegistry.ts'
+    );
+    assert.equal(isValidEmail('user@gmail.com'), true);
+    assert.equal(isValidEmail('not-an-email'), false);
+    assert.equal(isValidEmail('user@x'), false);
+
+    saveProfileToRegistry({ id: 'u1', name: 'Alex', email: 'Alex@Gmail.com', accentColor: '#1ed760' });
+    assert.equal(findProfileByIdentifier('alex@gmail.com')?.id, 'u1');
+    // Updating/saving same normalized email replaces existing entry rather than duplicating
+    saveProfileToRegistry({ name: 'Alex Updated', email: 'alex@gmail.com', accentColor: '#fa2d48' });
+    assert.equal(loadSavedProfiles().length, 1);
+    assert.equal(loadSavedProfiles()[0].name, 'Alex Updated');
+  } finally {
+    if (originalLs === undefined) delete (globalThis as { localStorage?: Storage }).localStorage;
+    else (globalThis as { localStorage?: Storage }).localStorage = originalLs;
+  }
+});

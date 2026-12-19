@@ -25,6 +25,7 @@ import { SrnLogo } from './SrnLogo';
 import {
   createLocalProfileId,
   deleteProfileFromRegistry,
+  isValidEmail,
   loadSavedProfiles,
   saveProfileToRegistry,
   type UserProfile,
@@ -258,6 +259,10 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
         return;
       }
       if (profileMode === 'create') {
+        if (!isValidEmail(email)) {
+          setError('Enter a valid email address (for example, name@gmail.com).');
+          return;
+        }
         const pwErr = validatePasswordStrength(password);
         if (pwErr) {
           setError(pwErr);
@@ -521,7 +526,7 @@ export const WelcomeLoginPage: React.FC<WelcomeLoginPageProps> = ({
                         maxLength={64}
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
-                        placeholder="Email (optional, for login & backups)"
+                        placeholder="Email address (e.g. name@gmail.com)"
                         className="w-full px-4 py-2.5 rounded-2xl bg-white/[0.08] border border-white/15 text-white placeholder:text-white/40 text-xs font-semibold outline-none focus:border-white/45 transition"
                       />
                       <div className="grid sm:grid-cols-2 gap-2">

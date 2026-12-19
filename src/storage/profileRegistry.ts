@@ -56,10 +56,19 @@ export function loadSavedProfiles(): UserProfile[] {
   }
 }
 
+export function normalizeEmail(email?: string): string {
+  return (email ?? '').trim().toLowerCase();
+}
+
+export function isValidEmail(email: string): boolean {
+  const clean = email.trim();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean);
+}
+
 export function saveProfileToRegistry(profile: UserProfile): UserProfile[] {
   const existing = loadSavedProfiles();
   const normalizedName = profile.name.trim().toLowerCase();
-  const cleanEmail = profile.email?.trim().toLowerCase() || undefined;
+  const cleanEmail = normalizeEmail(profile.email) || undefined;
   const enriched: UserProfile = {
     ...profile,
     id: profile.id || createLocalProfileId(),
@@ -74,11 +83,12 @@ export function saveProfileToRegistry(profile: UserProfile): UserProfile[] {
   };
   const updated = [
     enriched,
-    ...existing.filter((saved) =>
-      profile.id
-        ? saved.id !== enriched.id
-        : saved.name.trim().toLowerCase() !== normalizedName
-    ),
+    ...existing.filter((saved) => {
+      if (profile.id && saved.id === enriched.id) return false;
+      if (cleanEmail && normalizeEmail(saved.email) === cleanEmail) return false;
+      if (!profile.id && !cleanEmail && saved.name.trim().toLowerCase() === normalizedName) return false;
+      return true;
+    }),
   ];
   localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(updated));
   return updated;
@@ -87,12 +97,14 @@ export function saveProfileToRegistry(profile: UserProfile): UserProfile[] {
 export function findProfileByIdentifier(identifier: string): UserProfile | undefined {
   const q = identifier.trim().toLowerCase();
   if (!q) return undefined;
+  const list = loadSavedProfiles();
+  const emailMatch = list.find((p) => normalizeEmail(p.email) === q);
+  if (emailMatch) return emailMatch;
   const bareHandle = q.startsWith('@') ? q.slice(1) : q;
-  return loadSavedProfiles().find((p) => {
-    const email = (p.email ?? '').trim().toLowerCase();
+  return list.find((p) => {
     const name = p.name.trim().toLowerCase();
     const handle = (p.handle ?? '').trim().toLowerCase().replace(/^@/, '');
-    return email === q || name === q || (handle && handle === bareHandle);
+    return name === q || (handle && handle === bareHandle);
   });
 }
 

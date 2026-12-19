@@ -1,30 +1,39 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowRight,
+  Check,
   Download,
   Eye,
   EyeOff,
   KeyRound,
   Lock,
+  Mail,
   ShieldCheck,
   Upload,
-  UserPlus,
+  User,
   X,
 } from 'lucide-react';
 import {
+  deriveVaultKey,
   hashSecret,
   validatePasswordStrength,
   verifySecret,
 } from '../services/accountAuth';
-import type { UserProfile } from '../storage/profileRegistry';
+import {
+  createLocalProfileId,
+  findProfileByIdentifier,
+  isValidEmail,
+  normalizeEmail,
+  type UserProfile,
+} from '../storage/profileRegistry';
 import {
   decryptProfileVaultWithPassword,
+  hasEncryptedProfileVault,
   parseAndDecryptBackupFile,
   type UserDataSnapshot,
 } from '../storage/profileVault';
 import { SrnLogo } from './SrnLogo';
 
-export type AuthModalMode = 'signin' | 'unlock-switch' | 'set-password' | 'export-backup';
+export type AuthModalMode = 'signin' | 'signup' | 'unlock-switch' | 'set-password' | 'export-backup';
 
 export interface AuthSuccessResult {
   profile: UserProfile;
@@ -40,6 +49,13 @@ export interface PasswordConfiguredResult {
   saltHex: string;
 }
 
+export interface SignUpSuccessResult {
+  profile: UserProfile;
+  rawPassword: string;
+  key: CryptoKey;
+  saltHex: string;
+}
+
 interface AuthLockScreenProps {
   mode: AuthModalMode;
   savedProfiles: UserProfile[];
@@ -48,26 +64,34 @@ interface AuthLockScreenProps {
   dismissible?: boolean;
   onCancel?: () => void;
   onAuthenticated: (result: AuthSuccessResult) => void | Promise<void>;
+  onSignedUp?: (result: SignUpSuccessResult) => void | Promise<void>;
   onPasswordConfigured?: (result: PasswordConfiguredResult) => void | Promise<void>;
   onExportWithPassword?: (password: string) => void | Promise<void>;
-  onCreateAccount?: () => void;
 }
 
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_MS = 30_000;
 
+const ACCENT_CHOICES = ['#1ed760', '#fa2d48', '#8b5cf6', '#06b6d4', '#f59e0b'];
+
 export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
-  mode,
+  mode: initialMode,
   savedProfiles,
   activeProfile = null,
   targetProfile = null,
   dismissible = false,
   onCancel,
   onAuthenticated,
+  onSignedUp,
   onPasswordConfigured,
   onExportWithPassword,
-  onCreateAccount,
 }) => {
+  const [viewMode, setViewMode] = useState<AuthModalMode>(initialMode);
+
+  useEffect(() => {
+    setViewMode(initialMode);
+  }, [initialMode]);
+
   const initialSelected = useMemo(() => {
     if (targetProfile) return targetProfile;
     if (activeProfile && savedProfiles.some((p) => p.id === activeProfile.id)) return activeProfile;
@@ -76,8 +100,12 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
 
   const [selectedProfileId, setSelectedProfileId] = useState<string>(initialSelected?.id ?? '');
   const [identifier, setIdentifier] = useState(
-    initialSelected?.email || initialSelected?.name || ''
+    initialMode === 'signup' ? '' : initialSelected?.email || initialSelected?.name || ''
   );
+  const [signupName, setSignupName] = useState('');
+  const [signupEmail, setSignupEmail] = useState('');
+  const [signupAccent, setSignupAccent] = useState('#1ed760');
+
   const [currentPassword, setCurrentPassword] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -98,25 +126,17 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const resolvedTarget = useMemo(() => {
-    if (mode === 'unlock-switch' || mode === 'set-password' || mode === 'export-backup') {
+    if (viewMode === 'unlock-switch' || viewMode === 'set-password' || viewMode === 'export-backup') {
       return targetProfile ?? activeProfile ?? null;
     }
     const q = identifier.trim().toLowerCase();
     const byId = savedProfiles.find((p) => p.id === selectedProfileId);
-    if (byId && (!q || byId.name.toLowerCase() === q || (byId.email ?? '').toLowerCase() === q)) {
+    if (byId && (!q || byId.name.toLowerCase() === q || normalizeEmail(byId.email) === q)) {
       return byId;
     }
     if (!q) return byId ?? null;
-    const bare = q.startsWith('@') ? q.slice(1) : q;
-    return (
-      savedProfiles.find(
-        (p) =>
-          p.name.trim().toLowerCase() === q ||
-          (p.email ?? '').trim().toLowerCase() === q ||
-          (p.handle ?? '').trim().toLowerCase().replace(/^@/, '') === bare
-      ) ?? null
-    );
-  }, [activeProfile, identifier, mode, savedProfiles, selectedProfileId, targetProfile]);
+    return findProfileByIdentifier(q) ?? null;
+  }, [activeProfile, identifier, savedProfiles, selectedProfileId, targetProfile, viewMode]);
 
   useEffect(() => {
     if (!lockoutUntil) {
@@ -141,10 +161,20 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
     setFailedAttempts(nextCount);
     if (nextCount >= MAX_FAILED_ATTEMPTS) {
       setLockoutUntil(Date.now() + LOCKOUT_MS);
-      setError(`Too many incorrect attempts. Try again in 30 seconds.`);
+      setError('Too many incorrect attempts. Try again in 30 seconds.');
     } else {
       setError(message);
     }
+  };
+
+  const switchAuthTab = (next: 'signin' | 'signup') => {
+    setViewMode(next);
+    setPassword('');
+    setConfirmPassword('');
+    setBackupFileContent(null);
+    setBackupFileName('');
+    setError('');
+    setUsePinMode(false);
   };
 
   const handleSelectProfile = (p: UserProfile) => {
@@ -163,6 +193,7 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
       const text = await file.text();
       setBackupFileContent(text);
       setBackupFileName(file.name);
+      setViewMode('signin');
       setError('');
     } catch {
       setError('Could not read the selected backup file.');
@@ -174,9 +205,10 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
     if (busy || cooldownRemainingSec > 0) return;
     setError('');
 
-    if (backupFileContent && mode === 'signin') {
+    // 1. Restore from .srn encrypted backup
+    if (backupFileContent && viewMode === 'signin') {
       if (!password) {
-        setError('Enter the backup password to decrypt your data.');
+        setError('Enter your backup password to decrypt your account.');
         return;
       }
       setBusy(true);
@@ -191,7 +223,74 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
       return;
     }
 
-    if (mode === 'export-backup') {
+    // 2. Spotify-style Email Sign Up
+    if (viewMode === 'signup') {
+      const cleanEmail = normalizeEmail(signupEmail);
+      const cleanName = signupName.trim().slice(0, 28);
+
+      if (!isValidEmail(cleanEmail)) {
+        setError('Enter a valid email address (for example, name@gmail.com).');
+        return;
+      }
+      if (!cleanName) {
+        setError('Enter your display name.');
+        return;
+      }
+      const duplicateEmail = savedProfiles.some((p) => normalizeEmail(p.email) === cleanEmail);
+      if (duplicateEmail) {
+        setError('An account with this email already exists on this device. Switch to Log In instead.');
+        return;
+      }
+      const pwError = validatePasswordStrength(password);
+      if (pwError) {
+        setError(pwError);
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.');
+        return;
+      }
+
+      setBusy(true);
+      try {
+        const { hashHex, saltHex } = await hashSecret(password);
+        const key = await deriveVaultKey(password, saltHex);
+        const handleSlug =
+          cleanName.toLowerCase().replace(/\s+/g, '').replace(/[^a-z0-9_]/g, '') ||
+          cleanEmail.split('@')[0].replace(/[^a-z0-9_]/gi, '').toLowerCase() ||
+          'listener';
+        const profile: UserProfile = {
+          id: createLocalProfileId(),
+          name: cleanName,
+          email: cleanEmail,
+          handle: `@${handleSlug}`,
+          accentColor: signupAccent,
+          glassStyle: 'liquid',
+          audioQuality: 'studio',
+          dataNetworkMode: 'wifi',
+          inkMode: 'auto',
+          favoriteArtists: [],
+          shareActivityOnProfile: true,
+          followers: [],
+          authProtected: true,
+          passwordHash: hashHex,
+          passwordSalt: saltHex,
+          vaultSaltHex: saltHex,
+          requireLoginOnLaunch,
+          createdAt: Date.now(),
+          lastLoginAt: Date.now(),
+        };
+        await onSignedUp?.({ profile, rawPassword: password, key, saltHex });
+      } catch {
+        setError('Could not create your encrypted account. Check device storage and try again.');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    // 3. Export encrypted backup
+    if (viewMode === 'export-backup') {
       if (!resolvedTarget?.authProtected || !resolvedTarget.passwordHash) {
         setError('Set an account password first before exporting an encrypted backup.');
         return;
@@ -212,9 +311,10 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
       return;
     }
 
-    if (mode === 'set-password') {
+    // 4. Set / Change password & PIN
+    if (viewMode === 'set-password') {
       if (!resolvedTarget) {
-        setError('No active profile selected.');
+        setError('No active account selected.');
         return;
       }
       setBusy(true);
@@ -254,7 +354,6 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
         const pinHashed = cleanPin ? await hashSecret(cleanPin) : null;
         const vaultSalt = resolvedTarget.vaultSaltHex || saltHex;
 
-        const { deriveVaultKey } = await import('../services/accountAuth');
         const key = await deriveVaultKey(password, vaultSalt);
         const updatedProfile: UserProfile = {
           ...resolvedTarget,
@@ -280,14 +379,19 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
       return;
     }
 
-    // signin or unlock-switch
+    // 5. Email / Username Log In or Switch Unlock
+    if (!identifier.trim() && viewMode === 'signin') {
+      setError('Enter your email address or username.');
+      return;
+    }
+
     if (!resolvedTarget) {
-      setError('No matching account found on this device. Check your name/email or restore a backup.');
+      setError('No account matches that email on this device. Switch to Sign Up or restore a backup.');
       return;
     }
 
     if (!resolvedTarget.authProtected || !resolvedTarget.passwordHash) {
-      setError('This profile does not have a password configured yet.');
+      setError('This legacy profile has no password yet.');
       return;
     }
 
@@ -298,36 +402,30 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
 
     setBusy(true);
     try {
-      let verified = false;
-      if (usePinMode && resolvedTarget.pinHash && resolvedTarget.pinSalt) {
-        verified = await verifySecret(password, resolvedTarget.pinHash, resolvedTarget.pinSalt);
-      } else {
-        verified = await verifySecret(password, resolvedTarget.passwordHash, resolvedTarget.passwordSalt);
-      }
+      const verified =
+        usePinMode && resolvedTarget.pinHash && resolvedTarget.pinSalt
+          ? await verifySecret(password, resolvedTarget.pinHash, resolvedTarget.pinSalt)
+          : await verifySecret(password, resolvedTarget.passwordHash, resolvedTarget.passwordSalt);
+
       if (!verified) {
-        registerFailure(usePinMode ? 'Incorrect PIN.' : 'Incorrect password.');
+        registerFailure(usePinMode ? 'Incorrect PIN.' : 'Incorrect email or password.');
         setBusy(false);
         return;
       }
 
-      if (usePinMode) {
-        // When unlocking with Quick PIN, we still use stored session/vault metadata if vault exists,
-        // or prompt password if vault was wiped cleanly on logout.
-        const { hasEncryptedProfileVault } = await import('../storage/profileVault');
-        if (resolvedTarget.id && hasEncryptedProfileVault(resolvedTarget.id)) {
-          setUsePinMode(false);
-          setPassword('');
-          setError('Vault is encrypted — enter your full password to decrypt saved playlists and favorites.');
-          setBusy(false);
-          return;
-        }
+      if (usePinMode && resolvedTarget.id && hasEncryptedProfileVault(resolvedTarget.id)) {
+        setUsePinMode(false);
+        setPassword('');
+        setError('Enter your full password to decrypt your saved library and playlists.');
+        setBusy(false);
+        return;
       }
 
       const decrypted = resolvedTarget.id
         ? await decryptProfileVaultWithPassword(resolvedTarget.id, password)
         : null;
       if (!decrypted) {
-        setError('Invalid profile ID.');
+        setError('Invalid account identifier.');
         setBusy(false);
         return;
       }
@@ -338,86 +436,120 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
         saltHex: decrypted.saltHex,
       });
     } catch {
-      registerFailure('Could not verify credentials or decrypt account vault.');
+      registerFailure('Incorrect password or unable to decrypt account vault.');
     } finally {
       setBusy(false);
     }
   };
 
-  const accent = resolvedTarget?.accentColor || '#fa2d48';
+  const accent =
+    viewMode === 'signup'
+      ? signupAccent
+      : resolvedTarget?.accentColor || '#1ed760';
+
+  const isAuthScreen = viewMode === 'signin' || viewMode === 'signup';
 
   const heading =
-    mode === 'set-password'
+    viewMode === 'signup'
+      ? 'Sign up to start listening'
+      : viewMode === 'set-password'
       ? targetProfile?.authProtected
-        ? 'Update Account Security'
-        : 'Protect Your Account'
-      : mode === 'export-backup'
-      ? 'Export Encrypted Backup'
-      : mode === 'unlock-switch'
-      ? `Unlock ${resolvedTarget?.name || 'Profile'}`
+        ? 'Update account security'
+        : 'Protect your account'
+      : viewMode === 'export-backup'
+      ? 'Export encrypted backup'
+      : viewMode === 'unlock-switch'
+      ? `Log in to ${resolvedTarget?.name || 'account'}`
       : backupFileContent
-      ? 'Restore Encrypted Backup'
-      : 'Sign In to SRN';
+      ? 'Restore encrypted backup'
+      : 'Log in to SRN';
 
   const subtitle =
-    mode === 'set-password'
-      ? 'Set a password to encrypt your playlists, favorites, and listening history with AES-256.'
-      : mode === 'export-backup'
-      ? 'Verify your password to download a portable AES-256 encrypted .srn backup file.'
-      : mode === 'unlock-switch'
-      ? 'Enter your password to decrypt and switch into this account.'
+    viewMode === 'signup'
+      ? 'Create an email account to protect your playlists, liked songs, and preferences.'
+      : viewMode === 'set-password'
+      ? 'Encrypt your playlists, favorites, and listening history with AES-256.'
+      : viewMode === 'export-backup'
+      ? 'Verify your password to download a portable .srn encrypted backup.'
+      : viewMode === 'unlock-switch'
+      ? resolvedTarget?.email || 'Enter your password to decrypt and switch into this account.'
       : backupFileContent
-      ? `Selected file: ${backupFileName}`
-      : 'Unlock your encrypted library, playlists, and personal listening data.';
+      ? `Backup file: ${backupFileName}`
+      : 'Sign in with your email and password to unlock your library.';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#04050b]/95 backdrop-blur-2xl text-white overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gradient-to-b from-[#1f1f26] via-[#121212] to-[#08080a] text-white overflow-y-auto">
       <div className="fixed inset-0 pointer-events-none overflow-hidden">
         <div
-          className="absolute -top-24 -left-20 w-80 h-80 rounded-full blur-3xl opacity-35"
-          style={{ background: `radial-gradient(circle, ${accent}cc 0%, transparent 72%)` }}
-        />
-        <div
-          className="absolute -bottom-24 right-0 w-80 h-80 rounded-full blur-3xl opacity-25"
-          style={{ background: 'radial-gradient(circle, rgba(139,92,246,0.8) 0%, transparent 72%)' }}
+          className="absolute -top-28 left-1/2 -translate-x-1/2 w-[28rem] h-[28rem] rounded-full blur-3xl opacity-20"
+          style={{ background: `radial-gradient(circle, ${accent} 0%, transparent 70%)` }}
         />
       </div>
 
-      <div className="relative z-10 w-full max-w-md rounded-3xl border border-white/15 bg-white/[0.06] backdrop-blur-2xl p-6 shadow-2xl space-y-5">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="h-11 w-11 rounded-2xl bg-white/10 border border-white/15 grid place-items-center shrink-0">
-              {mode === 'set-password' ? (
-                <ShieldCheck className="h-5 w-5 text-emerald-300" />
-              ) : mode === 'export-backup' ? (
-                <Download className="h-5 w-5 text-sky-300" />
-              ) : (
-                <SrnLogo size={26} animated />
-              )}
-            </div>
-            <div>
-              <h2 className="text-xl font-black tracking-tight">{heading}</h2>
-              <p className="text-xs text-white/60 leading-relaxed mt-0.5">{subtitle}</p>
-            </div>
+      <div className="relative z-10 w-full max-w-[420px] rounded-3xl border border-white/10 bg-[#121216]/90 backdrop-blur-2xl p-6 sm:p-8 shadow-2xl space-y-5">
+        {dismissible && onCancel && (
+          <button
+            type="button"
+            onClick={onCancel}
+            className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 grid place-items-center text-white/75 transition"
+            aria-label="Close"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
+
+        {/* Spotify-style centered Logo & Headline */}
+        <div className="flex flex-col items-center text-center space-y-2.5 pt-1">
+          <div className="h-12 w-12 rounded-2xl bg-white/[0.08] border border-white/15 grid place-items-center shadow-lg">
+            {viewMode === 'set-password' ? (
+              <ShieldCheck className="h-6 w-6 text-emerald-400" />
+            ) : viewMode === 'export-backup' ? (
+              <Download className="h-6 w-6 text-sky-400" />
+            ) : (
+              <SrnLogo size={30} animated />
+            )}
           </div>
-          {dismissible && onCancel && (
-            <button
-              type="button"
-              onClick={onCancel}
-              className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 grid place-items-center text-white/75 transition shrink-0"
-              aria-label="Close"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
+          <h1 className="text-2xl sm:text-[26px] font-black tracking-tight leading-tight">
+            {heading}
+          </h1>
+          <p className="text-xs text-white/60 max-w-xs leading-relaxed">{subtitle}</p>
         </div>
 
-        {mode === 'signin' && !backupFileContent && savedProfiles.length > 0 && (
+        {/* Log In / Sign Up Switcher Pill */}
+        {isAuthScreen && !backupFileContent && (
+          <div className="grid grid-cols-2 gap-1 rounded-full bg-white/[0.07] p-1 border border-white/10">
+            <button
+              type="button"
+              onClick={() => switchAuthTab('signin')}
+              className={`rounded-full py-2 text-xs font-extrabold transition ${
+                viewMode === 'signin'
+                  ? 'bg-white text-black shadow'
+                  : 'text-white/70 hover:text-white'
+              }`}
+            >
+              Log In
+            </button>
+            <button
+              type="button"
+              onClick={() => switchAuthTab('signup')}
+              className={`rounded-full py-2 text-xs font-extrabold transition ${
+                viewMode === 'signup'
+                  ? 'bg-white text-black shadow'
+                  : 'text-white/70 hover:text-white'
+              }`}
+            >
+              Sign Up
+            </button>
+          </div>
+        )}
+
+        {/* Quick account pills when logging in */}
+        {viewMode === 'signin' && !backupFileContent && savedProfiles.length > 0 && (
           <div className="space-y-1.5">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-white/50">
-              Saved accounts on this device
+            <div className="text-[10px] font-bold uppercase tracking-wider text-white/45 text-center">
+              Saved on this device
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap justify-center gap-2">
               {savedProfiles.map((p) => {
                 const active = resolvedTarget?.id === p.id;
                 return (
@@ -427,18 +559,18 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
                     onClick={() => handleSelectProfile(p)}
                     className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-bold transition ${
                       active
-                        ? 'border-white/50 bg-white/15 text-white'
+                        ? 'border-white/55 bg-white/15 text-white'
                         : 'border-white/15 bg-white/[0.04] text-white/70 hover:bg-white/10'
                     }`}
                   >
                     <span
                       className="w-5 h-5 rounded-full grid place-items-center text-[10px] font-black text-white"
-                      style={{ background: p.accentColor || '#fa2d48' }}
+                      style={{ background: p.accentColor || '#1ed760' }}
                     >
                       {p.name[0]?.toUpperCase() || 'S'}
                     </span>
-                    <span className="truncate max-w-[120px]">{p.name}</span>
-                    {p.authProtected && <Lock className="w-3 h-3 text-emerald-300 shrink-0" />}
+                    <span className="truncate max-w-[140px]">{p.email || p.name}</span>
+                    {p.authProtected && <Lock className="w-3 h-3 text-emerald-400 shrink-0" />}
                   </button>
                 );
               })}
@@ -447,29 +579,77 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
         )}
 
         <form onSubmit={handleSubmit} className="space-y-3.5">
-          {mode === 'signin' && !backupFileContent && (
-            <div className="space-y-1">
-              <label className="block text-[11px] font-bold text-white/65">
-                Username or Email
+          {viewMode === 'signin' && !backupFileContent && (
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-white/85">
+                Email or username
               </label>
-              <input
-                type="text"
-                value={identifier}
-                onChange={(e) => {
-                  setIdentifier(e.target.value);
-                  if (error) setError('');
-                }}
-                placeholder="Enter name, @handle, or email"
-                className="w-full rounded-2xl bg-white/[0.08] border border-white/15 px-3.5 py-2.5 text-sm font-semibold text-white placeholder:text-white/35 outline-none focus:border-white/45"
-              />
+              <div className="relative">
+                <Mail className="w-4 h-4 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  autoComplete="email"
+                  value={identifier}
+                  onChange={(e) => {
+                    setIdentifier(e.target.value);
+                    if (error) setError('');
+                  }}
+                  placeholder="name@domain.com"
+                  className="w-full rounded-xl bg-white/[0.07] border border-white/20 pl-10 pr-3.5 py-3 text-sm font-medium text-white placeholder:text-white/35 outline-none focus:border-white transition"
+                />
+              </div>
             </div>
           )}
 
-          {mode === 'set-password' && targetProfile?.authProtected && (
-            <div className="space-y-1">
-              <label className="block text-[11px] font-bold text-white/65">
-                Current Password
-              </label>
+          {viewMode === 'signup' && (
+            <>
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-white/85">
+                  Email address
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="email"
+                    autoFocus
+                    autoComplete="email"
+                    maxLength={64}
+                    value={signupEmail}
+                    onChange={(e) => {
+                      setSignupEmail(e.target.value);
+                      if (error) setError('');
+                    }}
+                    placeholder="name@domain.com"
+                    className="w-full rounded-xl bg-white/[0.07] border border-white/20 pl-10 pr-3.5 py-3 text-sm font-medium text-white placeholder:text-white/35 outline-none focus:border-white transition"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-white/85">
+                  Profile name
+                </label>
+                <div className="relative">
+                  <User className="w-4 h-4 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    maxLength={28}
+                    value={signupName}
+                    onChange={(e) => {
+                      setSignupName(e.target.value);
+                      if (error) setError('');
+                    }}
+                    placeholder="What should we call you?"
+                    className="w-full rounded-xl bg-white/[0.07] border border-white/20 pl-10 pr-3.5 py-3 text-sm font-medium text-white placeholder:text-white/35 outline-none focus:border-white transition"
+                  />
+                </div>
+              </div>
+            </>
+          )}
+
+          {viewMode === 'set-password' && targetProfile?.authProtected && (
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-white/85">Current password</label>
               <input
                 type="password"
                 value={currentPassword}
@@ -478,21 +658,23 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
                   if (error) setError('');
                 }}
                 placeholder="Enter current password"
-                className="w-full rounded-2xl bg-white/[0.08] border border-white/15 px-3.5 py-2.5 text-sm font-semibold text-white placeholder:text-white/35 outline-none focus:border-white/45"
+                className="w-full rounded-xl bg-white/[0.07] border border-white/20 px-3.5 py-3 text-sm font-medium text-white placeholder:text-white/35 outline-none focus:border-white transition"
               />
             </div>
           )}
 
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <label className="block text-[11px] font-bold text-white/65">
-                {mode === 'set-password'
-                  ? 'New Password (min 6 chars)'
+              <label className="block text-xs font-bold text-white/85">
+                {viewMode === 'set-password'
+                  ? 'New password (min 6 chars)'
+                  : viewMode === 'signup'
+                  ? 'Create a password'
                   : usePinMode
                   ? 'Quick PIN (4-6 digits)'
                   : 'Password'}
               </label>
-              {(mode === 'signin' || mode === 'unlock-switch') &&
+              {(viewMode === 'signin' || viewMode === 'unlock-switch') &&
                 !backupFileContent &&
                 resolvedTarget?.pinHash && (
                   <button
@@ -502,7 +684,7 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
                       setPassword('');
                       setError('');
                     }}
-                    className="text-[10px] font-bold text-sky-300 hover:underline"
+                    className="text-[11px] font-bold text-emerald-400 hover:underline"
                   >
                     {usePinMode ? 'Use Password' : 'Use Quick PIN'}
                   </button>
@@ -512,21 +694,22 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
               <KeyRound className="w-4 h-4 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type={showPassword ? 'text' : 'password'}
+                autoComplete={viewMode === 'signup' ? 'new-password' : 'current-password'}
                 inputMode={usePinMode ? 'numeric' : 'text'}
-                autoFocus
+                autoFocus={viewMode === 'unlock-switch' || viewMode === 'export-backup'}
                 value={password}
                 onChange={(e) => {
                   setPassword(e.target.value);
                   if (error) setError('');
                 }}
                 placeholder={
-                  mode === 'set-password'
-                    ? 'Create a strong password'
+                  viewMode === 'signup' || viewMode === 'set-password'
+                    ? 'At least 6 characters'
                     : usePinMode
                     ? 'Enter 4-6 digit PIN'
-                    : 'Enter your password'
+                    : 'Password'
                 }
-                className="w-full rounded-2xl bg-white/[0.08] border border-white/15 pl-10 pr-10 py-2.5 text-sm font-semibold text-white placeholder:text-white/35 outline-none focus:border-white/45"
+                className="w-full rounded-xl bg-white/[0.07] border border-white/20 pl-10 pr-10 py-3 text-sm font-medium text-white placeholder:text-white/35 outline-none focus:border-white transition"
               />
               <button
                 type="button"
@@ -539,53 +722,84 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
             </div>
           </div>
 
-          {mode === 'set-password' && (
+          {(viewMode === 'signup' || viewMode === 'set-password') && (
             <>
-              <div className="space-y-1">
-                <label className="block text-[11px] font-bold text-white/65">
-                  Confirm New Password
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-white/85">
+                  Confirm password
                 </label>
                 <input
                   type={showPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
                   value={confirmPassword}
                   onChange={(e) => {
                     setConfirmPassword(e.target.value);
                     if (error) setError('');
                   }}
                   placeholder="Re-enter password"
-                  className="w-full rounded-2xl bg-white/[0.08] border border-white/15 px-3.5 py-2.5 text-sm font-semibold text-white placeholder:text-white/35 outline-none focus:border-white/45"
+                  className="w-full rounded-xl bg-white/[0.07] border border-white/20 px-3.5 py-3 text-sm font-medium text-white placeholder:text-white/35 outline-none focus:border-white transition"
                 />
               </div>
 
-              <div className="space-y-1">
-                <label className="block text-[11px] font-bold text-white/65">
-                  Optional Quick PIN (4-6 digits)
-                </label>
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={quickPin}
-                  onChange={(e) => setQuickPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  placeholder="Optional numeric PIN"
-                  className="w-full rounded-2xl bg-white/[0.08] border border-white/15 px-3.5 py-2.5 text-sm font-semibold text-white placeholder:text-white/35 outline-none focus:border-white/45"
-                />
-              </div>
+              {viewMode === 'set-password' && (
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-white/85">
+                    Optional Quick PIN (4-6 digits)
+                  </label>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={quickPin}
+                    onChange={(e) => setQuickPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="Optional numeric PIN"
+                    className="w-full rounded-xl bg-white/[0.07] border border-white/20 px-3.5 py-3 text-sm font-medium text-white placeholder:text-white/35 outline-none focus:border-white transition"
+                  />
+                </div>
+              )}
 
-              <label className="flex items-center gap-2.5 rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-2.5 text-xs text-white/80 cursor-pointer">
+              {viewMode === 'signup' && (
+                <div className="flex items-center justify-between px-1 pt-0.5">
+                  <span className="text-[11px] font-bold text-white/60">Accent color</span>
+                  <div className="flex items-center gap-2">
+                    {ACCENT_CHOICES.map((c) => {
+                      const picked = signupAccent.toLowerCase() === c.toLowerCase();
+                      return (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => setSignupAccent(c)}
+                          aria-label={`Select accent ${c}`}
+                          className={`w-6 h-6 rounded-full grid place-items-center transition-transform ${
+                            picked ? 'scale-115 ring-2 ring-white' : 'opacity-70 hover:opacity-100'
+                          }`}
+                          style={{ backgroundColor: c }}
+                        >
+                          {picked && <Check className="w-3 h-3 text-black stroke-[3]" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <label className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5 text-xs text-white/75 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={requireLoginOnLaunch}
                   onChange={(e) => setRequireLoginOnLaunch(e.target.checked)}
                   className="rounded accent-emerald-400"
                 />
-                <span>Require login every time the app opens</span>
+                <span>Lock app and ask for login on every launch</span>
               </label>
             </>
           )}
 
           {error && (
-            <p role="alert" className="text-xs font-semibold text-rose-300 bg-rose-500/15 border border-rose-500/25 rounded-xl px-3 py-2">
+            <p
+              role="alert"
+              className="text-xs font-semibold text-rose-200 bg-rose-500/20 border border-rose-500/35 rounded-xl px-3.5 py-2.5"
+            >
               {error}
             </p>
           )}
@@ -593,43 +807,34 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
           <button
             type="submit"
             disabled={busy || cooldownRemainingSec > 0}
-            className="w-full flex items-center justify-center gap-2 rounded-2xl py-3 text-sm font-extrabold text-white shadow-lg transition hover:brightness-110 active:scale-[0.99] disabled:opacity-50"
-            style={{ background: accent }}
+            className="w-full rounded-full py-3.5 text-sm font-black tracking-wide text-black shadow-lg transition hover:scale-[1.01] hover:brightness-105 active:scale-[0.99] disabled:opacity-50"
+            style={{ backgroundColor: accent === '#fa2d48' ? '#1ed760' : accent }}
           >
-            {cooldownRemainingSec > 0 ? (
-              <span>Wait {cooldownRemainingSec}s</span>
-            ) : busy ? (
-              <span>Encrypting / Verifying...</span>
-            ) : (
-              <>
-                <span>
-                  {mode === 'set-password'
-                    ? 'Save & Encrypt Data'
-                    : mode === 'export-backup'
-                    ? 'Download Encrypted Backup'
-                    : backupFileContent
-                    ? 'Decrypt & Restore Account'
-                    : 'Unlock & Continue'}
-                </span>
-                <ArrowRight className="w-4 h-4" />
-              </>
-            )}
+            {cooldownRemainingSec > 0
+              ? `Try again in ${cooldownRemainingSec}s`
+              : busy
+              ? 'Securing...'
+              : viewMode === 'signup'
+              ? 'Create Account'
+              : viewMode === 'set-password'
+              ? 'Save & Encrypt Data'
+              : viewMode === 'export-backup'
+              ? 'Download Encrypted Backup'
+              : backupFileContent
+              ? 'Decrypt & Restore'
+              : 'Log In'}
           </button>
         </form>
 
-        {mode === 'signin' && (
-          <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
-            {onCreateAccount && (
-              <button
-                type="button"
-                onClick={onCreateAccount}
-                className="inline-flex items-center gap-1.5 font-bold text-white/80 hover:text-white transition"
-              >
-                <UserPlus className="w-3.5 h-3.5" />
-                Create New Account
-              </button>
-            )}
-            <div className="flex items-center gap-2">
+        {isAuthScreen && (
+          <div className="space-y-3 pt-1">
+            <div className="flex items-center gap-3 text-[11px] text-white/35">
+              <span className="h-px flex-1 bg-white/10" />
+              <span>OR</span>
+              <span className="h-px flex-1 bg-white/10" />
+            </div>
+
+            <div className="flex flex-col items-center gap-2 text-xs">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -645,20 +850,46 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
                     setBackupFileName('');
                     setError('');
                   }}
-                  className="text-white/60 hover:text-white font-semibold"
+                  className="text-white/70 hover:text-white font-semibold"
                 >
-                  Back to account login
+                  Back to Email Log In
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 font-semibold text-sky-300 hover:text-sky-200 transition"
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-full border border-white/25 py-2.5 px-4 text-xs font-bold text-white/90 hover:border-white hover:bg-white/[0.06] transition"
                 >
                   <Upload className="w-3.5 h-3.5" />
-                  Restore Backup
+                  Restore account from .srn backup
                 </button>
               )}
+
+              <p className="text-[11px] text-white/55 pt-1">
+                {viewMode === 'signin' ? (
+                  <>
+                    Don&apos;t have an account?{' '}
+                    <button
+                      type="button"
+                      onClick={() => switchAuthTab('signup')}
+                      className="font-bold text-white underline hover:text-emerald-400"
+                    >
+                      Sign up for SRN
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    Already have an account?{' '}
+                    <button
+                      type="button"
+                      onClick={() => switchAuthTab('signin')}
+                      className="font-bold text-white underline hover:text-emerald-400"
+                    >
+                      Log in here
+                    </button>
+                  </>
+                )}
+              </p>
             </div>
           </div>
         )}

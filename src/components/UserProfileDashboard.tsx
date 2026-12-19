@@ -371,6 +371,9 @@ export const UserProfileDashboard: React.FC<UserProfileDashboardProps> = ({
               >
                 {profile.name}
               </h1>
+              {profile.email && (
+                <p className={`truncate text-xs font-medium ${muted}`}>{profile.email}</p>
+              )}
 
               {/* Interactive Followers · Following Row (exact visual anchor from reference photo) */}
               <div className="flex flex-wrap items-center gap-1.5 text-sm">
