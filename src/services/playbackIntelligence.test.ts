@@ -1452,3 +1452,34 @@ test('niche rap seed: no keyword-title hits, Punjabi, EDM or indie fillers in it
   assert.ok(!out.some((t) => t.id.startsWith('j-')), out.map((t) => t.artist).join(', '));
   assert.ok(out.length >= 3);
 });
+
+test('favourite twist: loved same-scene song lands at positions 4 and 10, wrong scene and recent plays do not', async () => {
+  const { injectFavouriteTwist } = await import('./queueTwist.ts');
+  const seed = track('seed', 'Lil Baby', { title: 'Seed', genre: 'Hip-Hop/Rap' });
+  const picked = Array.from({ length: 10 }, (_, i) => track(`p-${i}`, `Rapper ${i}`, { title: `p ${i}`, genre: 'Hip-Hop/Rap' }));
+  const mk = (id: string, artist: string, genre = 'Hip-Hop/Rap') => track(id, artist, { title: id, genre, ytVideoId: id });
+  const library: Record<string, Track> = {
+    fav1: mk('fav1', 'Gunna'),
+    fav2: mk('fav2', 'Polo G'),
+    recent: mk('recent', 'Roddy Ricch'),
+    skipped: mk('skipped', 'Nav'),
+    punjabi: mk('punjabi', 'Sidhu Moose Wala'),
+    pop: mk('pop', 'Dua Lipa', 'Pop'),
+  };
+  const now = Date.now();
+  const old = now - 10 * 86400000;
+  const stats = {
+    fav1: { plays: 9, skips: 0, lastPlayedAt: old },
+    fav2: { plays: 6, skips: 0, lastPlayedAt: old },
+    recent: { plays: 20, skips: 0, lastPlayedAt: now - 3600000 },
+    skipped: { plays: 6, skips: 4, lastPlayedAt: old },
+    punjabi: { plays: 30, skips: 0, lastPlayedAt: old },
+    pop: { plays: 30, skips: 0, lastPlayedAt: old },
+  };
+  const out = injectFavouriteTwist({ picked, seed, library, stats, now });
+  assert.equal(out.length, 10);
+  assert.equal(out[3].id, 'fav1');
+  assert.equal(out[9].id, 'fav2');
+  for (const bad of ['recent', 'skipped', 'punjabi', 'pop']) assert.ok(!out.some((t) => t.id === bad), bad);
+  assert.deepEqual(injectFavouriteTwist({ picked: picked.slice(0, 3), seed, library, stats, now }).length, 3);
+});

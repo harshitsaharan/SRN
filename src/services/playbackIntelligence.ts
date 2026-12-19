@@ -1,3 +1,4 @@
+import { injectFavouriteTwist } from './queueTwist';
 import { withMeasuredFeatures } from './audioFeatures';
 import { PlaybackEvent, QueueMode, Track } from '../types/music';
 import {
@@ -5,7 +6,7 @@ import {
   loadPlaybackEvents,
   savePlaybackEvent,
 } from '../storage/indexedDb';
-import { loadSavedOnlineTracks } from '../storage/localSettings';
+import { loadFlowStats, loadSavedOnlineTracks } from '../storage/localSettings';
 import { fetchSmartShuffleRecommendations, getResolvedSeedGenre } from './ytMusicCatalog';
 import { inferGenreFamily } from './genreFamily';
 import { recommendCandidates } from './recommendationAlgorithms';
@@ -104,8 +105,16 @@ export async function getRecommendedTracks({
     currentSuggestionCounts(now),
     queueMode
   );
-  rememberSuggestions(picked, now);
-  return picked;
+  const twisted = injectFavouriteTwist({
+    picked,
+    seed: rankingSeed,
+    library: loadSavedOnlineTracks(),
+    stats: loadFlowStats(),
+    excludeIds: [...excluded],
+    now,
+  });
+  rememberSuggestions(twisted, now);
+  return twisted;
 }
 
 export function recordPlaybackEvent(
