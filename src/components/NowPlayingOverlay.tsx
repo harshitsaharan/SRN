@@ -545,7 +545,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             </button>
           </div>
 
-          {/* Live Seekbar (everything from here down is pinned to the bottom on phones) */}
+          {/* Live Seekbar (on phones the spare height is shared evenly between these blocks instead of becoming one big gap) */}
           <div className="mx-auto w-full max-w-[360px] space-y-1 max-lg:mt-auto">
             <input
               type="range"
@@ -567,7 +567,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
           </div>
 
           {/* Transport: Previous, Play/Pause, Next */}
-          <div className="flex items-center justify-center gap-12 mx-auto w-full max-w-[340px] py-1">
+          <div className="flex items-center justify-center gap-12 mx-auto w-full max-w-[340px] py-1 max-lg:mt-auto">
             <button
               onClick={onPrev}
               className="p-3 rounded-full active:scale-90 transition"
@@ -600,7 +600,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
           </div>
 
           {/* Slim Volume Slider */}
-          <div className="mx-auto w-full max-w-[360px] flex items-center gap-2.5">
+          <div className="mx-auto w-full max-w-[360px] flex items-center gap-2.5 max-lg:mt-auto">
             <button
               onClick={() => onUpdateSettings({ muted: !settings.muted })}
               className="text-white/65 hover:text-white"
@@ -632,7 +632,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
           </div>
 
           {/* Bottom icon row: Lyrics, Shuffle, Repeat, Queue */}
-          <div className="flex items-center justify-between mx-auto w-full max-w-[360px] px-2 pt-1">
+          <div className="flex items-center justify-between mx-auto w-full max-w-[360px] px-2 pt-1 max-lg:mt-auto">
             <button
               onClick={() => {
                 setMobileSubPane('lyrics');
