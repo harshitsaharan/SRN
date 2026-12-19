@@ -33,6 +33,9 @@ import {
   type UserDataSnapshot,
 } from '../storage/profileVault';
 import { SrnLogo } from './SrnLogo';
+import { cloudLocatorFor, fetchCloudRecord, setCloudLocator } from '../services/cloudVault';
+import { decryptWithKey, deriveVaultKey as deriveKeyForCloud } from '../services/accountAuth';
+
 
 export type AuthModalMode = 'signin' | 'signup' | 'unlock-switch' | 'set-password' | 'export-backup';
 
@@ -311,6 +314,11 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
           createdAt: Date.now(),
           lastLoginAt: Date.now(),
         };
+        try {
+          setCloudLocator(profile.id!, await cloudLocatorFor(cleanEmail, password));
+        } catch {
+          /* cloud copy is optional */
+        }
         await onSignedUp?.({ profile, rawPassword: password, key, saltHex });
       } catch {
         setError('Could not create your encrypted account. Check device storage and try again.');
@@ -417,6 +425,52 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
     }
 
     if (!resolvedTarget) {
+      const cloudEmail = normalizeEmail(identifier);
+      if (isValidEmail(cloudEmail) && password && !usePinMode && viewMode === 'signin') {
+        setBusy(true);
+        let record: Awaited<ReturnType<typeof fetchCloudRecord>> = null;
+        let reachable = true;
+        let locator = '';
+        try {
+          locator = await cloudLocatorFor(cloudEmail, password);
+          record = await fetchCloudRecord(locator);
+        } catch {
+          reachable = false;
+        }
+        if (record) {
+          try {
+            const cloudProfile = record.profile as unknown as UserProfile;
+            const vault = record.vault as import('../services/accountAuth').EncryptedPayload;
+            const scheme = await verifySecretDetailed(
+              password,
+              cloudProfile.passwordHash,
+              cloudProfile.passwordSalt
+            );
+            if (scheme === null) throw new Error('bad password');
+            const key = await deriveKeyForCloud(password, vault.saltHex, vault.iterations);
+            const snapshot = await decryptWithKey<UserDataSnapshot>(vault, key);
+            if (cloudProfile.id) setCloudLocator(cloudProfile.id, locator);
+            await onAuthenticated({
+              profile: cloudProfile,
+              snapshot,
+              key,
+              saltHex: vault.saltHex,
+            });
+          } catch {
+            registerFailure('Incorrect email or password.');
+          } finally {
+            setBusy(false);
+          }
+          return;
+        }
+        setBusy(false);
+        setError(
+          reachable
+            ? 'No account found for that email and password. Check both, or Sign Up.'
+            : 'Could not reach the cloud backup. Check your internet and try again.'
+        );
+        return;
+      }
       setError('No account matches that email on this device. Switch to Sign Up or restore a backup.');
       return;
     }
@@ -466,6 +520,13 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
       if (scheme === 'legacy' && !usePinMode) {
         const upgraded = await hashSecret(password);
         signedInProfile = { ...resolvedTarget, passwordHash: upgraded.hashHex, passwordSalt: upgraded.saltHex };
+      }
+      if (signedInProfile.id && signedInProfile.email && !usePinMode) {
+        try {
+          setCloudLocator(signedInProfile.id, await cloudLocatorFor(signedInProfile.email, password));
+        } catch {
+          /* cloud copy is optional */
+        }
       }
       await onAuthenticated({
         profile: signedInProfile,

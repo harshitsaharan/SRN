@@ -103,6 +103,7 @@ import {
   type UserProfile,
   createLocalProfileId,
 } from './storage/profileRegistry';
+import { cloudLocatorFor, flushCloudPush, getCloudLocator, setCloudLocator } from './services/cloudVault';
 import {
   buildEncryptedBackupFile,
   deleteProfileVault,
@@ -3804,6 +3805,16 @@ export function App() {
     });
   }, [userProfile.id, userProfile.authProtected]);
 
+  // Accounts that signed in before cloud backup existed have no cloud key until the password is typed once.
+  useEffect(() => {
+    if (!userProfile.authProtected || !userProfile.id || !userProfile.email || isSessionLocked(userProfile)) return;
+    if (getCloudLocator(userProfile.id)) return;
+    const timer = window.setTimeout(() => {
+      showToast('Cloud backup is off: tap Lock & Sign Out, then log in once to turn it on');
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [userProfile.id, userProfile.authProtected, userProfile.email, showToast]);
+
   // "Stay signed in" follows the profile's launch-login setting. Accounts made before this setting
   // existed defaulted to asking on every launch; switch them once so login is not asked again and again.
   useEffect(() => {
@@ -3871,6 +3882,7 @@ export function App() {
         }
       }
     }
+    await flushCloudPush();
     markSessionLocked();
     // Only remove the library from the device once it is safely in the encrypted vault.
     if (vaultSaved) await wipeActiveWorkingDataFromDevice();
@@ -3981,12 +3993,19 @@ export function App() {
   );
 
   const handlePasswordConfigured = useCallback(
-    async ({ updatedProfile: configuredProfile, key, saltHex }: PasswordConfiguredResult) => {
+    async ({ updatedProfile: configuredProfile, rawPassword, key, saltHex }: PasswordConfiguredResult) => {
       // Profiles made before accounts existed have no id. Without one there is no vault to save into,
       // and locking would wipe the library with nothing to restore it from.
       const updatedProfile: UserProfile = configuredProfile.id
         ? configuredProfile
         : { ...configuredProfile, id: createLocalProfileId() };
+      if (updatedProfile.email) {
+        try {
+          setCloudLocator(updatedProfile.id!, await cloudLocatorFor(updatedProfile.email, rawPassword));
+        } catch {
+          /* cloud copy is optional */
+        }
+      }
       const updatedList = saveProfileToRegistry(updatedProfile);
       setSavedProfiles(updatedList);
       if (isSameLocalProfile(updatedProfile, userProfile)) {

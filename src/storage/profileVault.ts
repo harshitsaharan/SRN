@@ -27,7 +27,8 @@ import {
   saveSearchHistory,
   saveSettings,
 } from './localSettings.ts';
-import type { UserProfile } from './profileRegistry.ts';
+import { loadSavedProfiles, type UserProfile } from './profileRegistry.ts';
+import { queueCloudPush } from '../services/cloudVault.ts';
 
 export interface UserDataSnapshot {
   version: 1;
@@ -248,6 +249,12 @@ export async function saveEncryptedProfileVault(
 ): Promise<void> {
   const payload = await encryptWithKey(snapshot, key, saltHex);
   localStorage.setItem(vaultKeyForProfile(profileId), JSON.stringify(payload));
+  try {
+    const profile = loadSavedProfiles().find((p) => p.id === profileId);
+    if (profile) queueCloudPush(profileId, profile as unknown as Record<string, unknown>, payload);
+  } catch {
+    /* cloud copy is best effort */
+  }
 }
 
 export async function saveProfileVaultWithPassword(
