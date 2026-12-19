@@ -271,14 +271,14 @@ input[type="range"].srn-apple-slider:active::-webkit-slider-thumb {
 
 @keyframes srnArtExpand {
   from {
-    opacity: 0.85;
-    transform: scale(0.88);
+    opacity: 0.9;
+    transform: scale(0.84);
     border-radius: 1.5rem;
   }
   to {
     opacity: 1;
     transform: scale(1);
-    border-radius: 1rem;
+    border-radius: 0;
   }
 }
 
