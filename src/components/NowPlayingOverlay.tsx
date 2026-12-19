@@ -31,6 +31,7 @@ import {
   SkipForward,
   Sliders,
   Sparkles,
+  Speaker,
   Volume2,
   VolumeX,
   X,
@@ -39,6 +40,7 @@ import { AppSettings, Track } from '../types/music';
 import { saveCoverArtwork } from '../utils/aiBadge';
 import { formatTime } from '../utils/lrcParser';
 import { LyricShareModal } from './LyricShareModal';
+import { MarqueeText } from './MarqueeText';
 import { QueuePanel } from './QueueDrawer';
 import { SpectrumVisualizer } from './SpectrumVisualizer';
 import { SyncedLyricsPanel } from './SyncedLyricsPanel';
@@ -149,6 +151,15 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
   const [artSwipeOffsetX, setArtSwipeOffsetX] = useState(0);
   const [downloading, setDownloading] = useState(false);
   const [heartBurstKey, setHeartBurstKey] = useState(0);
+  const [coverZoom, setCoverZoom] = useState<{ scale: number; lift: number } | null>(null);
+  const [closing, setClosing] = useState(false);
+  const [dragY, setDragY] = useState(0);
+  const [outputOpen, setOutputOpen] = useState(false);
+  const [outputName, setOutputName] = useState('This phone');
+  const coverRef = useRef<HTMLDivElement>(null);
+  const tapTimerRef = useRef<number | null>(null);
+  const dragStartRef = useRef<number | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
   const lastArtTapRef = useRef<number>(0);
   const artSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
   const suppressArtTapUntilRef = useRef<number>(0);
@@ -162,6 +173,43 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
       setDownloading(false);
     }
   };
+
+  useEffect(() => {
+    if (isOpen) {
+      setClosing(false);
+      setDragY(0);
+    } else {
+      setCoverZoom(null);
+      setOutputOpen(false);
+    }
+  }, [isOpen]);
+
+  useEffect(
+    () => () => {
+      if (tapTimerRef.current) window.clearTimeout(tapTimerRef.current);
+      if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+    },
+    []
+  );
+
+  // Best-effort name of the current sound output (labels are only exposed on some browsers/devices).
+  useEffect(() => {
+    if (!outputOpen) return;
+    let cancelled = false;
+    try {
+      void navigator.mediaDevices?.enumerateDevices?.().then((list) => {
+        if (cancelled) return;
+        const outs = list.filter((d) => d.kind === 'audiooutput' && d.label);
+        const preferred = outs.find((d) => d.deviceId === 'default') ?? outs[0];
+        if (preferred?.label) setOutputName(preferred.label.replace(/^Default - /, ''));
+      });
+    } catch {
+      /* no device list available */
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [outputOpen]);
 
   useEffect(() => {
     if (heartBurstKey === 0) return;
@@ -209,10 +257,43 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
     onUpdateSettings({ repeatMode: next });
   };
 
+  const requestClose = () => {
+    if (closing) return;
+    setClosing(true);
+    setDragY(0);
+    closeTimerRef.current = window.setTimeout(onClose, 240);
+  };
+
+  const toggleCoverZoom = () => {
+    if (coverZoom) {
+      setCoverZoom(null);
+      return;
+    }
+    const el = coverRef.current;
+    if (!el || el.offsetWidth === 0) return;
+    const rect = el.getBoundingClientRect();
+    setCoverZoom({ scale: window.innerWidth / el.offsetWidth, lift: -rect.top });
+  };
+
+  const handleHeaderTouchStart = (e: React.TouchEvent) => {
+    dragStartRef.current = e.touches[0].clientY;
+  };
+  const handleHeaderTouchMove = (e: React.TouchEvent) => {
+    if (dragStartRef.current === null) return;
+    setDragY(Math.max(0, e.touches[0].clientY - dragStartRef.current));
+  };
+  const handleHeaderTouchEnd = () => {
+    if (dragStartRef.current === null) return;
+    dragStartRef.current = null;
+    if (dragY > 110) requestClose();
+    else setDragY(0);
+  };
+
   const handleArtworkTap = () => {
     if (!track || Date.now() < suppressArtTapUntilRef.current) return;
     const now = Date.now();
     if (now - lastArtTapRef.current < 320) {
+      if (tapTimerRef.current) window.clearTimeout(tapTimerRef.current);
       lastArtTapRef.current = 0;
       setHeartBurstKey((k) => k + 1);
       if (!isLiked) {
@@ -223,6 +304,9 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
       }
     } else {
       lastArtTapRef.current = now;
+      // A single tap enlarges the cover; waiting a moment keeps double-tap-to-love working.
+      if (tapTimerRef.current) window.clearTimeout(tapTimerRef.current);
+      tapTimerRef.current = window.setTimeout(toggleCoverZoom, 330);
     }
   };
 
@@ -286,13 +370,17 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
   };
 
   return (
-    <div className="fixed inset-0 z-[35] flex flex-col bg-[#07070a] text-white overflow-y-auto overscroll-none [@media(min-height:660px)]:overflow-hidden lg:overflow-hidden srn-slide-up srn-gpu">
+    <div
+      className={`fixed inset-0 z-[35] flex flex-col bg-[#07070a] text-white overflow-y-auto overscroll-none [@media(min-height:660px)]:overflow-hidden lg:overflow-hidden srn-gpu ${closing ? 'srn-player-close' : dragY > 0 ? '' : 'srn-player-open'}`}
+      style={dragY > 0 ? { transform: `translate3d(0, ${dragY}px, 0) scale(${1 - Math.min(dragY, 300) / 3000})`, borderRadius: 28, transition: 'none' } : undefined}
+    >
       {/* Lightweight GPU-friendly Ambient Backdrop */}
       <div className="fixed inset-0 pointer-events-none overflow-hidden">
         <img
+          key={`bg-${track.id}`}
           src={track.coverUrl}
           alt=""
-          className="w-full h-full object-cover scale-125 opacity-[0.38] blur-3xl"
+          className="w-full h-full object-cover scale-125 opacity-[0.38] blur-3xl srn-fade-in"
         />
         <div
           className="absolute inset-0"
@@ -304,13 +392,21 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
       </div>
 
       {/* Top Header */}
-      <header className="relative z-10 flex items-center justify-between px-4 sm:px-8 pt-[max(0.85rem,env(safe-area-inset-top))] pb-2 shrink-0">
+      <header
+        onTouchStart={handleHeaderTouchStart}
+        onTouchMove={handleHeaderTouchMove}
+        onTouchEnd={handleHeaderTouchEnd}
+        onTouchCancel={handleHeaderTouchEnd}
+        className="relative z-10 flex items-center justify-between px-4 sm:px-8 pt-[max(0.85rem,env(safe-area-inset-top))] pb-2 shrink-0"
+      >
         <button
           onClick={() => {
-            if (mobileSubPane !== 'none') {
+            if (coverZoom) {
+              setCoverZoom(null);
+            } else if (mobileSubPane !== 'none') {
               setMobileSubPane('none');
             } else {
-              onClose();
+              requestClose();
             }
           }}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold active:scale-95 transition"
@@ -420,9 +516,17 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
         {/* Left: Framed Rounded-3xl Artwork + Spectrum + Transport */}
         <div className="lg:col-span-5 flex flex-col lg:justify-center max-lg:justify-start gap-3 sm:gap-4 min-h-0 max-lg:h-full">
           {/* Classic Rounded-3xl Framed Album Artwork (Double-tap to Love) */}
-          <div className="mx-auto w-full lg:max-w-[400px]">
-          <div className="relative mx-auto w-[min(100%,400px,max(200px,calc(100svh-450px)))] lg:w-full">
-            {isPlaying && (
+          <div className="mx-auto w-full lg:max-w-[400px] max-lg:mt-auto">
+          <div
+            ref={coverRef}
+            className={`relative mx-auto w-[min(72%,400px,max(200px,calc(100svh-450px)))] lg:w-full ${coverZoom ? 'z-30' : ''}`}
+            style={{
+              transform: coverZoom ? `translate3d(0, ${coverZoom.lift}px, 0) scale(${coverZoom.scale})` : 'none',
+              transformOrigin: 'center top',
+              transition: 'transform 0.5s cubic-bezier(0.32, 0.72, 0, 1)',
+            }}
+          >
+            {isPlaying && !coverZoom && (
               <div
                 className="absolute -inset-4 rounded-[2rem] blur-2xl pointer-events-none srn-breath-glow"
                 style={{ background: 'var(--ink-glow)' }}
@@ -444,14 +548,15 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                   : undefined
               }
               title="Swipe artwork to skip • Double-tap to favorite"
-              className="relative aspect-square rounded-2xl overflow-hidden shadow-[0_20px_55px_rgba(0,0,0,0.6)] cursor-pointer select-none srn-card-interactive touch-pan-y"
+              className={`relative aspect-square overflow-hidden shadow-[0_20px_55px_rgba(0,0,0,0.6)] cursor-pointer select-none touch-pan-y transition-[border-radius] duration-500 ${coverZoom ? 'rounded-none' : 'rounded-2xl'}`}
             >
               <img
+                key={`cover-${track.id}`}
                 src={hdCoverUrl(track.coverUrl)}
                 alt={track.title}
                 draggable={false}
-                className={`w-full h-full object-cover transition-transform duration-700 ease-out ${
-                  isPlaying ? 'scale-100' : 'scale-[0.94]'
+                className={`w-full h-full object-cover srn-cover-in transition-transform duration-700 ease-out ${
+                  isPlaying || coverZoom ? 'scale-100' : 'scale-[0.94]'
                 }`}
               />
               {settings.spatialEnabled && (
@@ -481,18 +586,12 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
           </div>
 
           {/* Track Title, Artist, Like & Live Lyric Preview */}
-          <div className="mx-auto w-full max-w-[360px] space-y-1.5">
+          <div className="mx-auto w-full max-w-[360px] space-y-1.5 max-lg:mt-auto">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0 flex-1">
-                <div className="flex flex-col justify-end">
-                  <h1
-                    className={`${
-                      track.title.length > 62 ? 'text-base' : track.title.length > 34 ? 'text-lg' : 'text-xl'
-                    } font-bold tracking-tight leading-snug break-words line-clamp-3`}
-                  >
-                    {track.title}
-                  </h1>
-                </div>
+                <h1 className="text-xl font-bold tracking-tight leading-snug">
+                  <MarqueeText text={track.title} />
+                </h1>
                 <div className="flex items-center gap-1.5 min-w-0 mt-0.5">
                   {!track.isBuiltIn && (
                     <span className="inline-flex items-center justify-center px-1 py-0.5 rounded bg-white/15 text-[9px] font-black shrink-0">
@@ -505,7 +604,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                       OFFLINE
                     </span>
                   )}
-                  <p className="text-lg text-white/60 truncate min-w-0">{track.artist}</p>
+                  <MarqueeText text={track.artist} className="text-lg text-white/60 min-w-0" />
                 </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -674,6 +773,15 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
               aria-label="Repeat mode"
             >
               {settings.repeatMode === 'one' ? <Repeat1 className="w-6 h-6" /> : <Repeat className="w-6 h-6" />}
+            </button>
+
+            <button
+              onClick={() => setOutputOpen(true)}
+              className="p-3 rounded-full text-white/75 hover:text-white active:scale-90 transition"
+              aria-label="Sound output"
+              title="Sound output"
+            >
+              <Speaker className="w-6 h-6" />
             </button>
 
             <button
@@ -926,6 +1034,65 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 className="px-2.5 py-1 rounded-lg bg-white/10 font-semibold"
               >
                 {settings.preservesPitch ? 'Pitch Lock' : 'Varispeed'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {outputOpen && (
+        <div className="fixed inset-0 z-[60] flex items-end" role="dialog" aria-label="Sound output">
+          <button
+            className="absolute inset-0 bg-black/55 srn-fade-in"
+            aria-label="Close sound output"
+            onClick={() => setOutputOpen(false)}
+          />
+          <div className="relative w-full rounded-t-3xl bg-[#17171c] border-t border-white/10 px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] srn-slide-up">
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/25" />
+            <div className="text-base font-bold mb-3">Sound output</div>
+            <div className="flex items-center gap-3 rounded-2xl bg-white/[0.07] px-4 py-3 mb-3">
+              <Speaker className="w-6 h-6 text-[var(--ink-primary)] shrink-0" />
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-semibold truncate">{outputName}</div>
+                <div className="text-xs text-white/55">Playing now</div>
+              </div>
+              <CheckCircle2 className="w-5 h-5 text-[var(--ink-primary)] shrink-0" />
+            </div>
+            <p className="text-xs text-white/50 mb-3 leading-relaxed">
+              Bluetooth, headphones and speakers are switched from your phone&apos;s quick settings. SRN follows
+              whichever output is active.
+            </p>
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                onClick={() => onUpdateSettings({ spatialEnabled: !settings.spatialEnabled })}
+                className={`flex flex-col items-center gap-1.5 rounded-2xl px-2 py-3 text-xs font-semibold active:scale-95 transition ${
+                  settings.spatialEnabled ? 'bg-white text-black' : 'bg-white/10'
+                }`}
+              >
+                <Headphones className="w-5 h-5" />
+                Spatial {settings.spatialEnabled ? 'on' : 'off'}
+              </button>
+              <button
+                onClick={() => {
+                  setOutputOpen(false);
+                  onOpenDsp();
+                }}
+                className="flex flex-col items-center gap-1.5 rounded-2xl bg-white/10 px-2 py-3 text-xs font-semibold active:scale-95 transition"
+              >
+                <Sliders className="w-5 h-5" />
+                Equalizer
+              </button>
+              <button
+                onClick={() => {
+                  setOutputOpen(false);
+                  onOpenSleepTimer?.();
+                }}
+                className={`flex flex-col items-center gap-1.5 rounded-2xl px-2 py-3 text-xs font-semibold active:scale-95 transition ${
+                  sleepTimerActive ? 'bg-white text-black' : 'bg-white/10'
+                }`}
+              >
+                <Moon className="w-5 h-5" />
+                Sleep timer
               </button>
             </div>
           </div>

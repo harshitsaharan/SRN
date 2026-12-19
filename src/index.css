@@ -483,3 +483,32 @@ input[type="range"].srn-slider:hover::-webkit-slider-thumb {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Now Playing: scrolling long titles, open/close motion, cover change */
+@keyframes srnMarquee {
+  0%, 12% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(var(--mq-dist), 0, 0); }
+}
+.srn-marquee-track {
+  animation: srnMarquee var(--mq-dur, 10s) linear infinite;
+  will-change: transform;
+}
+.srn-marquee-mask {
+  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 92%, transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0, #000 92%, transparent 100%);
+}
+@keyframes srnPlayerOpen {
+  from { opacity: 0.6; transform: translate3d(0, 100%, 0) scale(0.94); border-radius: 32px; }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); border-radius: 0; }
+}
+@keyframes srnPlayerClose {
+  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); border-radius: 0; }
+  to { opacity: 0.4; transform: translate3d(0, 100%, 0) scale(0.94); border-radius: 32px; }
+}
+.srn-player-open { animation: srnPlayerOpen 0.46s cubic-bezier(0.32, 0.72, 0, 1) both; will-change: transform; }
+.srn-player-close { animation: srnPlayerClose 0.26s cubic-bezier(0.4, 0, 1, 1) both; will-change: transform; }
+@keyframes srnCoverIn {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+.srn-cover-in { animation: srnCoverIn 0.45s cubic-bezier(0.16, 1, 0.3, 1) both; }
