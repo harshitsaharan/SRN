@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDownToLine,
   BadgeCheck,
   ChevronDown,
+  ChevronLeft,
   Disc3,
   Globe,
   ListPlus,
@@ -439,54 +441,92 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
 
   if (selectedAlbumView) {
     return (
-      <PlaylistDetailView
-        data={selectedAlbumView}
-        currentTrackId={currentTrackId}
-        isLight={isLight}
-        onPlayTrack={(track, albumTracks) => onPlayOnlineTrack(track, albumTracks, 'collection')}
-        onShuffle={(albumTracks) => {
-          if (onShuffleOnlineTracks) {
-            onShuffleOnlineTracks(albumTracks);
-          } else if (albumTracks.length > 0) {
-            const shuffled = [...albumTracks];
-            for (let index = shuffled.length - 1; index > 0; index--) {
-              const next = Math.floor(Math.random() * (index + 1));
-              [shuffled[index], shuffled[next]] = [shuffled[next], shuffled[index]];
+      <>
+        <PlaylistDetailView
+          data={selectedAlbumView}
+          currentTrackId={currentTrackId}
+          isLight={isLight}
+          onPlayTrack={(track, albumTracks) => onPlayOnlineTrack(track, albumTracks, 'collection')}
+          onShuffle={(albumTracks) => {
+            if (onShuffleOnlineTracks) {
+              onShuffleOnlineTracks(albumTracks);
+            } else if (albumTracks.length > 0) {
+              const shuffled = [...albumTracks];
+              for (let index = shuffled.length - 1; index > 0; index--) {
+                const next = Math.floor(Math.random() * (index + 1));
+                [shuffled[index], shuffled[next]] = [shuffled[next], shuffled[index]];
+              }
+              onPlayOnlineTrack(shuffled[0], shuffled, 'collection');
             }
-            onPlayOnlineTrack(shuffled[0], shuffled, 'collection');
-          }
-        }}
-        onRetry={selectedAlbum ? () => void handleOpenAlbum(selectedAlbum) : undefined}
-      />
+          }}
+          onRetry={selectedAlbum ? () => void handleOpenAlbum(selectedAlbum) : undefined}
+        />
+        {createPortal(
+          <div className="lg:hidden fixed bottom-[calc(10px+env(safe-area-inset-bottom))] left-3 z-30">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedAlbumView(null);
+                setSelectedAlbum(null);
+              }}
+              aria-label="Back to search"
+              className={`grid h-[52px] w-[52px] place-items-center rounded-full shadow-xl active:scale-90 transition ${
+                isLight ? 'bg-white/90 border border-black/10 text-zinc-900 backdrop-blur-2xl' : 'liquid-glass-dock text-white'
+              }`}
+            >
+              <ChevronLeft className="w-5 h-5" />
+            </button>
+          </div>,
+          document.body
+        )}
+      </>
     );
   }
 
   if (selectedPlaylistView) {
     return (
-      <PlaylistDetailView
-        data={selectedPlaylistView}
-        currentTrackId={currentTrackId}
-        isLight={isLight}
-        onPlayTrack={(track, playlistTracks) => onPlayOnlineTrack(track, playlistTracks, 'collection')}
-        onShuffle={(playlistTracks) => {
-          if (onShuffleOnlineTracks) {
-            onShuffleOnlineTracks(playlistTracks);
-          } else if (playlistTracks.length > 0) {
-            const shuffled = [...playlistTracks];
-            for (let index = shuffled.length - 1; index > 0; index--) {
-              const next = Math.floor(Math.random() * (index + 1));
-              [shuffled[index], shuffled[next]] = [shuffled[next], shuffled[index]];
+      <>
+        <PlaylistDetailView
+          data={selectedPlaylistView}
+          currentTrackId={currentTrackId}
+          isLight={isLight}
+          onPlayTrack={(track, playlistTracks) => onPlayOnlineTrack(track, playlistTracks, 'collection')}
+          onShuffle={(playlistTracks) => {
+            if (onShuffleOnlineTracks) {
+              onShuffleOnlineTracks(playlistTracks);
+            } else if (playlistTracks.length > 0) {
+              const shuffled = [...playlistTracks];
+              for (let index = shuffled.length - 1; index > 0; index--) {
+                const next = Math.floor(Math.random() * (index + 1));
+                [shuffled[index], shuffled[next]] = [shuffled[next], shuffled[index]];
+              }
+              onPlayOnlineTrack(shuffled[0], shuffled, 'collection');
             }
-            onPlayOnlineTrack(shuffled[0], shuffled, 'collection');
-          }
-        }}
-      />
+          }}
+        />
+        {createPortal(
+          <div className="lg:hidden fixed bottom-[calc(10px+env(safe-area-inset-bottom))] left-3 z-30">
+            <button
+              type="button"
+              onClick={() => setSelectedPlaylistView(null)}
+              aria-label="Back to search"
+              className={`grid h-[52px] w-[52px] place-items-center rounded-full shadow-xl active:scale-90 transition ${
+                isLight ? 'bg-white/90 border border-black/10 text-zinc-900 backdrop-blur-2xl' : 'liquid-glass-dock text-white'
+              }`}
+            >
+              <ChevronLeft className="w-5 h-5" />
+            </button>
+          </div>,
+          document.body
+        )}
+      </>
     );
   }
 
   return (
-    <div className="space-y-5 srn-fade-in pb-32 lg:pb-6">
-      <div className="relative">
+    <div className="space-y-5 srn-fade-in pb-36 lg:pb-6">
+      {/* Desktop Top Search Input */}
+      <div className="relative hidden lg:block">
         <SearchIcon className={`w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 ${muted}`} />
         <input
           ref={inputRef}
@@ -496,7 +536,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
             setSelectedArtist(null);
             setQuery(e.target.value);
           }}
-          placeholder="Search tracks, artists, albums, and playlists"
+          placeholder="Artists, Songs, Lyrics and..."
           className="w-full pl-11 pr-20 py-3 rounded-full bg-white/[0.08] border border-white/15 text-sm text-white placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-[var(--ink-primary)]"
         />
         {query && (
@@ -523,6 +563,105 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
           <Globe className="w-4 h-4" />
         </button>
       </div>
+
+      {/* Source Switcher (Online Catalog vs Library) */}
+      <div className="flex items-center gap-2">
+        <div
+          className={`grid flex-1 max-w-xs grid-cols-2 gap-1 rounded-full p-1 ${
+            isLight ? 'bg-black/[0.05]' : 'bg-white/[0.07]'
+          }`}
+          role="tablist"
+          aria-label="Search source"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={scope === 'online'}
+            onClick={() => setScope('online')}
+            className={`rounded-full py-1.5 text-xs font-bold transition ${
+              scope === 'online'
+                ? isLight
+                  ? 'bg-zinc-900 text-white shadow'
+                  : 'bg-white text-black shadow'
+                : muted
+            }`}
+          >
+            Online
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={scope === 'library'}
+            onClick={() => setScope('library')}
+            className={`rounded-full py-1.5 text-xs font-bold transition ${
+              scope === 'library'
+                ? isLight
+                  ? 'bg-zinc-900 text-white shadow'
+                  : 'bg-white text-black shadow'
+                : muted
+            }`}
+          >
+            Library
+          </button>
+        </div>
+      </div>
+
+      {/* Mobile Floating Thumb-Reach Search Bottom Dock (Matches Video 00:39 - 00:45) */}
+      {createPortal(
+        <div className="lg:hidden fixed bottom-[calc(10px+env(safe-area-inset-bottom))] left-3 right-3 z-30 flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              if (selectedArtist) {
+                setSelectedArtist(null);
+              } else if (onBackToHome) {
+                onBackToHome();
+              }
+            }}
+            aria-label={selectedArtist ? 'Back to search results' : 'Back'}
+            className={`grid h-[52px] w-[52px] shrink-0 place-items-center rounded-full shadow-xl active:scale-90 transition ${
+              isLight ? 'bg-white/90 border border-black/10 text-zinc-900 backdrop-blur-2xl' : 'liquid-glass-dock text-white'
+            }`}
+          >
+            <ChevronLeft className="w-5 h-5" />
+          </button>
+
+          <div
+            className={`relative flex h-[52px] min-w-0 flex-1 items-center rounded-full px-4 shadow-2xl ${
+              isLight ? 'bg-white/92 border border-black/10 text-zinc-900 backdrop-blur-2xl' : 'liquid-glass-dock text-white'
+            }`}
+          >
+            <SearchIcon className={`w-4 h-4 shrink-0 mr-2.5 ${muted}`} />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => {
+                setSelectedArtist(null);
+                setQuery(e.target.value);
+              }}
+              placeholder="Artists, Songs, Lyrics and..."
+              aria-label="Search artists, songs, lyrics"
+              className={`min-w-0 flex-1 bg-transparent text-sm outline-none ${
+                isLight ? 'text-zinc-900 placeholder:text-zinc-500' : 'text-white placeholder:text-white/55'
+              }`}
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedArtist(null);
+                  setQuery('');
+                }}
+                className="ml-1.5 p-1.5 rounded-full hover:bg-white/10 active:scale-90 transition"
+                aria-label="Clear search"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>,
+        document.body
+      )}
 
       <div className="flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Search categories">
         {([

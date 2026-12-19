@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Clock, Flame, Play, Share2, Shuffle, Sparkles } from 'lucide-react';
+import { ArrowLeft, Clock, Flame, Music, Play, Share2, Shuffle, Sparkles } from 'lucide-react';
 import type { PlaybackEvent, Track } from '../types/music';
 import { loadPlaybackEvents } from '../storage/indexedDb';
 import { loadFlowStats } from '../storage/localSettings';
@@ -7,6 +7,7 @@ import { backfillFromFlowStats, buildRewind, formatHour, formatMinutes, rewindTi
 
 interface RewindViewProps {
   userId: string;
+  userName?: string;
   tracksById: Record<string, Track>;
   currentTrackId: string | null;
   isLight: boolean;
@@ -24,6 +25,7 @@ const WEEKDAYS = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', '
 
 export const RewindView: React.FC<RewindViewProps> = ({
   userId,
+  userName,
   tracksById,
   currentTrackId,
   isLight,
@@ -112,10 +114,12 @@ export const RewindView: React.FC<RewindViewProps> = ({
           <span className="w-10" />
         </div>
 
-        <h1 className="mt-5 text-4xl font-black tracking-tight">Rewind</h1>
-        <p className={`text-sm ${muted}`}>{rewindTitle(period)}</p>
+        <h1 className="mt-5 text-4xl font-black tracking-tight">Replay</h1>
+        <p className={`text-sm ${muted}`}>
+          {new Date().getFullYear()} · {rewindTitle(period)}
+        </p>
 
-        <div className={`mt-4 flex gap-1 rounded-full p-1 ${panel}`} role="tablist" aria-label="Rewind period">
+        <div className={`mt-4 flex gap-1 rounded-full p-1 ${panel}`} role="tablist" aria-label="Replay period">
           {PERIODS.map((p) => (
             <button
               key={p.id}
@@ -150,37 +154,50 @@ export const RewindView: React.FC<RewindViewProps> = ({
         {result && !empty && (
           <>
             <div
-              className="relative mt-5 overflow-hidden rounded-3xl p-5 text-white shadow-xl"
-              style={{ background: 'linear-gradient(140deg, var(--ink-primary), #1b1230 85%)' }}
+              className="relative mt-5 overflow-hidden rounded-3xl p-5 text-white shadow-2xl border border-white/10"
+              style={{ background: 'linear-gradient(150deg, #2d1f18 0%, #1b171d 55%, #111116 100%)' }}
             >
-              <div className="text-[11px] font-bold uppercase tracking-widest text-white/70">{rewindTitle(period)}</div>
-              <div className="mt-3 text-6xl font-black leading-none tracking-tight">{minutes.value}</div>
-              <div className="mt-1 text-sm font-semibold text-white/80">{minutes.unit} (estimated)</div>
-              <div className="mt-4 flex gap-5 text-sm">
+              <div className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="text-xl font-extrabold">{result.plays}</div>
-                  <div className="text-[11px] text-white/70">plays</div>
+                  <div className="text-[11px] font-bold uppercase tracking-widest text-white/60">
+                    {rewindTitle(period)}
+                  </div>
+                  <div className="mt-2 text-6xl font-black leading-none tracking-tight">{minutes.value}</div>
+                  <div className="mt-1 text-[11px] font-extrabold uppercase tracking-wider text-white/70">
+                    {minutes.unit}
+                  </div>
                 </div>
-                <div>
-                  <div className="text-xl font-extrabold">{result.uniqueSongs}</div>
-                  <div className="text-[11px] text-white/70">different songs</div>
+                <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white/10 border border-white/15">
+                  <Music className="h-5 w-5 text-amber-300" />
                 </div>
-                <div>
-                  <div className="text-xl font-extrabold">{result.artists.length > 0 ? result.artists[0].name : '-'}</div>
-                  <div className="text-[11px] text-white/70">top artist</div>
+              </div>
+              <div className="mt-4 flex items-center justify-between gap-4 border-t border-white/10 pt-3.5 text-sm">
+                <div className="min-w-0">
+                  <div className="text-sm font-black uppercase tracking-wide truncate">
+                    {userName && userName !== 'Listener' ? userName : 'SRN Listener'}
+                  </div>
+                  <div className="text-[11px] text-white/60">
+                    {result.plays} Plays · {result.uniqueSongs} Songs
+                  </div>
+                </div>
+                <div className="text-right shrink-0">
+                  <div className="text-sm font-extrabold truncate max-w-[140px]">
+                    {result.artists.length > 0 ? result.artists[0].name : '-'}
+                  </div>
+                  <div className="text-[11px] text-white/60">Top artist</div>
                 </div>
               </div>
               <div className="mt-5 flex gap-2">
                 <button
                   onClick={() => onPlayList(topTracks, topTracks[0])}
-                  className="flex flex-1 items-center justify-center gap-2 rounded-full bg-white py-2.5 text-sm font-extrabold text-black"
+                  className="flex flex-1 items-center justify-center gap-2 rounded-full bg-white py-2.5 text-sm font-extrabold text-black active:scale-[0.98] transition"
                 >
-                  <Play className="h-4 w-4 fill-black" /> Play your Rewind
+                  <Play className="h-4 w-4 fill-black" /> Play your Replay
                 </button>
                 <button
                   onClick={() => onShuffleList(topTracks)}
-                  aria-label="Shuffle your Rewind"
-                  className="flex h-11 w-11 items-center justify-center rounded-full bg-white/20"
+                  aria-label="Shuffle your Replay"
+                  className="flex h-11 w-11 items-center justify-center rounded-full bg-white/15 hover:bg-white/25 transition"
                 >
                   <Shuffle className="h-4 w-4" />
                 </button>
@@ -299,7 +316,7 @@ export const RewindView: React.FC<RewindViewProps> = ({
               className={`mt-6 flex w-full items-center justify-center gap-2 rounded-2xl py-3 text-sm font-extrabold ${panel}`}
             >
               <Share2 className="h-4 w-4" />
-              {shareNote || 'Share my Rewind'}
+              {shareNote || 'Share my Replay'}
             </button>
           </>
         )}

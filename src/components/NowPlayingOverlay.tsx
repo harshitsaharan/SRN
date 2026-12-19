@@ -11,6 +11,7 @@ import {
   Copy,
   Cpu,
   Download,
+  FastForward,
   Gauge,
   Headphones,
   Heart,
@@ -26,6 +27,7 @@ import {
   Radio,
   Repeat,
   Repeat1,
+  Rewind,
   Share2,
   Shuffle,
   SkipBack,
@@ -613,6 +615,17 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
                 className="w-full h-full object-cover srn-cover-in"
               />
               <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/30 to-transparent" />
+              {Math.abs(artSwipeOffsetX) > 16 && (
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/30 backdrop-blur-[2px] transition-opacity">
+                  <div className="grid h-14 w-14 place-items-center rounded-full bg-black/55 border border-white/25 text-white shadow-xl">
+                    {artSwipeOffsetX < 0 ? (
+                      <FastForward className="w-6 h-6 fill-white ml-0.5" />
+                    ) : (
+                      <Rewind className="w-6 h-6 fill-white mr-0.5" />
+                    )}
+                  </div>
+                </div>
+              )}
               {settings.spatialEnabled && (
                 <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-black/65 backdrop-blur-md border border-white/20">
                   <Headphones className="w-3 h-3 text-[var(--ink-primary)]" />
@@ -701,7 +714,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
               >
                 <span className="truncate">
                   {lyricsLoading
-                    ? 'Fetching live synced lyrics...'
+                    ? 'Fetching the verses'
                     : activeLyricText || 'Tap to open synced lyrics'}
                 </span>
                 <ChevronRight className="w-3.5 h-3.5 shrink-0 text-white/60" />
@@ -795,8 +808,8 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             />
           </div>
 
-          {/* Bottom icon row: Lyrics, Shuffle, Audio/Spatial, Repeat, Queue */}
-          <div className="flex items-center justify-between mx-auto w-full max-w-[380px] px-2 pt-1 pb-1">
+          {/* Clean 3-icon bottom row: Lyrics, Sound output, Queue (Shuffle & Repeat live in ••• menu) */}
+          <div className="flex items-center justify-around mx-auto w-full max-w-[340px] px-2 pt-1 pb-1">
             <button
               onClick={() => {
                 setMobileSubPane('lyrics');
@@ -808,27 +821,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
               aria-label="Lyrics"
               title="Lyrics"
             >
-              <MessageSquareQuote className="w-5 h-5 sm:w-6 sm:h-6" />
-            </button>
-
-            <button
-              onClick={onToggleShuffle}
-              className={`relative p-2.5 rounded-full active:scale-90 transition ${
-                settings.shuffleEnabled ? 'text-[var(--ink-primary)] bg-white/12' : 'text-white/75 hover:text-white'
-              }`}
-              title={
-                settings.shuffleEnabled
-                  ? settings.smartShuffleEnabled
-                    ? 'Smart Shuffle ON'
-                    : 'Shuffle ON'
-                  : 'Shuffle OFF'
-              }
-              aria-label="Shuffle"
-            >
-              <Shuffle className="w-5 h-5 sm:w-6 sm:h-6" />
-              {settings.shuffleEnabled && settings.smartShuffleEnabled && (
-                <Sparkles className="absolute top-1 right-1 w-3 h-3" />
-              )}
+              <MessageSquareQuote className="w-6 h-6" />
             </button>
 
             <button
@@ -839,18 +832,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
               aria-label="Sound output"
               title="Sound output"
             >
-              <Speaker className="w-5 h-5 sm:w-6 sm:h-6" />
-            </button>
-
-            <button
-              onClick={cycleRepeat}
-              className={`p-2.5 rounded-full active:scale-90 transition ${
-                settings.repeatMode !== 'off' ? 'text-[var(--ink-primary)] bg-white/12' : 'text-white/75 hover:text-white'
-              }`}
-              title={`Repeat: ${settings.repeatMode}`}
-              aria-label="Repeat mode"
-            >
-              {settings.repeatMode === 'one' ? <Repeat1 className="w-5 h-5 sm:w-6 sm:h-6" /> : <Repeat className="w-5 h-5 sm:w-6 sm:h-6" />}
+              <Speaker className="w-6 h-6" />
             </button>
 
             <button
@@ -864,7 +846,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
               aria-label="Queue"
               title="Queue"
             >
-              <ListMusic className="w-5 h-5 sm:w-6 sm:h-6" />
+              <ListMusic className="w-6 h-6" />
             </button>
           </div>
         </div>
@@ -935,6 +917,36 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             </div>
 
             <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
+              <button
+                onClick={onToggleShuffle}
+                className={`flex items-center gap-2 p-3 rounded-2xl transition ${
+                  settings.shuffleEnabled ? 'bg-white/15 text-white' : 'bg-white/[0.07] hover:bg-white/15'
+                }`}
+              >
+                <Shuffle className="w-4 h-4 text-[var(--ink-primary)]" />
+                <span>
+                  {settings.shuffleEnabled
+                    ? settings.smartShuffleEnabled
+                      ? 'Smart Shuffle: On'
+                      : 'Shuffle: On'
+                    : 'Shuffle: Off'}
+                </span>
+              </button>
+              <button
+                onClick={cycleRepeat}
+                className={`flex items-center gap-2 p-3 rounded-2xl transition ${
+                  settings.repeatMode !== 'off' ? 'bg-white/15 text-white' : 'bg-white/[0.07] hover:bg-white/15'
+                }`}
+              >
+                {settings.repeatMode === 'one' ? (
+                  <Repeat1 className="w-4 h-4 text-[var(--ink-primary)]" />
+                ) : (
+                  <Repeat className="w-4 h-4 text-[var(--ink-primary)]" />
+                )}
+                <span>
+                  Repeat: {settings.repeatMode === 'off' ? 'Off' : settings.repeatMode === 'all' ? 'All' : 'One'}
+                </span>
+              </button>
               <button
                 onClick={onCycleSing}
                 className="flex items-center gap-2 p-3 rounded-2xl bg-white/[0.07] hover:bg-white/15"

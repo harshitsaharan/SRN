@@ -4694,7 +4694,10 @@ export function App() {
     { id: 'classipod', label: 'Pod', shortLabel: 'Pod', icon: Disc3 },
   ];
 
-  const dockCompact = useScrollDock(Boolean(currentTrack) && !nowPlayingOpen && activeTab !== 'classipod', activeTab);
+  const dockCompact = useScrollDock(
+    Boolean(currentTrack) && !nowPlayingOpen && activeTab !== 'classipod' && activeTab !== 'search',
+    activeTab
+  );
 
   const hasNextTrack =
     queueIds.length > 0 &&
@@ -5411,7 +5414,9 @@ export function App() {
                 onRemoveSearchHistory={handleRemoveSearchHistory}
                 onClearSearchHistory={handleClearSearchHistory}
                 registerBackHandler={registerSubViewBack}
-                onBackToHome={() => navigateTab('home')}
+                onBackToHome={() => {
+                  handleGoBack();
+                }}
               />
             </Suspense>
           )}
@@ -5532,12 +5537,16 @@ export function App() {
         </button>
       </div>
 
-      {/* Mobile bottom navigation: Floating Liquid Glass Pill Dock */}
+      {/* Mobile bottom navigation: Floating Liquid Glass Pill Dock with red/accent active glow */}
       <div
         className={`lg:hidden fixed bottom-0 left-3 right-3 z-30 pb-[max(0.6rem,env(safe-area-inset-bottom))] srn-gpu transition-all duration-300 ease-out ${
-          dockCompact ? 'translate-y-[130%] opacity-0 pointer-events-none' : 'translate-y-0 opacity-100'
+          activeTab === 'search'
+            ? 'hidden'
+            : dockCompact
+            ? 'translate-y-[130%] opacity-0 pointer-events-none'
+            : 'translate-y-0 opacity-100'
         }`}
-        aria-hidden={dockCompact}
+        aria-hidden={dockCompact || activeTab === 'search'}
       >
         <nav
           className={`grid h-[56px] w-full grid-cols-5 items-center gap-1 rounded-full px-1.5 ${
@@ -5555,11 +5564,19 @@ export function App() {
                 key={item.id}
                 onClick={() => navigateTab(item.id)}
                 aria-current={active ? 'page' : undefined}
+                style={
+                  active
+                    ? {
+                        background:
+                          'color-mix(in srgb, var(--ink-primary) 18%, rgba(255,255,255,0.06))',
+                        boxShadow:
+                          '0 0 18px -4px var(--ink-glow), inset 0 1px 0 rgba(255,255,255,0.22)',
+                      }
+                    : undefined
+                }
                 className={`h-[44px] min-w-0 rounded-full flex flex-col items-center justify-center gap-0.5 text-[9.5px] font-bold transition-all active:scale-95 ${
                   active
-                    ? isLight
-                      ? 'bg-black/[0.08] text-[var(--ink-primary)] shadow-inner'
-                      : 'bg-white/[0.14] text-white shadow-inner'
+                    ? 'text-[var(--ink-primary)]'
                     : isLight
                     ? 'text-zinc-600 hover:text-zinc-950'
                     : 'text-white/60 hover:text-white/95'

@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
+  ArrowLeft,
   ChevronRight,
+  Heart,
+  Infinity as InfinityIcon,
   LayoutGrid,
   Loader2,
   MoreHorizontal,
@@ -10,6 +13,7 @@ import {
   Plus,
   Radio,
   Shuffle,
+  SlidersHorizontal,
   Sparkles,
   TrendingUp,
   UserCheck,
@@ -386,6 +390,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   const [tasteRadioError, setTasteRadioError] = useState('');
   const [activeMoodId, setActiveMoodId] = useState('all');
   const [flowSheetOpen, setFlowSheetOpen] = useState(false);
+  const [flowTunerOpen, setFlowTunerOpen] = useState(false);
   const [moodTracks, setMoodTracks] = useState<Track[]>([]);
   const [moodLoading, setMoodLoading] = useState(false);
   const [artistAvatars, setArtistAvatars] = useState<Record<string, ArtistMatch>>({});
@@ -459,7 +464,12 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
 
   useEffect(() => {
     if (!registerBackHandler) return;
-    if (rewindOpen) {
+    if (flowSheetOpen) {
+      registerBackHandler(() => {
+        setFlowSheetOpen(false);
+        return true;
+      });
+    } else if (rewindOpen) {
       registerBackHandler(() => {
         setRewindOpen(false);
         return true;
@@ -489,7 +499,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
       registerBackHandler(null);
     }
     return () => registerBackHandler(null);
-  }, [rewindOpen, selectedAlbumView, selectedArtist, selectedChart, selectedMix, registerBackHandler]);
+  }, [flowSheetOpen, rewindOpen, selectedAlbumView, selectedArtist, selectedChart, selectedMix, registerBackHandler]);
 
   const orderedArtists = useMemo(() => {
     const merged = [
@@ -1412,7 +1422,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         <div className="flex items-center justify-between">
           <button
             type="button"
-            onClick={handlePlayReplayMix}
+            onClick={() => setRewindOpen(true)}
             className="inline-flex items-center gap-1 text-left group"
           >
             <h2 className="text-[19px] sm:text-[21px] font-black tracking-tight">Top Picks for You</h2>
@@ -1421,10 +1431,10 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         </div>
 
         <div className="flex gap-3.5 overflow-x-auto pb-1.5 snap-x">
-          {/* Replay Card */}
+          {/* Replay Card -> opens full Replay stats screen */}
           <button
             type="button"
-            onClick={handlePlayReplayMix}
+            onClick={() => setRewindOpen(true)}
             className="snap-start shrink-0 w-[166px] sm:w-[192px] h-[212px] sm:h-[238px] rounded-[20px] overflow-hidden relative text-left shadow-2xl border border-white/15 srn-card-interactive group"
             style={{
               background: 'linear-gradient(155deg, #fbbf24 0%, #f97316 48%, #dc2626 100%)',
@@ -1692,14 +1702,104 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         )}
       </section>
 
-      {flowSheetOpen && onUpdateFlowTuner && createPortal(
-        <div className="fixed inset-0 z-[60] flex items-end" role="dialog" aria-label="Start Flow">
-          <button className="absolute inset-0 bg-black/55 srn-fade-in" aria-label="Close Flow options" onClick={() => setFlowSheetOpen(false)} />
-          <div className="relative w-full rounded-t-3xl bg-[#17171c] text-white border-t border-white/10 px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] srn-slide-up">
-            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/25" />
-            <div className="text-lg font-black">Flow</div>
-            <p className="text-xs text-white/55 mb-3">Your endless mix. Pick the mood and it keeps going.</p>
-            <div className="flex flex-wrap gap-2">
+      {flowSheetOpen && createPortal(
+        <div
+          className={`fixed inset-0 z-[70] overflow-y-auto overflow-x-hidden srn-slide-up ${
+            isLight ? 'bg-zinc-50 text-zinc-900' : 'bg-[#0a0a0d] text-white'
+          }`}
+          role="dialog"
+          aria-label="Flow"
+        >
+          <div className="relative mx-auto w-full max-w-xl px-4 pb-32 pt-[max(1rem,env(safe-area-inset-top))]">
+            <div className="flex items-center justify-between">
+              <button
+                onClick={() => setFlowSheetOpen(false)}
+                aria-label="Close Flow"
+                className={`flex h-10 w-10 items-center justify-center rounded-full ${
+                  isLight ? 'bg-black/[0.06]' : 'bg-white/10'
+                } active:scale-95 transition`}
+              >
+                <ArrowLeft className="h-5 w-5" />
+              </button>
+              <span className={`text-[11px] font-bold uppercase tracking-widest ${muted}`}>
+                Endless Mix
+              </span>
+              <span className="w-10" />
+            </div>
+
+            <div className="mt-6 space-y-1">
+              <h1 className="flex items-center gap-2.5 text-4xl font-black tracking-tight">
+                <span>Flow</span>
+                <InfinityIcon className="h-7 w-7 text-white/70" />
+              </h1>
+              <p className={`text-sm font-medium ${muted}`}>Your personal soundtrack</p>
+              <div className={`text-xs ${muted}`}>
+                Mode · {settings.flowTuner.mood === 'energy' ? 'Workout' : settings.flowTuner.mood === 'discovery' ? 'Discover' : settings.flowTuner.mood.charAt(0).toUpperCase() + settings.flowTuner.mood.slice(1)}
+              </div>
+            </div>
+
+            <div className="mt-5 flex items-center gap-3">
+              <button
+                onClick={() => {
+                  setFlowSheetOpen(false);
+                  onStartFlow();
+                }}
+                className={`inline-flex flex-1 items-center justify-center gap-2 rounded-full py-3 text-sm font-extrabold shadow-lg active:scale-[0.98] transition ${
+                  isLight ? 'bg-zinc-900 text-white' : 'bg-white text-black'
+                }`}
+              >
+                <Play className="h-4 w-4 fill-current" />
+                <span>Play</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  setFlowSheetOpen(false);
+                  onStartFlow();
+                }}
+                aria-label="Shuffle Flow"
+                className={`grid h-11 w-11 shrink-0 place-items-center rounded-full active:scale-95 transition ${
+                  isLight ? 'bg-black/[0.06]' : 'bg-white/12'
+                }`}
+              >
+                <Shuffle className="h-4 w-4" />
+              </button>
+
+              <button
+                onClick={() =>
+                  onNotify?.(`${favoriteIds.length} liked songs help tune your Flow`)
+                }
+                aria-label="Liked songs shaping Flow"
+                className={`grid h-11 w-11 shrink-0 place-items-center rounded-full active:scale-95 transition ${
+                  isLight ? 'bg-black/[0.06]' : 'bg-white/12'
+                }`}
+              >
+                <Heart
+                  className={`h-4 w-4 ${
+                    favoriteIds.length > 0 ? 'fill-[var(--ink-primary)] text-[var(--ink-primary)]' : ''
+                  }`}
+                />
+              </button>
+
+              {onUpdateFlowTuner && (
+                <button
+                  onClick={() => setFlowTunerOpen((v) => !v)}
+                  aria-label="Tune Flow discovery level"
+                  className={`grid h-11 w-11 shrink-0 place-items-center rounded-full active:scale-95 transition ${
+                    flowTunerOpen
+                      ? 'bg-[var(--ink-primary)] text-[var(--ink-on-primary)]'
+                      : isLight
+                      ? 'bg-black/[0.06]'
+                      : 'bg-white/12'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+
+            {/* Flow Mood Chips (Flow, Chill, Workout, Focus, Discover) */}
+            <div className="mt-5 flex gap-2 overflow-x-auto pb-1">
               {(
                 [
                   ['flow', 'Flow'],
@@ -1708,19 +1808,66 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                   ['focus', 'Focus'],
                   ['discovery', 'Discover'],
                 ] as const
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  onClick={() => {
-                    onUpdateFlowTuner({ mood: id });
-                    setFlowSheetOpen(false);
-                    onStartFlow();
-                  }}
-                  className="rounded-full px-4 py-2 text-sm font-bold bg-white/10 active:scale-95 transition"
-                >
-                  {label}
-                </button>
-              ))}
+              ).map(([id, label]) => {
+                const active = settings.flowTuner.mood === id;
+                return (
+                  <button
+                    key={id}
+                    onClick={() => onUpdateFlowTuner?.({ mood: id })}
+                    className={`shrink-0 rounded-full px-4 py-2 text-xs font-bold transition active:scale-95 ${
+                      active
+                        ? isLight
+                          ? 'bg-zinc-900 text-white shadow'
+                          : 'bg-white text-black shadow'
+                        : isLight
+                        ? 'bg-black/[0.06] text-zinc-700'
+                        : 'bg-white/[0.09] text-white/85 hover:bg-white/15'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {flowTunerOpen && onUpdateFlowTuner && (
+              <div className={`mt-4 rounded-2xl p-4 space-y-2 ${isLight ? 'bg-black/[0.04]' : 'bg-white/[0.06] border border-white/10'}`}>
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span>Familiar vs Discovery</span>
+                  <span className="font-mono text-[var(--ink-primary)]">
+                    {settings.flowTuner.discoveryLevel}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={settings.flowTuner.discoveryLevel}
+                  onChange={(e) =>
+                    onUpdateFlowTuner({ discoveryLevel: Number(e.target.value) })
+                  }
+                  className="srn-slider w-full"
+                />
+              </div>
+            )}
+
+            <div
+              className={`mt-5 rounded-3xl p-6 text-center space-y-3 ${
+                isLight ? 'bg-black/[0.04]' : 'bg-white/[0.05] border border-white/10'
+              }`}
+            >
+              <div className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-white/10">
+                <InfinityIcon className="h-7 w-7 text-[var(--ink-primary)]" />
+              </div>
+              <div className="text-base font-extrabold">
+                {favoriteIds.length > 0
+                  ? `Tuned from ${favoriteIds.length} favorite track${favoriteIds.length === 1 ? '' : 's'}`
+                  : 'Ready to play your endless mix'}
+              </div>
+              <p className={`text-xs leading-relaxed ${muted}`}>
+                Flow adapts continuously from your likes, recent plays, skips, and chosen mood without interrupting your vibe.
+              </p>
             </div>
           </div>
         </div>
@@ -2126,6 +2273,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         createPortal(
           <RewindView
             userId={userId ?? 'srn-default'}
+            userName={userName}
             tracksById={tracksById}
             currentTrackId={currentTrackId}
             isLight={isLight}
