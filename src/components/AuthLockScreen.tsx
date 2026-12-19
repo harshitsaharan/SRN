@@ -153,7 +153,20 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
       return byId;
     }
     if (!q) return byId ?? null;
-    return findProfileByIdentifier(q) ?? null;
+    const exact = findProfileByIdentifier(q);
+    if (exact) return exact;
+    // The profile being unlocked is the one whose name or e-mail is pre-filled, even if the saved list has no
+    // exact copy (for example an older profile that was saved without an id).
+    const preset = targetProfile ?? activeProfile;
+    if (preset && (preset.name.trim().toLowerCase() === q || normalizeEmail(preset.email) === q)) {
+      return savedProfiles.find((p) => p.name.trim().toLowerCase() === preset.name.trim().toLowerCase()) ?? preset;
+    }
+    // A single saved account that loosely matches what was typed (e.g. "saharan" for "Harshit Saharan").
+    const loose = savedProfiles.filter((p) => {
+      const name = p.name.trim().toLowerCase();
+      return name.includes(q) || q.includes(name);
+    });
+    return loose.length === 1 ? loose[0] : null;
   }, [activeProfile, identifier, savedProfiles, selectedProfileId, targetProfile, viewMode]);
 
   useEffect(() => {

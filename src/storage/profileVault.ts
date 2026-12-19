@@ -3,6 +3,8 @@ import {
   decryptWithPassword,
   deriveVaultKey,
   encryptWithKey,
+  exportKeyJwk,
+  importKeyJwk,
   encryptWithPassword,
   generateSaltHex,
   type EncryptedPayload,
@@ -79,10 +81,41 @@ let memoryVaultKey: CryptoKey | null = null;
 let memoryVaultSalt = '';
 let memoryProfileId = '';
 
+const SESSION_KEY_STORE = 'srn_auth_session_key_v1';
+
 export function setMemorySessionKey(profileId: string, key: CryptoKey | null, saltHex = ''): void {
   memoryProfileId = key ? profileId : '';
   memoryVaultKey = key;
   memoryVaultSalt = key ? saltHex : '';
+  // Keep the session key for this browser session so a reload does not silently stop saving the vault.
+  try {
+    if (!key) {
+      sessionStorage.removeItem(SESSION_KEY_STORE);
+    } else {
+      void exportKeyJwk(key)
+        .then((jwk) => sessionStorage.setItem(SESSION_KEY_STORE, JSON.stringify({ profileId, saltHex, jwk })))
+        .catch(() => {});
+    }
+  } catch {
+    /* sessionStorage unavailable */
+  }
+}
+
+/** After a page reload within an unlocked session: bring the vault key back into memory. */
+export async function restoreMemorySessionKey(profileId: string): Promise<boolean> {
+  if (getMemorySessionKey(profileId)) return true;
+  try {
+    const raw = sessionStorage.getItem(SESSION_KEY_STORE);
+    if (!raw) return false;
+    const saved = JSON.parse(raw) as { profileId: string; saltHex: string; jwk: JsonWebKey };
+    if (saved.profileId !== profileId || !saved.saltHex || !saved.jwk) return false;
+    memoryVaultKey = await importKeyJwk(saved.jwk);
+    memoryVaultSalt = saved.saltHex;
+    memoryProfileId = profileId;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function getMemorySessionKey(profileId: string): { key: CryptoKey; saltHex: string } | null {
@@ -105,6 +138,11 @@ export function markSessionLocked(): void {
   memoryVaultKey = null;
   memoryVaultSalt = '';
   memoryProfileId = '';
+  try {
+    sessionStorage.removeItem(SESSION_KEY_STORE);
+  } catch {
+    /* ignore */
+  }
   try {
     localStorage.setItem(LOCK_FLAG_KEY, '1');
     if (typeof sessionStorage !== 'undefined') {

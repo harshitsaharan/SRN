@@ -144,6 +144,8 @@ export async function deriveVaultKey(
   saltHex: string,
   iterations = PBKDF2_ITERATIONS
 ): Promise<CryptoKey> {
+  // Extractable so an unlocked session can survive a page reload (the key is kept in sessionStorage, which
+  // is cleared when the tab or app session ends; the working data it protects is plain text while unlocked anyway).
   const cryptoApi = getCryptoApi();
   const keyMaterial = await cryptoApi.subtle.importKey(
     'raw',
@@ -161,7 +163,7 @@ export async function deriveVaultKey(
     },
     keyMaterial,
     { name: 'AES-GCM', length: 256 },
-    false,
+    true,
     ['encrypt', 'decrypt']
   );
 }
@@ -215,4 +217,12 @@ export async function encryptWithPassword<T>(data: T, password: string): Promise
 export async function decryptWithPassword<T>(payload: EncryptedPayload, password: string): Promise<T> {
   const key = await deriveVaultKey(password, payload.saltHex, payload.iterations || PBKDF2_ITERATIONS);
   return decryptWithKey<T>(payload, key);
+}
+
+export async function exportKeyJwk(key: CryptoKey): Promise<JsonWebKey> {
+  return getCryptoApi().subtle.exportKey('jwk', key);
+}
+
+export async function importKeyJwk(jwk: JsonWebKey): Promise<CryptoKey> {
+  return getCryptoApi().subtle.importKey('jwk', jwk, { name: 'AES-GCM' }, true, ['encrypt', 'decrypt']);
 }

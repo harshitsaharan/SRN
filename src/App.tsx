@@ -101,12 +101,14 @@ import {
   loadSavedProfiles,
   saveProfileToRegistry,
   type UserProfile,
+  createLocalProfileId,
 } from './storage/profileRegistry';
 import {
   buildEncryptedBackupFile,
   deleteProfileVault,
   getMemorySessionKey,
   hasEncryptedProfileVault,
+  restoreMemorySessionKey,
   hydrateActiveWorkingData,
   isSessionLocked,
   markSessionLocked,
@@ -3791,6 +3793,16 @@ export function App() {
     [catalogueMode, followedArtists, onlineTracksMap, playlists, searchHistory]
   );
 
+  // After a page reload inside an unlocked session the vault key is brought back from sessionStorage,
+  // otherwise the vault would silently stop updating and the next lock would restore stale data.
+  const [vaultKeyTick, setVaultKeyTick] = useState(0);
+  useEffect(() => {
+    if (!userProfile.authProtected || !userProfile.id || isSessionLocked(userProfile)) return;
+    void restoreMemorySessionKey(userProfile.id).then((ok) => {
+      if (ok) setVaultKeyTick((t) => t + 1);
+    });
+  }, [userProfile.id, userProfile.authProtected]);
+
   // Keep AES-256 encrypted vault synced whenever user data changes while unlocked
   useEffect(() => {
     if (authModalMode === 'signin' || authModalMode === 'signup' || profileSetupRequired) return;
@@ -3817,6 +3829,7 @@ export function App() {
     searchHistory,
     settings,
     userProfile,
+    vaultKeyTick,
   ]);
 
   const handleLockSession = useCallback(async () => {
@@ -3826,15 +3839,22 @@ export function App() {
     hiddenYtRef.current?.pause();
     setIsPlaying(false);
 
+    let vaultSaved = false;
     if (userProfile.authProtected && userProfile.id) {
-      const session = getMemorySessionKey(userProfile.id);
+      const session = getMemorySessionKey(userProfile.id) ?? ((await restoreMemorySessionKey(userProfile.id)) ? getMemorySessionKey(userProfile.id) : null);
       if (session) {
         const snapshot = buildCurrentDataSnapshot(userProfile.id);
-        await saveEncryptedProfileVault(userProfile.id, snapshot, session.key, session.saltHex).catch(() => {});
+        try {
+          await saveEncryptedProfileVault(userProfile.id, snapshot, session.key, session.saltHex);
+          vaultSaved = true;
+        } catch {
+          vaultSaved = false;
+        }
       }
     }
     markSessionLocked();
-    await wipeActiveWorkingDataFromDevice();
+    // Only remove the library from the device once it is safely in the encrypted vault.
+    if (vaultSaved) await wipeActiveWorkingDataFromDevice();
 
     setPlaylists([]);
     setFavoriteIds([]);
@@ -3942,7 +3962,12 @@ export function App() {
   );
 
   const handlePasswordConfigured = useCallback(
-    async ({ updatedProfile, key, saltHex }: PasswordConfiguredResult) => {
+    async ({ updatedProfile: configuredProfile, key, saltHex }: PasswordConfiguredResult) => {
+      // Profiles made before accounts existed have no id. Without one there is no vault to save into,
+      // and locking would wipe the library with nothing to restore it from.
+      const updatedProfile: UserProfile = configuredProfile.id
+        ? configuredProfile
+        : { ...configuredProfile, id: createLocalProfileId() };
       const updatedList = saveProfileToRegistry(updatedProfile);
       setSavedProfiles(updatedList);
       if (isSameLocalProfile(updatedProfile, userProfile)) {
