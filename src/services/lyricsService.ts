@@ -73,19 +73,22 @@ export async function fetchRealLyricsForTrack(
     return resolved;
   };
 
-  // 1. Exact LRCLIB lookup for each title/artist guess
-  for (const { title, artist } of lookups) {
-    const exactUrl = `https://lrclib.net/api/get?track_name=${encodeURIComponent(
-      title
-    )}&artist_name=${encodeURIComponent(artist)}${durationQs}`;
-    const exactData = (await httpGetJson(exactUrl)) as LrcLibItem | null;
-    if (exactData) {
-      const resolved = pickFromLrcLib([exactData], track.duration, artist, false, title);
-      if (resolved) return remember(resolved);
-    }
+  // 1. Exact LRCLIB lookups, all guesses at once (the first guess that matches wins, in order).
+  const exactResults = await Promise.all(
+    lookups.map(({ title, artist }) =>
+      httpGetJson(
+        `https://lrclib.net/api/get?track_name=${encodeURIComponent(title)}&artist_name=${encodeURIComponent(artist)}${durationQs}`
+      ) as Promise<LrcLibItem | null>
+    )
+  );
+  for (let i = 0; i < lookups.length; i++) {
+    const data = exactResults[i];
+    if (!data) continue;
+    const resolved = pickFromLrcLib([data], track.duration, lookups[i].artist, false, lookups[i].title);
+    if (resolved) return remember(resolved);
   }
 
-  // 2. Fuzzy LRCLIB search (handles movie tags, featured artists, Bollywood/Punjabi titles)
+  // 2. Fuzzy LRCLIB search (handles movie tags, featured artists, Bollywood/Punjabi titles), also all at once.
   const searches: Array<{ url: string; artist: string; title: string; strict: boolean }> = [];
   for (const { title, artist } of lookups.slice(0, 3)) {
     searches.push({
@@ -109,12 +112,13 @@ export async function fetchRealLyricsForTrack(
       strict: true,
     });
   }
-  for (const { url, artist, title, strict } of searches) {
-    const list = (await httpGetJson(url)) as LrcLibItem[] | null;
-    if (Array.isArray(list)) {
-      const resolved = pickFromLrcLib(list, track.duration, artist, strict, title);
-      if (resolved) return remember(resolved);
-    }
+  const searchResults = await Promise.all(searches.map((q) => httpGetJson(q.url) as Promise<LrcLibItem[] | null>));
+  for (let i = 0; i < searches.length; i++) {
+    const list = searchResults[i];
+    if (!Array.isArray(list)) continue;
+    const { artist, title, strict } = searches[i];
+    const resolved = pickFromLrcLib(list, track.duration, artist, strict, title);
+    if (resolved) return remember(resolved);
   }
 
   // 3. JioSaavn lyrics fallback for Saavn tracks

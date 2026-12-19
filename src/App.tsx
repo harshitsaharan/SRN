@@ -3609,14 +3609,19 @@ export function App() {
   }, [handleGoBack]);
 
   // Automatically fetch real time-synced lyrics (LRCLIB / JioSaavn) when playing a track without lyrics
-  const loadLyricsForTrack = useCallback(async (track: Track, force = false) => {
-    if (track.isBuiltIn) return;
-    if (!force && (track.lyrics.length > 0 || lyricsFetchedForRef.current.has(track.id))) return;
+  // Returns true when lyrics were found. `lyricsFetchedForRef` now only marks a request that is in flight, so a
+  // failed attempt (network blip, timeout) can be retried instead of the song staying without lyrics all session.
+  const loadLyricsForTrack = useCallback(async (track: Track, force = false): Promise<boolean> => {
+    if (track.isBuiltIn) return false;
+    if (!force && (track.lyrics.length > 0 || lyricsFetchedForRef.current.has(track.id))) return false;
+    if (lyricsFetchedForRef.current.has(track.id)) return false;
     lyricsFetchedForRef.current.add(track.id);
     setLyricsLoading(true);
+    let found = false;
     try {
       const resolved = await fetchRealLyricsForTrack(track, force);
       if (resolved && resolved.lyrics.length > 0) {
+        found = true;
         const refTrack = stateRef.current.tracksById[track.id] ?? track;
         stateRef.current.tracksById[track.id] = {
           ...refTrack,
@@ -3638,13 +3643,33 @@ export function App() {
         );
       }
     } finally {
+      lyricsFetchedForRef.current.delete(track.id);
       setLyricsLoading(false);
     }
+    return found;
   }, []);
 
+  // Look for lyrics when a song starts; if nothing is found, try again a few times (12 s, 30 s, 60 s later).
   useEffect(() => {
     if (!currentTrack || currentTrack.isBuiltIn || currentTrack.lyrics.length > 0) return;
-    void loadLyricsForTrack(currentTrack, false);
+    const track = currentTrack;
+    let cancelled = false;
+    let timer: number | undefined;
+    const delays = [0, 12000, 30000, 60000];
+    const run = (attempt: number) => {
+      if (cancelled || attempt >= delays.length) return;
+      timer = window.setTimeout(() => {
+        if (cancelled) return;
+        void loadLyricsForTrack(track, attempt > 0).then((found) => {
+          if (!found && !cancelled) run(attempt + 1);
+        });
+      }, delays[attempt]);
+    };
+    run(0);
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
   }, [currentTrack?.id, currentTrack?.lyrics.length, loadLyricsForTrack]);
 
   const applyLocalProfileSettings = useCallback(

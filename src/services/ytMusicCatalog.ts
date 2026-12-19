@@ -2865,7 +2865,10 @@ export async function fetchSmartShuffleRecommendations(
       if (canSuggestPeer(co)) discoveredPeers.add(co);
     }
     // Rap seeds also search real peers from the same scene, so the queue has scene-mates to choose from.
-    const scenePeerNames = scenePeers(seedTrack.artist, seedTrack.id || seedTrack.title, 2);
+    // An unknown (niche) artist still gets peers from the scene of its genre family.
+    const familyScene =
+      seedFamily === 'hiphop' ? 'modern-rap' : seedFamily === 'electronic' ? 'edm' : seedFamily === 'rnb' ? 'rnb' : undefined;
+    const scenePeerNames = scenePeers(seedTrack.artist, seedTrack.id || seedTrack.title, 3, familyScene);
     // Genre peers are searched by the song's real genre, so a rap song never gets "english hits".
     const inferredGlobalGenre =
       familySearchTerm(seedFamily) ||

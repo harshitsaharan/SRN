@@ -1,3 +1,4 @@
+import { sceneOfArtist, scenesCompatible, seedScene } from './sceneArtists';
 import { warmPreviewFeatures } from './previewAnalyzer';
 import { injectFavouriteTwist } from './queueTwist';
 import { withMeasuredFeatures } from './audioFeatures';
@@ -96,7 +97,7 @@ export async function getRecommendedTracks({
     resolvedGenre && !inferGenreFamily(measuredSeed)
       ? { ...measuredSeed, genre: resolvedGenre, genres: [resolvedGenre] }
       : measuredSeed;
-  const picked = recommendCandidates(
+  const strictPicked = recommendCandidates(
     rankingSeed,
     withMeasuredFeatures(candidates),
     recentEvents,
@@ -109,6 +110,33 @@ export async function getRecommendedTracks({
     currentSuggestionCounts(now),
     queueMode
   );
+  // A queue that came out too short (strict gates left few songs) is topped up from a looser pass,
+  // which still never lets in a song of a clearly different genre.
+  let picked = strictPicked;
+  const minUseful = Math.min(limit, 6);
+  if (strictPicked.length < minUseful && queueMode !== 'explore') {
+    const have = new Set(strictPicked.map((t) => t.id));
+    const looser = recommendCandidates(
+      rankingSeed,
+      withMeasuredFeatures(candidates),
+      recentEvents,
+      [...excluded, ...have],
+      limit,
+      now,
+      historyTracks.length > 0 ? historyTracks : candidates,
+      excludeTrackTitles,
+      previousTrack,
+      currentSuggestionCounts(now),
+      'explore'
+    ).filter((t) => {
+      if (have.has(t.id)) return false;
+      const family = inferGenreFamily(rankingSeed);
+      const scene =
+        seedScene(rankingSeed.artist, rankingSeed.title) || (family === 'hiphop' ? 'modern-rap' : '');
+      return !scene || scenesCompatible(scene, sceneOfArtist(t.artist, t.title));
+    });
+    picked = [...strictPicked, ...looser].slice(0, Math.max(minUseful, strictPicked.length));
+  }
   const twisted = injectFavouriteTwist({
     picked,
     seed: rankingSeed,

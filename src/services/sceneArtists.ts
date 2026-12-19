@@ -227,8 +227,8 @@ function hash(s: string): number {
 }
 
 /** Deterministic but seed-dependent peers from the seed's scene, so different seeds reach different peers. */
-export function scenePeers(artist: string, seedKey: string, count: number): string[] {
-  const scene = seedScene(artist);
+export function scenePeers(artist: string, seedKey: string, count: number, fallback?: Scene): string[] {
+  const scene = seedScene(artist) || fallback || '';
   if (!scene) return [];
   const own = new Set(creditsOf(artist));
   const list = SCENES[scene].filter((a) => !own.has(norm(a)) && a.length > 3 && !bridgeSet.has(norm(a)));
