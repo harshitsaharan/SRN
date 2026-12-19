@@ -73,6 +73,9 @@ const SCENES: Record<Scene, string[]> = {
     'marshmello', 'alan walker', 'avicii', 'martin garrix', 'calvin harris', 'david guetta', 'zedd',
     'kygo', 'tiesto', 'skrillex', 'diplo', 'dj snake', 'illenium', 'odesza', 'deadmau5', 'kaskade',
     'swedish house mafia', 'afrojack', 'steve aoki', 'major lazer', 'the chainsmokers', 'imanbek',
+    'whethan', 'crooked colours', 'flume', 'rufus du sol', 'porter robinson', 'madeon', 'gryffin', 'said the sky',
+    'san holo', 'seven lions', 'jai wolf', 'louis the child', 'lane 8', 'petit biscuit', 'mura masa', '3lau',
+    'alesso', 'cash cash', 'yellow claw', 'lost frequencies', 'robin schulz', 'kx5', 'galantis',
   ],
   rock: [
     'linkin park', 'metallica', 'nirvana', 'foo fighters', 'green day', 'ac dc', 'guns n roses',

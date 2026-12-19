@@ -460,7 +460,7 @@ function hasSharedCredit(a: Track, b: Track): boolean {
 
 export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
   const {
-    seedTrack,
+    seedTrack: givenSeedTrack,
     candidates,
     previousTrack,
     excludeTrackIds = [],
@@ -470,6 +470,38 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
   } = options;
 
   if (limit <= 0 || candidates.length === 0) return [];
+
+  // A niche artist's song often has no genre tag at all. If the artist's other songs in the pool carry one,
+  // the seed takes it, so the genre and scene gates have something to work with instead of letting
+  // every untagged keyword hit in.
+  let seedTrack = givenSeedTrack;
+  if (!inferGenreFamily(seedTrack)) {
+    const plain = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const seedKey = plain(seedTrack.artist.split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0] ?? '');
+    const sibling = candidates.find(
+      (entry) =>
+        seedKey.length >= 3 &&
+        plain(entry.track.artist.split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0] ?? '') === seedKey &&
+        inferGenreFamily(entry.track)
+    );
+    // Otherwise the YouTube radio for this very song is the next best hint: take its most common genre family.
+    let donor = sibling?.track;
+    if (!donor) {
+      const counts = new Map<string, { n: number; track: Track }>();
+      for (const entry of candidates) {
+        if (!entry.track.fromRadio) continue;
+        const fam = inferGenreFamily(entry.track);
+        if (!fam) continue;
+        const cur = counts.get(fam);
+        counts.set(fam, { n: (cur?.n ?? 0) + 1, track: cur?.track ?? entry.track });
+      }
+      const top = [...counts.values()].sort((a, b) => b.n - a.n)[0];
+      if (top && top.n >= 2) donor = top.track;
+    }
+    if (donor) {
+      seedTrack = { ...seedTrack, genre: donor.genre, genres: donor.genres };
+    }
+  }
 
   // 1. Generic Beat / Mix / Compilation Filter
   const nonBeatPool = candidates.filter(
@@ -582,8 +614,19 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
   const hasRadioContext = allCandidates.some((c) => c.track.fromRadio);
   const keepUnknownGenre =
     !hasRadioContext && confirmedGenreCount < Math.min(requestedLimit, mode === 'strict' ? 2 : 3);
+  // A song from another artist that only matches because its title contains the seed artist's name
+  // (e.g. "Surah Jasiah" for a Jasiah seed) is a keyword hit, not a similar song.
+  const plainKey = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const seedNameKey = plainKey(seedTrack.artist.split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0] ?? '');
+  const isNameKeywordHit = (c: EnrichedCandidate) =>
+    seedNameKey.length >= 4 &&
+    !c.isSeedArtist &&
+    !c.track.fromRadio &&
+    !hasSharedCredit(seedTrack, c.track) &&
+    ` ${plainKey(c.track.title)} `.includes(` ${seedNameKey} `);
   const genreFiltered = allCandidates.filter(
     (c) =>
+      !isNameKeywordHit(c) &&
       c.genreRelation !== 'conflict' &&
       // Strict mode keeps only the same genre (or what the radio picked); neighbouring genres need explore/balanced.
       !(mode === 'strict' && c.genreRelation === 'near' && !c.track.fromRadio) &&
@@ -621,7 +664,12 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
   }
   // 2b-2b. Scene gate: a seed with a known scene (modern rap, classic rap, Punjabi, Bollywood, pop, R&B, EDM, rock, K-pop, Latin)
   // keeps out artists of clearly incompatible scenes when enough other songs remain; artists that bridge both worlds are never removed.
-  const seedSceneId = mode === 'explore' ? '' : seedSceneIdRaw;
+  // A rap seed by an artist the scene list does not know (a new or niche rapper) still counts as rap, so
+  // Punjabi, EDM, pop or devotional songs cannot fill its queue. Older seeds count as classic rap.
+  const fallbackScene: typeof seedSceneIdRaw =
+    seedSceneIdRaw ||
+    (seedFamilyRaw === 'hiphop' ? ((seedTrack.releaseYear ?? 2020) <= 2005 ? 'classic-rap' : 'modern-rap') : '');
+  const seedSceneId = mode === 'explore' ? '' : fallbackScene;
   if (seedSceneId) {
     const sceneKept = genrePool.filter((c) => {
       const sc = sceneOfArtist(c.track.artist, c.track.title);

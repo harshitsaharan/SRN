@@ -1434,3 +1434,21 @@ test('audio features: tempo from a pulse train, energy from loudness, merge with
   const [keep] = withMeasuredFeatures([{ ...base, energy: 0.2 } as Track], { a: { energy: 0.8, tempo: 140, brightness: 0.5, seconds: 60 } });
   assert.equal(keep.energy, 0.2);
 });
+
+test('niche rap seed: no keyword-title hits, Punjabi, EDM or indie fillers in its queue', () => {
+  const seed = track('fdd', 'Jasiah', { title: 'FDD', genre: '', genres: [] });
+  const wrap = (t: Track, g: number) => ({ track: t, contentScore: g, behaviorScore: 0.4, explorationScore: 0.4 });
+  const good = ['Case 19', 'Another Jasiah song'].map((ti, i) => wrap(track(`s-${i}`, 'Jasiah', { title: ti, genre: 'Hip-Hop/Rap' }), 0.8));
+  const rappers = ['Lil Baby', 'Gunna'].map((a, i) =>
+    wrap(track(`r-${i}`, a, { title: `rap ${i}`, genre: 'Hip-Hop/Rap' }), 0.6)
+  );
+  const junk = [
+    wrap(track('j-1', 'Saimul Islam', { title: 'Surah Jasiah', genre: '' }), 0.9),
+    wrap(track('j-2', 'Baani Sandhu', { title: '8 Parche', genre: '' }), 0.9),
+    wrap(track('j-3', 'Whethan', { title: '2 MUCH', genre: '' }), 0.9),
+    wrap(track('j-4', 'Crooked Colours', { title: 'Light Year', genre: '' }), 0.9),
+  ];
+  const out = composeSmartQueue({ seedTrack: seed, previousTrack: seed, candidates: [...junk, ...good, ...rappers], limit: 8 });
+  assert.ok(!out.some((t) => t.id.startsWith('j-')), out.map((t) => t.artist).join(', '));
+  assert.ok(out.length >= 3);
+});
