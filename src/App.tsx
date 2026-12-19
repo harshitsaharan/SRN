@@ -101,12 +101,16 @@ import {
   loadSavedProfiles,
   saveProfileToRegistry,
   type UserProfile,
+  createLocalProfileId,
 } from './storage/profileRegistry';
+import { cloudLocatorFor, flushCloudPush, getCloudLocator, setCloudLocator } from './services/cloudVault';
 import {
   buildEncryptedBackupFile,
   deleteProfileVault,
   getMemorySessionKey,
   hasEncryptedProfileVault,
+  restoreMemorySessionKey,
+  setKeepSignedIn,
   hydrateActiveWorkingData,
   isSessionLocked,
   markSessionLocked,
@@ -3791,6 +3795,44 @@ export function App() {
     [catalogueMode, followedArtists, onlineTracksMap, playlists, searchHistory]
   );
 
+  // After a page reload inside an unlocked session the vault key is brought back from sessionStorage,
+  // otherwise the vault would silently stop updating and the next lock would restore stale data.
+  const [vaultKeyTick, setVaultKeyTick] = useState(0);
+  useEffect(() => {
+    if (!userProfile.authProtected || !userProfile.id || isSessionLocked(userProfile)) return;
+    void restoreMemorySessionKey(userProfile.id).then((ok) => {
+      if (ok) setVaultKeyTick((t) => t + 1);
+    });
+  }, [userProfile.id, userProfile.authProtected]);
+
+  // Accounts that signed in before cloud backup existed have no cloud key until the password is typed once.
+  useEffect(() => {
+    if (!userProfile.authProtected || !userProfile.id || !userProfile.email || isSessionLocked(userProfile)) return;
+    if (getCloudLocator(userProfile.id)) return;
+    const timer = window.setTimeout(() => {
+      showToast('Cloud backup is off: tap Lock & Sign Out, then log in once to turn it on');
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [userProfile.id, userProfile.authProtected, userProfile.email, showToast]);
+
+  // "Stay signed in" follows the profile's launch-login setting. Accounts made before this setting
+  // existed defaulted to asking on every launch; switch them once so login is not asked again and again.
+  useEffect(() => {
+    if (!userProfile.authProtected || !userProfile.id || isSessionLocked(userProfile)) return;
+    let profile = userProfile;
+    try {
+      if (profile.requireLoginOnLaunch && localStorage.getItem('srn_signin_default_migrated_v1') !== '1') {
+        profile = { ...profile, requireLoginOnLaunch: false };
+        setSavedProfiles(saveProfileToRegistry(profile));
+        setUserProfile(profile);
+      }
+      localStorage.setItem('srn_signin_default_migrated_v1', '1');
+    } catch {
+      /* ignore */
+    }
+    setKeepSignedIn(!profile.requireLoginOnLaunch);
+  }, [userProfile.id, userProfile.authProtected, userProfile.requireLoginOnLaunch, vaultKeyTick]);
+
   // Keep AES-256 encrypted vault synced whenever user data changes while unlocked
   useEffect(() => {
     if (authModalMode === 'signin' || authModalMode === 'signup' || profileSetupRequired) return;
@@ -3817,6 +3859,7 @@ export function App() {
     searchHistory,
     settings,
     userProfile,
+    vaultKeyTick,
   ]);
 
   const handleLockSession = useCallback(async () => {
@@ -3826,15 +3869,23 @@ export function App() {
     hiddenYtRef.current?.pause();
     setIsPlaying(false);
 
+    let vaultSaved = false;
     if (userProfile.authProtected && userProfile.id) {
-      const session = getMemorySessionKey(userProfile.id);
+      const session = getMemorySessionKey(userProfile.id) ?? ((await restoreMemorySessionKey(userProfile.id)) ? getMemorySessionKey(userProfile.id) : null);
       if (session) {
         const snapshot = buildCurrentDataSnapshot(userProfile.id);
-        await saveEncryptedProfileVault(userProfile.id, snapshot, session.key, session.saltHex).catch(() => {});
+        try {
+          await saveEncryptedProfileVault(userProfile.id, snapshot, session.key, session.saltHex);
+          vaultSaved = true;
+        } catch {
+          vaultSaved = false;
+        }
       }
     }
+    await flushCloudPush();
     markSessionLocked();
-    await wipeActiveWorkingDataFromDevice();
+    // Only remove the library from the device once it is safely in the encrypted vault.
+    if (vaultSaved) await wipeActiveWorkingDataFromDevice();
 
     setPlaylists([]);
     setFavoriteIds([]);
@@ -3942,7 +3993,19 @@ export function App() {
   );
 
   const handlePasswordConfigured = useCallback(
-    async ({ updatedProfile, key, saltHex }: PasswordConfiguredResult) => {
+    async ({ updatedProfile: configuredProfile, rawPassword, key, saltHex }: PasswordConfiguredResult) => {
+      // Profiles made before accounts existed have no id. Without one there is no vault to save into,
+      // and locking would wipe the library with nothing to restore it from.
+      const updatedProfile: UserProfile = configuredProfile.id
+        ? configuredProfile
+        : { ...configuredProfile, id: createLocalProfileId() };
+      if (updatedProfile.email) {
+        try {
+          setCloudLocator(updatedProfile.id!, await cloudLocatorFor(updatedProfile.email, rawPassword));
+        } catch {
+          /* cloud copy is optional */
+        }
+      }
       const updatedList = saveProfileToRegistry(updatedProfile);
       setSavedProfiles(updatedList);
       if (isSameLocalProfile(updatedProfile, userProfile)) {

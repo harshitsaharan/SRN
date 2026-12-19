@@ -1688,3 +1688,24 @@ test('profileRegistry: isValidEmail and email lookup normalize case and enforce 
     else (globalThis as { localStorage?: Storage }).localStorage = originalLs;
   }
 });
+
+test('account auth: the stored password hash cannot decrypt the vault; old hashes verify as legacy', async () => {
+  const { hashSecret, verifySecretDetailed, deriveVaultKey, encryptWithKey, decryptWithKey } = await import('./accountAuth.ts');
+  const pw = 'correct horse battery';
+  const { hashHex, saltHex } = await hashSecret(pw);
+  const key = await deriveVaultKey(pw, saltHex);
+  const payload = await encryptWithKey({ favorites: ['a'] }, key, saltHex);
+  // What an attacker with only localStorage has: the hash and the vault payload.
+  const raw = new Uint8Array((hashHex.match(/../g) ?? []).map((h) => parseInt(h, 16)));
+  const stolen = await crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['decrypt']);
+  await assert.rejects(() => decryptWithKey(payload, stolen));
+  assert.deepEqual(await decryptWithKey(payload, key), { favorites: ['a'] });
+  assert.equal(await verifySecretDetailed(pw, hashHex, saltHex), 'v2');
+  assert.equal(await verifySecretDetailed('wrong password', hashHex, saltHex), null);
+  // A hash made by the old scheme (plain salt) still lets the owner in, flagged for upgrade.
+  const saltBytes = new Uint8Array((saltHex.match(/../g) ?? []).map((h) => parseInt(h, 16)));
+  const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: saltBytes, iterations: 120000, hash: 'SHA-256' }, material, 256);
+  const legacyHash = Array.from(new Uint8Array(bits)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  assert.equal(await verifySecretDetailed(pw, legacyHash, saltHex), 'legacy');
+});

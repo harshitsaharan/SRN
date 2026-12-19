@@ -17,6 +17,7 @@ import {
   hashSecret,
   validatePasswordStrength,
   verifySecret,
+  verifySecretDetailed,
 } from '../services/accountAuth';
 import {
   createLocalProfileId,
@@ -32,6 +33,9 @@ import {
   type UserDataSnapshot,
 } from '../storage/profileVault';
 import { SrnLogo } from './SrnLogo';
+import { cloudLocatorFor, fetchCloudRecord, setCloudLocator } from '../services/cloudVault';
+import { decryptWithKey, deriveVaultKey as deriveKeyForCloud } from '../services/accountAuth';
+
 
 export type AuthModalMode = 'signin' | 'signup' | 'unlock-switch' | 'set-password' | 'export-backup';
 
@@ -112,7 +116,7 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
   const [quickPin, setQuickPin] = useState('');
   const [usePinMode, setUsePinMode] = useState(false);
   const [requireLoginOnLaunch, setRequireLoginOnLaunch] = useState(
-    Boolean(targetProfile?.requireLoginOnLaunch ?? true)
+    Boolean(targetProfile?.requireLoginOnLaunch ?? false)
   );
   const [showPassword, setShowPassword] = useState(false);
   const [backupFileContent, setBackupFileContent] = useState<string | null>(null);
@@ -120,7 +124,24 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [failedAttempts, setFailedAttempts] = useState(0);
-  const [lockoutUntil, setLockoutUntil] = useState(0);
+  // The cool-down survives a reload, so refreshing the page does not give unlimited password guesses.
+  const [lockoutUntil, setLockoutUntilState] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('srn_auth_lockout_until_v1') || 0);
+      return saved > Date.now() ? saved : 0;
+    } catch {
+      return 0;
+    }
+  });
+  const setLockoutUntil = (value: number) => {
+    setLockoutUntilState(value);
+    try {
+      if (value) localStorage.setItem('srn_auth_lockout_until_v1', String(value));
+      else localStorage.removeItem('srn_auth_lockout_until_v1');
+    } catch {
+      /* storage unavailable */
+    }
+  };
   const [cooldownRemainingSec, setCooldownRemainingSec] = useState(0);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -135,7 +156,20 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
       return byId;
     }
     if (!q) return byId ?? null;
-    return findProfileByIdentifier(q) ?? null;
+    const exact = findProfileByIdentifier(q);
+    if (exact) return exact;
+    // The profile being unlocked is the one whose name or e-mail is pre-filled, even if the saved list has no
+    // exact copy (for example an older profile that was saved without an id).
+    const preset = targetProfile ?? activeProfile;
+    if (preset && (preset.name.trim().toLowerCase() === q || normalizeEmail(preset.email) === q)) {
+      return savedProfiles.find((p) => p.name.trim().toLowerCase() === preset.name.trim().toLowerCase()) ?? preset;
+    }
+    // A single saved account that loosely matches what was typed (e.g. "saharan" for "Harshit Saharan").
+    const loose = savedProfiles.filter((p) => {
+      const name = p.name.trim().toLowerCase();
+      return name.includes(q) || q.includes(name);
+    });
+    return loose.length === 1 ? loose[0] : null;
   }, [activeProfile, identifier, savedProfiles, selectedProfileId, targetProfile, viewMode]);
 
   useEffect(() => {
@@ -280,6 +314,11 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
           createdAt: Date.now(),
           lastLoginAt: Date.now(),
         };
+        try {
+          setCloudLocator(profile.id!, await cloudLocatorFor(cleanEmail, password));
+        } catch {
+          /* cloud copy is optional */
+        }
         await onSignedUp?.({ profile, rawPassword: password, key, saltHex });
       } catch {
         setError('Could not create your encrypted account. Check device storage and try again.');
@@ -386,6 +425,52 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
     }
 
     if (!resolvedTarget) {
+      const cloudEmail = normalizeEmail(identifier);
+      if (isValidEmail(cloudEmail) && password && !usePinMode && viewMode === 'signin') {
+        setBusy(true);
+        let record: Awaited<ReturnType<typeof fetchCloudRecord>> = null;
+        let reachable = true;
+        let locator = '';
+        try {
+          locator = await cloudLocatorFor(cloudEmail, password);
+          record = await fetchCloudRecord(locator);
+        } catch {
+          reachable = false;
+        }
+        if (record) {
+          try {
+            const cloudProfile = record.profile as unknown as UserProfile;
+            const vault = record.vault as import('../services/accountAuth').EncryptedPayload;
+            const scheme = await verifySecretDetailed(
+              password,
+              cloudProfile.passwordHash,
+              cloudProfile.passwordSalt
+            );
+            if (scheme === null) throw new Error('bad password');
+            const key = await deriveKeyForCloud(password, vault.saltHex, vault.iterations);
+            const snapshot = await decryptWithKey<UserDataSnapshot>(vault, key);
+            if (cloudProfile.id) setCloudLocator(cloudProfile.id, locator);
+            await onAuthenticated({
+              profile: cloudProfile,
+              snapshot,
+              key,
+              saltHex: vault.saltHex,
+            });
+          } catch {
+            registerFailure('Incorrect email or password.');
+          } finally {
+            setBusy(false);
+          }
+          return;
+        }
+        setBusy(false);
+        setError(
+          reachable
+            ? 'No account found for that email and password. Check both, or Sign Up.'
+            : 'Could not reach the cloud backup. Check your internet and try again.'
+        );
+        return;
+      }
       setError('No account matches that email on this device. Switch to Sign Up or restore a backup.');
       return;
     }
@@ -402,10 +487,11 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
 
     setBusy(true);
     try {
-      const verified =
+      const scheme =
         usePinMode && resolvedTarget.pinHash && resolvedTarget.pinSalt
-          ? await verifySecret(password, resolvedTarget.pinHash, resolvedTarget.pinSalt)
-          : await verifySecret(password, resolvedTarget.passwordHash, resolvedTarget.passwordSalt);
+          ? await verifySecretDetailed(password, resolvedTarget.pinHash, resolvedTarget.pinSalt)
+          : await verifySecretDetailed(password, resolvedTarget.passwordHash, resolvedTarget.passwordSalt);
+      const verified = scheme !== null;
 
       if (!verified) {
         registerFailure(usePinMode ? 'Incorrect PIN.' : 'Incorrect email or password.');
@@ -429,8 +515,21 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
         setBusy(false);
         return;
       }
+      // Accounts made before the verifier was separated from the vault key get a fresh, independent check value.
+      let signedInProfile = resolvedTarget;
+      if (scheme === 'legacy' && !usePinMode) {
+        const upgraded = await hashSecret(password);
+        signedInProfile = { ...resolvedTarget, passwordHash: upgraded.hashHex, passwordSalt: upgraded.saltHex };
+      }
+      if (signedInProfile.id && signedInProfile.email && !usePinMode) {
+        try {
+          setCloudLocator(signedInProfile.id, await cloudLocatorFor(signedInProfile.email, password));
+        } catch {
+          /* cloud copy is optional */
+        }
+      }
       await onAuthenticated({
-        profile: resolvedTarget,
+        profile: signedInProfile,
         snapshot: decrypted.snapshot,
         key: decrypted.key,
         saltHex: decrypted.saltHex,
@@ -790,7 +889,7 @@ export const AuthLockScreen: React.FC<AuthLockScreenProps> = ({
                   onChange={(e) => setRequireLoginOnLaunch(e.target.checked)}
                   className="rounded accent-emerald-400"
                 />
-                <span>Lock app and ask for login on every launch</span>
+                <span>Ask for password every time I open the app</span>
               </label>
             </>
           )}

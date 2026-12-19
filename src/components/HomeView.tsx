@@ -341,6 +341,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   isPlaying = false,
   settings,
   onStartFlow,
+  onUpdateFlowTuner,
   onPlayTrack,
   onAddToQueue,
   onPlayOnlineTrack,
@@ -384,6 +385,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   const [tasteRadioLoading, setTasteRadioLoading] = useState(false);
   const [tasteRadioError, setTasteRadioError] = useState('');
   const [activeMoodId, setActiveMoodId] = useState('all');
+  const [flowSheetOpen, setFlowSheetOpen] = useState(false);
   const [moodTracks, setMoodTracks] = useState<Track[]>([]);
   const [moodLoading, setMoodLoading] = useState(false);
   const [artistAvatars, setArtistAvatars] = useState<Record<string, ArtistMatch>>({});
@@ -1450,10 +1452,10 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
             </div>
           </button>
 
-          {/* FLOW Card */}
+          {/* FLOW Card (opens Flow mood sheet when available) */}
           <button
             type="button"
-            onClick={onStartFlow}
+            onClick={() => (onUpdateFlowTuner ? setFlowSheetOpen(true) : onStartFlow())}
             className="snap-start shrink-0 w-[166px] sm:w-[192px] h-[212px] sm:h-[238px] rounded-[20px] overflow-hidden relative text-left shadow-2xl border border-white/20 srn-card-interactive group"
             style={{
               background:
@@ -1689,6 +1691,40 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           </div>
         )}
       </section>
+
+      {flowSheetOpen && onUpdateFlowTuner && createPortal(
+        <div className="fixed inset-0 z-[60] flex items-end" role="dialog" aria-label="Start Flow">
+          <button className="absolute inset-0 bg-black/55 srn-fade-in" aria-label="Close Flow options" onClick={() => setFlowSheetOpen(false)} />
+          <div className="relative w-full rounded-t-3xl bg-[#17171c] text-white border-t border-white/10 px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] srn-slide-up">
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/25" />
+            <div className="text-lg font-black">Flow</div>
+            <p className="text-xs text-white/55 mb-3">Your endless mix. Pick the mood and it keeps going.</p>
+            <div className="flex flex-wrap gap-2">
+              {(
+                [
+                  ['flow', 'Flow'],
+                  ['chill', 'Chill'],
+                  ['energy', 'Workout'],
+                  ['focus', 'Focus'],
+                  ['discovery', 'Discover'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  onClick={() => {
+                    onUpdateFlowTuner({ mood: id });
+                    setFlowSheetOpen(false);
+                    onStartFlow();
+                  }}
+                  className="rounded-full px-4 py-2 text-sm font-bold bg-white/10 active:scale-95 transition"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      , document.body)}
 
       {/* Quick Language & Mood Filter Pills */}
       <section className="space-y-3" aria-label="Language and mood filters">

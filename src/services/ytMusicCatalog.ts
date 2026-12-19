@@ -1690,14 +1690,33 @@ export async function searchOnlineCatalogPage(
 
   // Interleave authentic official catalog tracks + regional 320k + clean global streams
   const rawPool = [...p1.tracks, ...enrichedApple, ...globalTracks, ...p2.tracks, ...audiusTracks];
+
+  // Every provider already ranks its own results by popularity. Keep that signal: a song near the top of
+  // a provider's list, or found by several providers, is the famous one people mean by a title search.
+  const popularityByKey = new Map<string, { best: number; providers: Set<number> }>();
+  const keyOf = (t: Track) =>
+    `${stripTrackVariantKey(t.title) || normalizeTitleKey(t.title)}::${normalizeTitleKey(t.artist).split(' ')[0] || ''}::${variantSignature(t.title)}`;
+  [p1.tracks, enrichedApple, globalTracks, p2.tracks].forEach((list, providerIdx) => {
+    list.forEach((t, rank) => {
+      const key = keyOf(t);
+      const entry = popularityByKey.get(key) ?? { best: 0, providers: new Set<number>() };
+      entry.best = Math.max(entry.best, Math.max(0, 36 - rank * 4));
+      entry.providers.add(providerIdx === 3 ? 0 : providerIdx);
+      popularityByKey.set(key, entry);
+    });
+  });
+  const popularityBonus = new Map<string, number>();
+
   for (const t of rawPool) {
     if (seenIds.has(t.id)) continue;
     if (isCompilationOrJunkVideo(t.title, t.duration, t.artist, cleanQuery)) continue;
     if (isLowQualityVariant(t, queryLower)) continue;
-    const dedupeKey = `${stripTrackVariantKey(t.title) || normalizeTitleKey(t.title)}::${normalizeTitleKey(t.artist).split(' ')[0] || ''}`;
+    const dedupeKey = `${stripTrackVariantKey(t.title) || normalizeTitleKey(t.title)}::${normalizeTitleKey(t.artist).split(' ')[0] || ''}::${variantSignature(t.title)}`;
     if (dedupeKey.length > 4 && seenKeys.has(dedupeKey)) continue;
     seenIds.add(t.id);
     if (dedupeKey.length > 4) seenKeys.add(dedupeKey);
+    const pop = popularityByKey.get(dedupeKey);
+    if (pop) popularityBonus.set(t.id, pop.best + (pop.providers.size - 1) * 14);
     combined.push(t);
   }
 
@@ -1736,7 +1755,11 @@ export async function searchOnlineCatalogPage(
     ? filterOfficialArtistTracks(combined, exactArtist.name)
     : combined;
   const queryTracks = filteredArtistTracks.length >= 3 ? filteredArtistTracks : combined;
-  queryTracks.sort((a, b) => scoreTrackRelevance(b, queryLower) - scoreTrackRelevance(a, queryLower));
+  queryTracks.sort(
+    (a, b) =>
+      scoreTrackRelevance(b, queryLower) + (popularityBonus.get(b.id) ?? 0) -
+      (scoreTrackRelevance(a, queryLower) + (popularityBonus.get(a.id) ?? 0))
+  );
 
   const totalAvailable = Math.max(p1.total, p2.total, queryTracks.length);
   const nextPage = startPage === 1 ? 3 : startPage + 1;
@@ -2196,6 +2219,14 @@ function stripTrackVariantKey(title: string): string {
     .trim();
 }
 
+/** Musical variants named in a title (also inside brackets), so "Song (Live)" and "Song" stay separate results. */
+function variantSignature(title: string): string {
+  const found = title
+    .toLowerCase()
+    .match(/\b(slowed|reverb|lofi|lo-fi|remix|unplugged|acoustic|karaoke|instrumental|live|sped up|nightcore|8d|edit|mashup)\b/g);
+  return found ? Array.from(new Set(found)).sort().join('+') : '';
+}
+
 function isLowQualityVariant(candidate: Track, seedOrQuery: Track | string): boolean {
   if (isGenericBeatOrCompilation(candidate, seedOrQuery)) return true;
   const seedTitleLower =
@@ -2204,7 +2235,7 @@ function isLowQualityVariant(candidate: Track, seedOrQuery: Track | string): boo
       : `${seedOrQuery.title} ${seedOrQuery.artist} ${seedOrQuery.album}`.toLowerCase();
   const metaLower = `${candidate.title} ${candidate.artist}`.toLowerCase();
   if (
-    /\b(karaoke|ringtone|8d audio|reaction|tutorial|interview|tribute|sound-?alike|cover version|8-?bit|chiptune|emulation|bootleg|zzang|top\s*\d+|best\s+of|jukebox|full\s+album|compilation|megamix)\b/i.test(
+    /\b(karaoke|ringtone|8d audio|reaction (?:video|to)|reacts? to|tutorial|interview|tribute|sound-?alike|cover version|8-?bit|chiptune|emulation|bootleg|zzang|top\s*\d+|best\s+of(?!\s+(?:me|you|us|both|my|him|her|them|it|the)\b)|jukebox|full\s+album|compilation|megamix)\b/i.test(
       metaLower
     ) &&
     !/\b(karaoke|8d|tribute|cover|top\s*\d+|best\s+of|jukebox|compilation)\b/i.test(seedTitleLower)

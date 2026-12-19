@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Clock, Flame, Play, Shuffle, Sparkles } from 'lucide-react';
+import { ArrowLeft, Clock, Flame, Play, Share2, Shuffle, Sparkles } from 'lucide-react';
 import type { PlaybackEvent, Track } from '../types/music';
 import { loadPlaybackEvents } from '../storage/indexedDb';
 import { loadFlowStats } from '../storage/localSettings';
@@ -69,6 +69,29 @@ export const RewindView: React.FC<RewindViewProps> = ({
   const topTracks = result?.songs.map((s) => s.track) ?? [];
   const maxHour = result ? Math.max(1, ...result.hours) : 1;
   const empty = result !== null && result.plays === 0;
+  const [shareNote, setShareNote] = useState('');
+
+  const shareRewind = async () => {
+    if (!result) return;
+    const lines = [
+      `My SRN Rewind (${rewindTitle(period)})`,
+      `${minutes.value} ${minutes.unit}, ${result.plays} plays, ${result.uniqueSongs} different songs`,
+      result.songs.length > 0 ? `Top songs: ${result.songs.slice(0, 5).map((x) => `${x.track.title} by ${x.track.artist}`).join(', ')}` : '',
+      result.artists.length > 0 ? `Top artists: ${result.artists.slice(0, 5).map((x) => x.name).join(', ')}` : '',
+    ].filter(Boolean);
+    const text = lines.join('\n');
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        await navigator.share({ title: 'My SRN Rewind', text });
+        return;
+      }
+      await navigator.clipboard.writeText(text);
+      setShareNote('Copied to clipboard');
+    } catch {
+      setShareNote('Could not share right now');
+    }
+    window.setTimeout(() => setShareNote(''), 2200);
+  };
 
   return (
     <div
@@ -270,6 +293,14 @@ export const RewindView: React.FC<RewindViewProps> = ({
                 </div>
               </div>
             </section>
+
+            <button
+              onClick={() => void shareRewind()}
+              className={`mt-6 flex w-full items-center justify-center gap-2 rounded-2xl py-3 text-sm font-extrabold ${panel}`}
+            >
+              <Share2 className="h-4 w-4" />
+              {shareNote || 'Share my Rewind'}
+            </button>
           </>
         )}
       </div>

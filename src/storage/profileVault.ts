@@ -3,6 +3,8 @@ import {
   decryptWithPassword,
   deriveVaultKey,
   encryptWithKey,
+  exportKeyJwk,
+  importKeyJwk,
   encryptWithPassword,
   generateSaltHex,
   type EncryptedPayload,
@@ -25,7 +27,8 @@ import {
   saveSearchHistory,
   saveSettings,
 } from './localSettings.ts';
-import type { UserProfile } from './profileRegistry.ts';
+import { loadSavedProfiles, type UserProfile } from './profileRegistry.ts';
+import { queueCloudPush } from '../services/cloudVault.ts';
 
 export interface UserDataSnapshot {
   version: 1;
@@ -79,10 +82,88 @@ let memoryVaultKey: CryptoKey | null = null;
 let memoryVaultSalt = '';
 let memoryProfileId = '';
 
+const SESSION_KEY_STORE = 'srn_auth_session_key_v1';
+const KEEP_SIGNED_IN_KEY = 'srn_keep_signed_in_v1';
+
+function keepSignedInEnabled(): boolean {
+  try {
+    return localStorage.getItem(KEEP_SIGNED_IN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function persistKeyCopy(profileId: string, key: CryptoKey, saltHex: string): void {
+  void exportKeyJwk(key)
+    .then((jwk) => {
+      const payload = JSON.stringify({ profileId, saltHex, jwk });
+      try {
+        sessionStorage.setItem(SESSION_KEY_STORE, payload);
+      } catch {
+        /* ignore */
+      }
+      try {
+        if (keepSignedInEnabled()) localStorage.setItem(SESSION_KEY_STORE, payload);
+      } catch {
+        /* ignore */
+      }
+    })
+    .catch(() => {});
+}
+
+/**
+ * "Stay signed in": when on, the vault key survives closing the app, so the password is only asked
+ * after an explicit Lock & Sign Out. Trade-off: the key is kept on this device.
+ */
+export function setKeepSignedIn(enabled: boolean): void {
+  try {
+    if (enabled) {
+      localStorage.setItem(KEEP_SIGNED_IN_KEY, '1');
+      if (memoryVaultKey && memoryVaultSalt && memoryProfileId) {
+        persistKeyCopy(memoryProfileId, memoryVaultKey, memoryVaultSalt);
+      }
+    } else {
+      localStorage.removeItem(KEEP_SIGNED_IN_KEY);
+      localStorage.removeItem(SESSION_KEY_STORE);
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 export function setMemorySessionKey(profileId: string, key: CryptoKey | null, saltHex = ''): void {
   memoryProfileId = key ? profileId : '';
   memoryVaultKey = key;
   memoryVaultSalt = key ? saltHex : '';
+  // Keep the session key for this browser session so a reload does not silently stop saving the vault.
+  try {
+    if (!key) {
+      sessionStorage.removeItem(SESSION_KEY_STORE);
+      localStorage.removeItem(SESSION_KEY_STORE);
+    } else {
+      persistKeyCopy(profileId, key, saltHex);
+    }
+  } catch {
+    /* sessionStorage unavailable */
+  }
+}
+
+/** After a page reload within an unlocked session: bring the vault key back into memory. */
+export async function restoreMemorySessionKey(profileId: string): Promise<boolean> {
+  if (getMemorySessionKey(profileId)) return true;
+  try {
+    let raw = sessionStorage.getItem(SESSION_KEY_STORE);
+    if (!raw && keepSignedInEnabled()) raw = localStorage.getItem(SESSION_KEY_STORE);
+    if (!raw) return false;
+    const saved = JSON.parse(raw) as { profileId: string; saltHex: string; jwk: JsonWebKey };
+    if (saved.profileId !== profileId || !saved.saltHex || !saved.jwk) return false;
+    memoryVaultKey = await importKeyJwk(saved.jwk);
+    memoryVaultSalt = saved.saltHex;
+    memoryProfileId = profileId;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function getMemorySessionKey(profileId: string): { key: CryptoKey; saltHex: string } | null {
@@ -105,6 +186,12 @@ export function markSessionLocked(): void {
   memoryVaultKey = null;
   memoryVaultSalt = '';
   memoryProfileId = '';
+  try {
+    sessionStorage.removeItem(SESSION_KEY_STORE);
+    localStorage.removeItem(SESSION_KEY_STORE);
+  } catch {
+    /* ignore */
+  }
   try {
     localStorage.setItem(LOCK_FLAG_KEY, '1');
     if (typeof sessionStorage !== 'undefined') {
@@ -162,6 +249,12 @@ export async function saveEncryptedProfileVault(
 ): Promise<void> {
   const payload = await encryptWithKey(snapshot, key, saltHex);
   localStorage.setItem(vaultKeyForProfile(profileId), JSON.stringify(payload));
+  try {
+    const profile = loadSavedProfiles().find((p) => p.id === profileId);
+    if (profile) queueCloudPush(profileId, profile as unknown as Record<string, unknown>, payload);
+  } catch {
+    /* cloud copy is best effort */
+  }
 }
 
 export async function saveProfileVaultWithPassword(
