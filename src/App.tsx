@@ -6,7 +6,9 @@ import {
   Cpu,
   Disc3,
   Home,
+  KeyRound,
   Library,
+  Lock,
   Moon,
   Palette,
   Plus,
@@ -14,6 +16,7 @@ import {
   Radio,
   Search,
   Settings,
+  ShieldCheck,
   Sliders,
   Sparkles,
   Trash2,
@@ -32,6 +35,7 @@ import { SrnLogo } from './components/SrnLogo';
 import { TrackActionModal } from './components/TrackActionModal';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useScrollDock } from './hooks/useScrollDock';
+import { hashSecret } from './services/accountAuth';
 import { fetchRealLyricsForTrack } from './services/lyricsService';
 import { submitListenBrainz } from './services/listenBrainz';
 import { getRecommendedTracks, recordPlaybackEvent } from './services/playbackIntelligence';
@@ -75,6 +79,7 @@ import {
   updateStoredTrackMeta,
 } from './storage/indexedDb';
 import {
+  DEFAULT_SETTINGS,
   loadBanned,
   loadFavorites,
   loadFlowStats,
@@ -99,6 +104,21 @@ import {
   type UserProfile,
 } from './storage/profileRegistry';
 import {
+  buildEncryptedBackupFile,
+  deleteProfileVault,
+  getMemorySessionKey,
+  hasEncryptedProfileVault,
+  hydrateActiveWorkingData,
+  isSessionLocked,
+  markSessionLocked,
+  markSessionUnlocked,
+  saveEncryptedProfileVault,
+  saveProfileVaultWithPassword,
+  setMemorySessionKey,
+  wipeActiveWorkingDataFromDevice,
+  type UserDataSnapshot,
+} from './storage/profileVault';
+import {
   AppSettings,
   CustomFolder,
   FlowTrackStats,
@@ -116,6 +136,14 @@ import { parseLrc } from './utils/lrcParser';
 import { saveTrackOfflineInApp } from './utils/offlineCache';
 import { downloadSongToDevice } from './utils/songDownloader';
 
+const AuthLockScreen = lazy(() =>
+  import('./components/AuthLockScreen').then((m) => ({ default: m.AuthLockScreen }))
+);
+import type {
+  AuthModalMode,
+  AuthSuccessResult,
+  PasswordConfiguredResult,
+} from './components/AuthLockScreen';
 const AudioPipelineDrawer = lazy(() =>
   import('./components/AudioPipelineDrawer').then((m) => ({ default: m.AudioPipelineDrawer }))
 );
@@ -330,6 +358,10 @@ export function App() {
   const [savedProfiles, setSavedProfiles] = useState<UserProfile[]>(profileBootstrap.savedProfiles);
   const [userProfile, setUserProfile] = useState<UserProfile>(profileBootstrap.currentProfile);
   const [profileSetupRequired, setProfileSetupRequired] = useState(profileBootstrap.requiresSetup);
+  const [authModalMode, setAuthModalMode] = useState<AuthModalMode | null>(() =>
+    !profileBootstrap.requiresSetup && isSessionLocked(profileBootstrap.currentProfile) ? 'signin' : null
+  );
+  const [authTargetProfile, setAuthTargetProfile] = useState<UserProfile | null>(null);
   const [followedArtists, setFollowedArtists] = useState<FollowedArtist[]>(() => loadFollowedArtists());
   const [profileModalOpen, setProfileModalOpen] = useState(profileBootstrap.requiresSetup);
   const [profileEditorMode, setProfileEditorMode] = useState<'create' | 'edit'>(
@@ -354,7 +386,7 @@ export function App() {
   const lyricsFetchedForRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    if (profileSetupRequired) return;
+    if (profileSetupRequired || authModalMode === 'signin') return;
     try {
       localStorage.setItem(ACTIVE_PROFILE_STORAGE_KEY, JSON.stringify(userProfile));
       const isRegistered = savedProfiles.some((profile) => isSameLocalProfile(profile, userProfile));
@@ -363,7 +395,7 @@ export function App() {
     } catch {
       setProfileActionError('Could not save your local profile. Check device storage and try again.');
     }
-  }, [profileSetupRequired, savedProfiles, userProfile]);
+  }, [authModalMode, profileSetupRequired, savedProfiles, userProfile]);
 
   const registerSubViewBack = useCallback((fn: (() => boolean) | null) => {
     subViewBackRef.current = fn;
@@ -3477,6 +3509,14 @@ export function App() {
   }, []);
 
   const handleGoBack = useCallback((): boolean => {
+    if (authModalMode === 'signin') {
+      return true;
+    }
+    if (authModalMode) {
+      setAuthModalMode(null);
+      setAuthTargetProfile(null);
+      return true;
+    }
     if (actionModalTrack) {
       setActionModalTrack(null);
       return true;
@@ -3541,6 +3581,7 @@ export function App() {
   }, [
     accountMenuOpen,
     activeTab,
+    authModalMode,
     customDrawerOpen,
     dspDrawerOpen,
     navHistory,
@@ -3728,8 +3769,241 @@ export function App() {
     [settings, userProfile]
   );
 
+  const buildCurrentDataSnapshot = useCallback(
+    (targetProfileId: string): UserDataSnapshot => ({
+      version: 1,
+      savedAt: Date.now(),
+      profileId: targetProfileId,
+      settings: stateRef.current.settings,
+      favoriteIds: stateRef.current.favoriteIds,
+      bannedIds: stateRef.current.bannedIds,
+      recentIds: stateRef.current.recentIds,
+      flowStats: stateRef.current.flowStats,
+      searchHistory,
+      followedArtists,
+      playlists,
+      savedOnlineTracks: onlineTracksMap,
+      catalogueMode,
+    }),
+    [catalogueMode, followedArtists, onlineTracksMap, playlists, searchHistory]
+  );
+
+  // Keep AES-256 encrypted vault synced whenever user data changes while unlocked
+  useEffect(() => {
+    if (authModalMode === 'signin' || profileSetupRequired) return;
+    if (!userProfile.authProtected || !userProfile.id) return;
+    const session = getMemorySessionKey(userProfile.id);
+    if (!session) return;
+    const timer = window.setTimeout(() => {
+      const snapshot = buildCurrentDataSnapshot(userProfile.id!);
+      void saveEncryptedProfileVault(userProfile.id!, snapshot, session.key, session.saltHex).catch(() => {});
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [
+    authModalMode,
+    bannedIds,
+    buildCurrentDataSnapshot,
+    catalogueMode,
+    favoriteIds,
+    flowStats,
+    followedArtists,
+    onlineTracksMap,
+    playlists,
+    profileSetupRequired,
+    recentIds,
+    searchHistory,
+    settings,
+    userProfile,
+  ]);
+
+  const handleLockSession = useCallback(async () => {
+    try {
+      dspPipeline.pause();
+    } catch {}
+    hiddenYtRef.current?.pause();
+    setIsPlaying(false);
+
+    if (userProfile.authProtected && userProfile.id) {
+      const session = getMemorySessionKey(userProfile.id);
+      if (session) {
+        const snapshot = buildCurrentDataSnapshot(userProfile.id);
+        await saveEncryptedProfileVault(userProfile.id, snapshot, session.key, session.saltHex).catch(() => {});
+      }
+    }
+    markSessionLocked();
+    await wipeActiveWorkingDataFromDevice();
+
+    setPlaylists([]);
+    setFavoriteIds([]);
+    setBannedIds([]);
+    setRecentIds([]);
+    setFlowStats({});
+    setSearchHistory([]);
+    setFollowedArtists([]);
+    setOnlineTracksMap({});
+    stateRef.current.queueIds = [];
+    stateRef.current.currentIndex = -1;
+    setQueueIds([]);
+    setCurrentIndex(-1);
+
+    setAccountMenuOpen(false);
+    setProfileDashboardOpen(false);
+    setSettingsOpen(false);
+    setAuthTargetProfile(userProfile);
+    setAuthModalMode('signin');
+    showToast('Account locked & signed out');
+  }, [buildCurrentDataSnapshot, showToast, userProfile]);
+
+  const handleAuthenticated = useCallback(
+    async ({ profile, snapshot, key, saltHex }: AuthSuccessResult) => {
+      // Save current account's encrypted vault before switching to another account
+      if (
+        userProfile.authProtected &&
+        userProfile.id &&
+        userProfile.id !== profile.id &&
+        authModalMode === 'unlock-switch'
+      ) {
+        const prevSession = getMemorySessionKey(userProfile.id);
+        if (prevSession) {
+          const prevSnapshot = buildCurrentDataSnapshot(userProfile.id);
+          await saveEncryptedProfileVault(
+            userProfile.id,
+            prevSnapshot,
+            prevSession.key,
+            prevSession.saltHex
+          ).catch(() => {});
+        }
+      }
+
+      const cleanProfile: UserProfile = {
+        ...profile,
+        authProtected: true,
+        vaultSaltHex: profile.vaultSaltHex || saltHex,
+        lastLoginAt: Date.now(),
+      };
+      const updatedProfiles = saveProfileToRegistry(cleanProfile);
+      setSavedProfiles(updatedProfiles);
+      setUserProfile(cleanProfile);
+      setMemorySessionKey(cleanProfile.id!, key, saltHex);
+      markSessionUnlocked(cleanProfile.id!);
+
+      if (snapshot) {
+        await hydrateActiveWorkingData(cleanProfile, snapshot);
+        updateSettings(snapshot.settings);
+        setFavoriteIds(snapshot.favoriteIds);
+        setBannedIds(snapshot.bannedIds);
+        setRecentIds(snapshot.recentIds);
+        setFlowStats(snapshot.flowStats);
+        setSearchHistory(snapshot.searchHistory);
+        setFollowedArtists(snapshot.followedArtists);
+        setPlaylists(snapshot.playlists);
+        setOnlineTracksMap(snapshot.savedOnlineTracks);
+        setCatalogueMode(snapshot.catalogueMode === 'hires' ? 'hires' : 'worldwide');
+      } else {
+        try {
+          localStorage.setItem(ACTIVE_PROFILE_STORAGE_KEY, JSON.stringify(cleanProfile));
+        } catch {}
+        applyLocalProfileSettings(cleanProfile);
+        const initialSnapshot = buildCurrentDataSnapshot(cleanProfile.id!);
+        await saveEncryptedProfileVault(cleanProfile.id!, initialSnapshot, key, saltHex).catch(() => {});
+      }
+
+      if (authModalMode === 'unlock-switch') {
+        try {
+          dspPipeline.pause();
+        } catch {}
+        hiddenYtRef.current?.pause();
+        setIsPlaying(false);
+        stateRef.current.queueIds = [];
+        stateRef.current.currentIndex = -1;
+        setQueueIds([]);
+        setCurrentIndex(-1);
+      }
+
+      setProfileSetupRequired(false);
+      setProfileModalOpen(false);
+      setProfileEditingProfile(null);
+      setAuthModalMode(null);
+      setAuthTargetProfile(null);
+      setAccountMenuOpen(false);
+      showToast(`Signed in as ${cleanProfile.name}`);
+    },
+    [
+      applyLocalProfileSettings,
+      authModalMode,
+      buildCurrentDataSnapshot,
+      showToast,
+      updateSettings,
+      userProfile,
+    ]
+  );
+
+  const handlePasswordConfigured = useCallback(
+    async ({ updatedProfile, key, saltHex }: PasswordConfiguredResult) => {
+      const updatedList = saveProfileToRegistry(updatedProfile);
+      setSavedProfiles(updatedList);
+      if (isSameLocalProfile(updatedProfile, userProfile)) {
+        setUserProfile(updatedProfile);
+        try {
+          localStorage.setItem(ACTIVE_PROFILE_STORAGE_KEY, JSON.stringify(updatedProfile));
+        } catch {}
+      }
+      if (updatedProfile.id) {
+        setMemorySessionKey(updatedProfile.id, key, saltHex);
+        markSessionUnlocked(updatedProfile.id);
+        const snapshot = buildCurrentDataSnapshot(updatedProfile.id);
+        await saveEncryptedProfileVault(updatedProfile.id, snapshot, key, saltHex).catch(() => {});
+      }
+      setAuthModalMode(null);
+      setAuthTargetProfile(null);
+      showToast('Account password & AES-256 vault enabled');
+    },
+    [buildCurrentDataSnapshot, showToast, userProfile]
+  );
+
+  const handleExportEncryptedBackup = useCallback(
+    async (password: string) => {
+      if (!userProfile.id) return;
+      const snapshot = buildCurrentDataSnapshot(userProfile.id);
+      const fileText = await buildEncryptedBackupFile(userProfile, snapshot, password);
+      const blob = new Blob([fileText], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const slug = (userProfile.handle || userProfile.name).replace(/[^a-z0-9_-]/gi, '').toLowerCase() || 'account';
+      a.href = url;
+      a.download = `srn-backup-${slug}.srn`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setAuthModalMode(null);
+      setAuthTargetProfile(null);
+      showToast('Encrypted .srn backup downloaded');
+    },
+    [buildCurrentDataSnapshot, showToast, userProfile]
+  );
+
   const handleSwitchLocalProfile = useCallback(
-    (profile: UserProfile) => {
+    async (profile: UserProfile) => {
+      if (isSameLocalProfile(profile, userProfile)) {
+        setAccountMenuOpen(false);
+        return;
+      }
+      if (userProfile.authProtected && userProfile.id) {
+        const currentSession = getMemorySessionKey(userProfile.id);
+        if (currentSession) {
+          const snap = buildCurrentDataSnapshot(userProfile.id);
+          await saveEncryptedProfileVault(userProfile.id, snap, currentSession.key, currentSession.saltHex).catch(
+            () => {}
+          );
+        }
+      }
+      if (profile.authProtected || (profile.id && hasEncryptedProfileVault(profile.id))) {
+        setAuthTargetProfile(profile);
+        setAuthModalMode('unlock-switch');
+        setAccountMenuOpen(false);
+        return;
+      }
       const updated = { ...profile, lastLoginAt: Date.now() };
       try {
         const updatedProfiles = saveProfileToRegistry(updated);
@@ -3743,23 +4017,33 @@ export function App() {
         setProfileActionError('Could not switch profiles. Check device storage and try again.');
       }
     },
-    [applyLocalProfileSettings]
+    [applyLocalProfileSettings, buildCurrentDataSnapshot, userProfile]
   );
 
   const handleDeleteLocalProfile = useCallback(
     (profile: UserProfile) => {
       if (!window.confirm(`Delete the local profile "${profile.name}" from this device?`)) return;
       try {
+        deleteProfileVault(profile.id);
         const remainingProfiles = deleteProfileFromRegistry(profile);
         setSavedProfiles(remainingProfiles);
         setProfileActionError('');
         if (!isSameLocalProfile(profile, userProfile)) return;
 
         if (remainingProfiles.length > 0) {
-          handleSwitchLocalProfile(remainingProfiles[0]);
+          const next = remainingProfiles[0];
+          if (next.authProtected) {
+            setUserProfile(next);
+            setAuthTargetProfile(next);
+            setAuthModalMode('signin');
+            setAccountMenuOpen(false);
+            return;
+          }
+          void handleSwitchLocalProfile(next);
           return;
         }
 
+        markSessionLocked();
         localStorage.removeItem(ACTIVE_PROFILE_STORAGE_KEY);
         setUserProfile(DEFAULT_LOCAL_PROFILE);
         setProfileSetupRequired(true);
@@ -3775,17 +4059,83 @@ export function App() {
   );
 
   const handleSaveUserProfile = useCallback(
-    (profile: UserProfile) => {
+    async (profile: UserProfile, rawPassword?: string) => {
       const shouldActivate =
         profileEditorMode === 'create' ||
         (profileEditingProfile !== null && isSameLocalProfile(profileEditingProfile, userProfile));
       let actionError = '';
+      let finalProfile = profile;
+
+      if (rawPassword && profile.id) {
+        try {
+          const { hashHex, saltHex } = await hashSecret(rawPassword);
+          finalProfile = {
+            ...profile,
+            authProtected: true,
+            passwordHash: hashHex,
+            passwordSalt: saltHex,
+            vaultSaltHex: saltHex,
+          };
+          saveProfileToRegistry(finalProfile);
+
+          // If this is the very first profile being created, keep existing library/preferences inside its vault.
+          // If adding an extra account alongside an existing one, start a fresh isolated vault for it.
+          const isSecondAccount = profileEditorMode === 'create' && savedProfiles.length > 0;
+          const initialSnapshot: UserDataSnapshot = isSecondAccount
+            ? {
+                version: 1,
+                savedAt: Date.now(),
+                profileId: finalProfile.id!,
+                settings: {
+                  ...DEFAULT_SETTINGS,
+                  glassStyle: finalProfile.glassStyle ?? DEFAULT_SETTINGS.glassStyle,
+                  audioQuality: finalProfile.audioQuality ?? DEFAULT_SETTINGS.audioQuality,
+                  dataNetworkMode: finalProfile.dataNetworkMode ?? DEFAULT_SETTINGS.dataNetworkMode,
+                  inkMode: finalProfile.inkMode ?? DEFAULT_SETTINGS.inkMode,
+                  favoriteArtists: finalProfile.favoriteArtists ?? [],
+                  manualInk: {
+                    accent: finalProfile.accentColor,
+                    seekbar: finalProfile.accentColor,
+                    lyrics: finalProfile.accentColor,
+                  },
+                },
+                favoriteIds: [],
+                bannedIds: [],
+                recentIds: [],
+                flowStats: {},
+                searchHistory: [],
+                followedArtists: [],
+                playlists: [],
+                savedOnlineTracks: {},
+                catalogueMode: 'worldwide',
+              }
+            : buildCurrentDataSnapshot(finalProfile.id!);
+
+          if (isSecondAccount) {
+            await hydrateActiveWorkingData(finalProfile, initialSnapshot);
+            setFavoriteIds([]);
+            setBannedIds([]);
+            setRecentIds([]);
+            setFlowStats({});
+            setSearchHistory([]);
+            setFollowedArtists([]);
+            setPlaylists([]);
+            setOnlineTracksMap({});
+          }
+
+          await saveProfileVaultWithPassword(finalProfile.id!, initialSnapshot, rawPassword, saltHex);
+          markSessionUnlocked(finalProfile.id!);
+        } catch {
+          actionError = 'Could not encrypt profile vault. Check browser storage permissions.';
+        }
+      }
+
       setSavedProfiles(loadSavedProfiles());
       if (shouldActivate) {
         try {
-          localStorage.setItem(ACTIVE_PROFILE_STORAGE_KEY, JSON.stringify(profile));
-          setUserProfile(profile);
-          applyLocalProfileSettings(profile);
+          localStorage.setItem(ACTIVE_PROFILE_STORAGE_KEY, JSON.stringify(finalProfile));
+          setUserProfile(finalProfile);
+          applyLocalProfileSettings(finalProfile);
         } catch {
           actionError = 'Could not activate this profile. Check device storage and try again.';
         }
@@ -3793,13 +4143,16 @@ export function App() {
       setProfileSetupRequired(false);
       setProfileModalOpen(false);
       setProfileEditingProfile(null);
+      setAuthModalMode(null);
       setProfileActionError(actionError);
-      showToast(`Welcome to SRN, ${profile.name}!`);
+      showToast(`Welcome to SRN, ${finalProfile.name}!`);
     },
     [
       applyLocalProfileSettings,
+      buildCurrentDataSnapshot,
       profileEditorMode,
       profileEditingProfile,
+      savedProfiles.length,
       showToast,
       userProfile,
     ]
@@ -4264,6 +4617,19 @@ export function App() {
               setProfileDashboardOpen(false);
               navigateTab('library');
             }}
+            onOpenSecuritySetup={() => {
+              setProfileDashboardOpen(false);
+              setAuthTargetProfile(userProfile);
+              setAuthModalMode('set-password');
+            }}
+            onExportBackup={() => {
+              setProfileDashboardOpen(false);
+              setAuthTargetProfile(userProfile);
+              setAuthModalMode('export-backup');
+            }}
+            onLockSession={() => {
+              void handleLockSession();
+            }}
             onOpenExplore={() => {
               setProfileDashboardOpen(false);
               navigateTab('ytmusic');
@@ -4485,7 +4851,19 @@ export function App() {
                     )}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-extrabold">{userProfile.name}</span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="block truncate text-sm font-extrabold">{userProfile.name}</span>
+                      {userProfile.authProtected ? (
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300 shrink-0">
+                          <Lock className="w-2.5 h-2.5" />
+                          Protected
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-300 shrink-0">
+                          Unsecured
+                        </span>
+                      )}
+                    </span>
                     <span className="block truncate text-[11px] text-white/60">
                       {(userProfile.followers ?? []).length} followers · {followedArtists.length} following
                     </span>
@@ -4535,9 +4913,14 @@ export function App() {
                             {profile.name[0]?.toUpperCase() || 'S'}
                           </span>
                           <span className="min-w-0 flex-1">
-                            <span className="block truncate text-xs font-extrabold">{profile.name}</span>
+                            <span className="flex items-center gap-1 truncate text-xs font-extrabold">
+                              <span className="truncate">{profile.name}</span>
+                              {profile.authProtected && (
+                                <Lock className="h-3 w-3 shrink-0 text-emerald-300" />
+                              )}
+                            </span>
                             <span className="block truncate text-[9px] text-white/50">
-                              {active ? 'Active profile' : profile.handle || 'Local profile'}
+                              {active ? 'Active account' : profile.handle || 'Protected account'}
                             </span>
                           </span>
                           {active && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-300" />}
@@ -4593,6 +4976,33 @@ export function App() {
                     <UserCheck className="w-4 h-4 opacity-85" />
                     <span>Manage Pass &amp; Studio</span>
                   </button>
+                  <button
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      setAuthTargetProfile(userProfile);
+                      setAuthModalMode('set-password');
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
+                  >
+                    <span className="flex items-center gap-3">
+                      <ShieldCheck className="w-4 h-4 text-emerald-300" />
+                      <span>{userProfile.authProtected ? 'Security & Password' : 'Secure Account'}</span>
+                    </span>
+                    {!userProfile.authProtected && (
+                      <span className="text-[10px] font-bold text-amber-300">Setup</span>
+                    )}
+                  </button>
+                  {userProfile.authProtected && (
+                    <button
+                      onClick={() => {
+                        void handleLockSession();
+                      }}
+                      className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl hover:bg-rose-500/15 text-rose-300 transition text-left"
+                    >
+                      <Lock className="w-4 h-4" />
+                      <span>Lock &amp; Sign Out</span>
+                    </button>
+                  )}
                   <button
                     onClick={() => setAccountMenuView('catalogue')}
                     className="w-full flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-xl hover:bg-white/10 transition text-left"
@@ -5045,6 +5455,11 @@ export function App() {
             profileMode={profileEditorMode}
             required={profileSetupRequired}
             onComplete={handleSaveUserProfile}
+            onOpenSignIn={() => {
+              setProfileModalOpen(false);
+              setAuthTargetProfile(null);
+              setAuthModalMode('signin');
+            }}
             onCancel={
               profileSetupRequired
                 ? undefined
@@ -5053,6 +5468,37 @@ export function App() {
                     setProfileEditingProfile(null);
                   }
             }
+          />
+        </Suspense>
+      )}
+
+      {/* Password Authentication, Profile Switch Unlock, Security Setup, and Backup Modal */}
+      {authModalMode && (
+        <Suspense fallback={null}>
+          <AuthLockScreen
+            mode={authModalMode}
+            savedProfiles={savedProfiles}
+            activeProfile={userProfile}
+            targetProfile={authTargetProfile}
+            dismissible={authModalMode !== 'signin'}
+            onCancel={
+              authModalMode === 'signin'
+                ? undefined
+                : () => {
+                    setAuthModalMode(null);
+                    setAuthTargetProfile(null);
+                  }
+            }
+            onAuthenticated={handleAuthenticated}
+            onPasswordConfigured={handlePasswordConfigured}
+            onExportWithPassword={handleExportEncryptedBackup}
+            onCreateAccount={() => {
+              setAuthModalMode(null);
+              setAuthTargetProfile(null);
+              setProfileEditorMode('create');
+              setProfileEditingProfile(null);
+              setProfileModalOpen(true);
+            }}
           />
         </Suspense>
       )}

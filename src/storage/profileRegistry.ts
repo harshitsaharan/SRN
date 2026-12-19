@@ -1,4 +1,4 @@
-import { AudioQualityTier, DataNetworkMode, GlassStyle } from '../types/music';
+import type { AudioQualityTier, DataNetworkMode, GlassStyle } from '../types/music.ts';
 
 export interface ProfileFollower {
   id: string;
@@ -11,10 +11,10 @@ export interface ProfileFollower {
 export interface UserProfile {
   id?: string;
   name: string;
+  email?: string;
   handle?: string;
   bio?: string;
   avatarUrl?: string;
-  pin?: string;
   accentColor: string;
   passCode?: string;
   glassStyle?: GlassStyle;
@@ -25,6 +25,14 @@ export interface UserProfile {
   shareActivityOnProfile?: boolean;
   followers?: ProfileFollower[];
   lastLoginAt?: number;
+  createdAt?: number;
+  authProtected?: boolean;
+  passwordHash?: string;
+  passwordSalt?: string;
+  pinHash?: string;
+  pinSalt?: string;
+  vaultSaltHex?: string;
+  requireLoginOnLaunch?: boolean;
 }
 
 const PROFILES_STORAGE_KEY = 'srn_profiles_v1';
@@ -51,14 +59,17 @@ export function loadSavedProfiles(): UserProfile[] {
 export function saveProfileToRegistry(profile: UserProfile): UserProfile[] {
   const existing = loadSavedProfiles();
   const normalizedName = profile.name.trim().toLowerCase();
+  const cleanEmail = profile.email?.trim().toLowerCase() || undefined;
   const enriched: UserProfile = {
     ...profile,
     id: profile.id || createLocalProfileId(),
+    email: cleanEmail,
     handle:
       profile.handle ||
       `@${normalizedName.replace(/\s+/g, '').replace(/[^a-z0-9_]/g, '') || 'listener'}`,
     shareActivityOnProfile: profile.shareActivityOnProfile ?? true,
     followers: Array.isArray(profile.followers) ? profile.followers : [],
+    createdAt: profile.createdAt ?? Date.now(),
     lastLoginAt: Date.now(),
   };
   const updated = [
@@ -71,6 +82,18 @@ export function saveProfileToRegistry(profile: UserProfile): UserProfile[] {
   ];
   localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(updated));
   return updated;
+}
+
+export function findProfileByIdentifier(identifier: string): UserProfile | undefined {
+  const q = identifier.trim().toLowerCase();
+  if (!q) return undefined;
+  const bareHandle = q.startsWith('@') ? q.slice(1) : q;
+  return loadSavedProfiles().find((p) => {
+    const email = (p.email ?? '').trim().toLowerCase();
+    const name = p.name.trim().toLowerCase();
+    const handle = (p.handle ?? '').trim().toLowerCase().replace(/^@/, '');
+    return email === q || name === q || (handle && handle === bareHandle);
+  });
 }
 
 export function deleteProfileFromRegistry(target: UserProfile): UserProfile[] {

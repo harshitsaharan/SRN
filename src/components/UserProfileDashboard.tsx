@@ -6,14 +6,18 @@ import {
   Clock3,
   Copy,
   Disc3,
+  Download,
   Heart,
+  KeyRound,
   ListMusic,
+  Lock,
   Music,
   Play,
   Radio,
   Search,
   Settings,
   Share2,
+  ShieldCheck,
   User,
   UserCheck,
   UserMinus,
@@ -45,6 +49,9 @@ interface UserProfileDashboardProps {
   onOpenLibrary: () => void;
   onOpenExplore: () => void;
   onPlayTrack: (track: Track, contextTracks: Track[]) => void;
+  onOpenSecuritySetup?: () => void;
+  onExportBackup?: () => void;
+  onLockSession?: () => void;
   onNotify?: (msg: string) => void;
 }
 
@@ -142,6 +149,9 @@ export const UserProfileDashboard: React.FC<UserProfileDashboardProps> = ({
   onOpenLibrary,
   onOpenExplore,
   onPlayTrack,
+  onOpenSecuritySetup,
+  onExportBackup,
+  onLockSession,
   onNotify,
 }) => {
   const [activeTab, setActiveTab] = useState<ProfileTab>('overview');
@@ -499,6 +509,91 @@ export const UserProfileDashboard: React.FC<UserProfileDashboardProps> = ({
                 </div>
               ))}
             </div>
+
+            {/* Security & Encrypted Data Vault Card */}
+            {(onOpenSecuritySetup || onExportBackup || onLockSession) && (
+              <div className={`rounded-2xl border p-4 space-y-3 ${surface}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div
+                      className={`h-9 w-9 rounded-xl grid place-items-center ${
+                        profile.authProtected ? 'bg-emerald-500/15 text-emerald-400' : 'bg-amber-500/15 text-amber-400'
+                      }`}
+                    >
+                      <ShieldCheck className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-extrabold">
+                        {profile.authProtected ? 'Account Protected (AES-256 Vault)' : 'Unprotected Local Profile'}
+                      </div>
+                      <div className={`text-[11px] ${muted}`}>
+                        {profile.authProtected
+                          ? 'Your playlists, favorites, and listening history are password-encrypted.'
+                          : 'Set a password to lock your account and encrypt saved data.'}
+                      </div>
+                    </div>
+                  </div>
+                  {profile.authProtected && (
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(profile.requireLoginOnLaunch)}
+                        onChange={(e) => {
+                          onUpdateProfile({ ...profile, requireLoginOnLaunch: e.target.checked });
+                          onNotify?.(
+                            e.target.checked
+                              ? 'Login will be required on every app launch'
+                              : 'Account stays unlocked until you sign out'
+                          );
+                        }}
+                        className="rounded accent-emerald-400"
+                      />
+                      <span>Lock on launch</span>
+                    </label>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {onOpenSecuritySetup && (
+                    <button
+                      type="button"
+                      onClick={onOpenSecuritySetup}
+                      className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold border transition ${
+                        isLight
+                          ? 'border-black/15 hover:bg-black/5'
+                          : 'border-white/15 bg-white/[0.05] hover:bg-white/10'
+                      }`}
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      {profile.authProtected ? 'Change Password / PIN' : 'Set Password'}
+                    </button>
+                  )}
+                  {onExportBackup && profile.authProtected && (
+                    <button
+                      type="button"
+                      onClick={onExportBackup}
+                      className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold border transition ${
+                        isLight
+                          ? 'border-black/15 hover:bg-black/5'
+                          : 'border-white/15 bg-white/[0.05] hover:bg-white/10'
+                      }`}
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Export Encrypted Backup
+                    </button>
+                  )}
+                  {onLockSession && profile.authProtected && (
+                    <button
+                      type="button"
+                      onClick={onLockSession}
+                      className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold bg-rose-500/15 text-rose-300 border border-rose-500/25 hover:bg-rose-500/25 transition"
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                      Lock &amp; Sign Out
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             {!sharingEnabled ? (
               /* Clean Upgraded "Share what you love" Showcase Card matching reference photo */

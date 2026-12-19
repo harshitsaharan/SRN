@@ -1508,3 +1508,152 @@ test('preview features: clip analysis finds tempo and loudness, and one song sha
     featureKeyFor({ artist: 'Gunna', title: 'Too Easy' })
   );
 });
+
+test('accountAuth: PBKDF2 hashing, AES-256-GCM vault encryption, and encrypted backup round-trip reject wrong passwords', async () => {
+  const {
+    validatePasswordStrength,
+    hashSecret,
+    verifySecret,
+    encryptWithPassword,
+    decryptWithPassword,
+  } = await import('./accountAuth.ts');
+
+  assert.ok(validatePasswordStrength('123') !== null);
+  assert.ok(validatePasswordStrength('      ') !== null);
+  assert.equal(validatePasswordStrength('SrnSecure#99'), null);
+
+  const hashed = await hashSecret('MyStrongPass!42');
+  assert.equal(hashed.saltHex.length, 32);
+  assert.equal(hashed.hashHex.length, 64);
+  assert.equal(await verifySecret('MyStrongPass!42', hashed.hashHex, hashed.saltHex), true);
+  assert.equal(await verifySecret('WrongPass!42', hashed.hashHex, hashed.saltHex), false);
+
+  const secretData = { favorites: ['t1', 't2'], playlists: [{ id: 'p1', name: 'Gym' }] };
+  const encrypted = await encryptWithPassword(secretData, 'VaultPass#2026');
+  assert.equal(encrypted.cipher, 'AES-GCM');
+  assert.equal(encrypted.ciphertextBase64.includes('Gym'), false);
+
+  const decrypted = await decryptWithPassword<typeof secretData>(encrypted, 'VaultPass#2026');
+  assert.deepEqual(decrypted, secretData);
+  await assert.rejects(() => decryptWithPassword(encrypted, 'BadPass#2026'));
+});
+
+test('profileVault: session locking wipes plain active data and restores from encrypted vault or .srn backup', async () => {
+  const originalLs = (globalThis as { localStorage?: Storage }).localStorage;
+  const originalSs = (globalThis as { sessionStorage?: Storage }).sessionStorage;
+
+  const makeMockStorage = (): Storage => {
+    const map = new Map<string, string>();
+    return {
+      get length() {
+        return map.size;
+      },
+      clear() {
+        map.clear();
+      },
+      getItem(k: string) {
+        return map.has(k) ? map.get(k)! : null;
+      },
+      key(i: number) {
+        return Array.from(map.keys())[i] ?? null;
+      },
+      removeItem(k: string) {
+        map.delete(k);
+      },
+      setItem(k: string, v: string) {
+        map.set(k, String(v));
+      },
+    };
+  };
+
+  const mockLs = makeMockStorage();
+  const mockSs = makeMockStorage();
+  (globalThis as { localStorage?: Storage }).localStorage = mockLs;
+  (globalThis as { sessionStorage?: Storage }).sessionStorage = mockSs;
+
+  try {
+    const { saveProfileToRegistry, findProfileByIdentifier } = await import('../storage/profileRegistry.ts');
+    const {
+      saveProfileVaultWithPassword,
+      decryptProfileVaultWithPassword,
+      markSessionLocked,
+      markSessionUnlocked,
+      isSessionLocked,
+      wipeActiveWorkingDataFromDevice,
+      buildEncryptedBackupFile,
+      parseAndDecryptBackupFile,
+    } = await import('../storage/profileVault.ts');
+    const { DEFAULT_SETTINGS } = await import('../storage/localSettings.ts');
+    const { hashSecret } = await import('./accountAuth.ts');
+
+    const pw = 'ListenerPass#2026';
+    const { hashHex, saltHex } = await hashSecret(pw);
+    const profile = saveProfileToRegistry({
+      id: 'acc-1',
+      name: 'Harshit',
+      email: 'harshit@example.com',
+      accentColor: '#fa2d48',
+      authProtected: true,
+      passwordHash: hashHex,
+      passwordSalt: saltHex,
+      vaultSaltHex: saltHex,
+      requireLoginOnLaunch: true,
+    })[0];
+
+    assert.equal(findProfileByIdentifier('harshit@example.com')?.id, 'acc-1');
+    assert.equal(findProfileByIdentifier('@harshit')?.id, 'acc-1');
+
+    // Fresh launch before session unlock must report locked
+    assert.equal(isSessionLocked(profile), true);
+
+    const snapshot = {
+      version: 1 as const,
+      savedAt: Date.now(),
+      profileId: 'acc-1',
+      settings: DEFAULT_SETTINGS,
+      favoriteIds: ['fav-1'],
+      bannedIds: [],
+      recentIds: ['rec-1'],
+      flowStats: {},
+      searchHistory: [],
+      followedArtists: [],
+      playlists: [{ id: 'pl-1', name: 'Private Mix', trackIds: ['fav-1'], createdAt: 1000, updatedAt: 1000 }],
+      savedOnlineTracks: {},
+      catalogueMode: 'worldwide' as const,
+    };
+
+    await saveProfileVaultWithPassword('acc-1', snapshot, pw, saltHex);
+    markSessionUnlocked('acc-1');
+    assert.equal(isSessionLocked(profile), false);
+
+    mockLs.setItem('srn_favorites_v1', JSON.stringify(['fav-1']));
+    mockLs.setItem('srn_playlists_v1', JSON.stringify(snapshot.playlists));
+
+    // Export encrypted .srn backup file
+    const backupText = await buildEncryptedBackupFile(profile, snapshot, pw);
+    assert.equal(backupText.includes('Private Mix'), false);
+
+    // Lock & wipe working data
+    markSessionLocked();
+    await wipeActiveWorkingDataFromDevice();
+    assert.equal(isSessionLocked(profile), true);
+    assert.equal(mockLs.getItem('srn_favorites_v1'), null);
+    assert.equal(mockLs.getItem('srn_playlists_v1'), null);
+
+    // Unlock vault with password and verify restored data
+    const unlocked = await decryptProfileVaultWithPassword('acc-1', pw);
+    assert.deepEqual(unlocked.snapshot?.favoriteIds, ['fav-1']);
+    assert.equal(unlocked.snapshot?.playlists[0].name, 'Private Mix');
+
+    // Restore from backup file with wrong password fails, right password succeeds
+    await assert.rejects(() => parseAndDecryptBackupFile(backupText, 'WrongPass'));
+    const restored = await parseAndDecryptBackupFile(backupText, pw);
+    assert.equal(restored.profile.name, 'Harshit');
+    assert.deepEqual(restored.snapshot.favoriteIds, ['fav-1']);
+  } finally {
+    if (originalLs === undefined) delete (globalThis as { localStorage?: Storage }).localStorage;
+    else (globalThis as { localStorage?: Storage }).localStorage = originalLs;
+    if (originalSs === undefined) delete (globalThis as { sessionStorage?: Storage }).sessionStorage;
+    else (globalThis as { sessionStorage?: Storage }).sessionStorage = originalSs;
+  }
+});

@@ -1,5 +1,5 @@
-import { CustomFolder, PlaybackEvent, Playlist, Track } from '../types/music';
-import { parseLrc } from '../utils/lrcParser';
+import type { CustomFolder, PlaybackEvent, Playlist, Track } from '../types/music.ts';
+import { parseLrc } from '../utils/lrcParser.ts';
 
 const DB_NAME = 'srn_web_audio_db';
 const DB_VERSION = 2;
