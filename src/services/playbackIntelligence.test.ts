@@ -1483,3 +1483,28 @@ test('favourite twist: loved same-scene song lands at positions 4 and 10, wrong 
   for (const bad of ['recent', 'skipped', 'punjabi', 'pop']) assert.ok(!out.some((t) => t.id === bad), bad);
   assert.deepEqual(injectFavouriteTwist({ picked: picked.slice(0, 3), seed, library, stats, now }).length, 3);
 });
+
+test('preview features: clip analysis finds tempo and loudness, and one song shares a key across sources', async () => {
+  const { featuresFromPcm, featureKeyFor } = await import('./audioFeatures.ts');
+  const sr = 22050;
+  const make = (bpm: number, amp: number) => {
+    const out = new Float32Array(sr * 30);
+    const period = Math.round((60 / bpm) * sr);
+    for (let i = 0; i < out.length; i++) {
+      const ph = i % period;
+      const env = ph < 2500 ? Math.exp(-ph / 600) : 0;
+      out[i] = amp * (env * Math.sin(i * 0.04) + 0.15 * Math.sin(i * 0.3));
+    }
+    return out;
+  };
+  const fast = featuresFromPcm(make(140, 0.7), sr)!;
+  const slow = featuresFromPcm(make(80, 0.15), sr)!;
+  assert.ok(Math.abs(fast.tempo! - 140) <= 8, `fast ${fast.tempo}`);
+  assert.ok(Math.abs(slow.tempo! - 80) <= 6, `slow ${slow.tempo}`);
+  assert.ok(fast.energy > slow.energy + 0.2, `${fast.energy} vs ${slow.energy}`);
+  assert.equal(featuresFromPcm(new Float32Array(sr * 5), sr), null);
+  assert.equal(
+    featureKeyFor({ artist: 'Gunna & Future', title: 'Too Easy (Official Video)' }),
+    featureKeyFor({ artist: 'Gunna', title: 'Too Easy' })
+  );
+});

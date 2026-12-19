@@ -4,6 +4,7 @@
  * The queue then uses these measured values for every song it has heard before.
  */
 import type { Track } from '../types/music';
+import { cleanSongTitle } from './lyricsUtils.ts';
 
 export interface AudioFeatures {
   energy: number; // 0..1, loudness + brightness
@@ -154,10 +155,36 @@ export function saveAudioFeatures(trackId: string, next: AudioFeatures): void {
   }
 }
 
+/** Same song under different ids (YouTube upload, Apple, JioSaavn) shares one key. */
+export function featureKeyFor(track: Pick<Track, 'artist' | 'title'>): string {
+  const plain = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const artist = plain((track.artist.split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0] ?? ''));
+  return `k:${artist}|${plain(cleanSongTitle(track.title))}`;
+}
+
+/** Measure a decoded clip (mono or mixed-down samples) the same way live playback is measured. */
+export function featuresFromPcm(samples: Float32Array, sampleRate: number): AudioFeatures | null {
+  const hop = Math.round(sampleRate / FEATURE_RATE_HZ);
+  const win = 1024;
+  const acc = new FeatureAccumulator(FEATURE_RATE_HZ, 60);
+  for (let start = 0; start + win <= samples.length; start += hop) {
+    let sum = 0;
+    let crossings = 0;
+    for (let i = 0; i < win; i++) {
+      const v = samples[start + i];
+      sum += v * v;
+      if (i > 0 && (v >= 0) !== (samples[start + i - 1] >= 0)) crossings++;
+    }
+    // Zero-crossing rate gives a cheap stand-in for spectral centroid (dominant frequency).
+    acc.push(Math.sqrt(sum / win), (crossings / win) * (sampleRate / 2));
+  }
+  return acc.result();
+}
+
 /** Attach measured energy/tempo to tracks that have none (never overwrites values a track already carries). */
 export function withMeasuredFeatures<T extends Track>(tracks: T[], store: Record<string, AudioFeatures> = readStore()): T[] {
   return tracks.map((t) => {
-    const f = store[t.id];
+    const f = store[t.id] ?? store[featureKeyFor(t)];
     if (!f) return t;
     const needsEnergy = typeof t.energy !== 'number';
     const needsTempo = typeof t.tempo !== 'number' && typeof f.tempo === 'number';

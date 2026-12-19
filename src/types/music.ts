@@ -25,6 +25,8 @@ export interface Track {
   cachedOffline: boolean;
   addedAt: number;
   ytVideoId?: string;
+  /** Short (about 30 s) preview clip, used only to measure energy and tempo of songs not yet heard. */
+  previewUrl?: string;
   sourceTier?: 'lossless' | 'ytmusic' | 'local';
   sourceLabel?: string;
   isSmartPick?: boolean;

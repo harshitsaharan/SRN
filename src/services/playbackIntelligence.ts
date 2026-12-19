@@ -1,3 +1,4 @@
+import { warmPreviewFeatures } from './previewAnalyzer';
 import { injectFavouriteTwist } from './queueTwist';
 import { withMeasuredFeatures } from './audioFeatures';
 import { PlaybackEvent, QueueMode, Track } from '../types/music';
@@ -82,6 +83,9 @@ export async function getRecommendedTracks({
       signal
     ),
   ]);
+  if (signal?.aborted) return [];
+  // Measure energy and tempo of not-yet-heard songs from their short preview clips (time-boxed).
+  await warmPreviewFeatures([currentTrack, ...candidates]);
   if (signal?.aborted) return [];
   const recentEvents = events.filter((event) => event.created_at >= since);
   const now = Date.now();

@@ -401,7 +401,7 @@ export function App() {
 
   const currentTrack: Track | null =
     currentIndex >= 0 && queueIds[currentIndex] ? tracksById[queueIds[currentIndex]] ?? null : null;
-  useAudioFeatureTracker(currentTrack?.id, isPlaying);
+  useAudioFeatureTracker(currentTrack, isPlaying);
   const telemetryUserId = userProfile.id || userProfile.handle || userProfile.name || 'anonymous';
 
   // Refs to keep DSP callbacks fresh without rebinding audio listeners

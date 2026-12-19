@@ -1,9 +1,13 @@
 import { useEffect } from 'react';
 import { dspPipeline } from './dspPipeline';
-import { FEATURE_RATE_HZ, FeatureAccumulator, saveAudioFeatures } from '../services/audioFeatures';
+import type { Track } from '../types/music';
+import { FEATURE_RATE_HZ, FeatureAccumulator, featureKeyFor, saveAudioFeatures } from '../services/audioFeatures';
 
 /** Measures loudness, brightness and beat of the playing song and stores it per track. */
-export function useAudioFeatureTracker(trackId: string | undefined, isPlaying: boolean): void {
+export function useAudioFeatureTracker(track: Track | null, isPlaying: boolean): void {
+  const trackId = track?.id;
+  const artist = track?.artist ?? '';
+  const title = track?.title ?? '';
   useEffect(() => {
     if (!trackId || !isPlaying) return;
     const acc = new FeatureAccumulator();
@@ -14,6 +18,8 @@ export function useAudioFeatureTracker(trackId: string | undefined, isPlaying: b
       const r = acc.result();
       if (r) {
         saveAudioFeatures(trackId, r);
+        // Also keyed by artist and title, so the same song under another id (Apple, JioSaavn) matches.
+        saveAudioFeatures(featureKeyFor({ artist, title }), r);
         lastSaved = acc.seconds;
       }
     };
@@ -54,5 +60,5 @@ export function useAudioFeatureTracker(trackId: string | undefined, isPlaying: b
       window.clearInterval(timer);
       save();
     };
-  }, [trackId, isPlaying]);
+  }, [trackId, artist, title, isPlaying]);
 }

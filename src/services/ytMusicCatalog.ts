@@ -411,6 +411,7 @@ function mapDirectSaavnSongToTrack(
     format: decrypted ? `AAC / MP4 ${actualKbps}k` : 'AAC Preview',
     coverUrl,
     audioUrl,
+    previewUrl: preview || undefined,
     rawLrc: '',
     lyrics: [],
     isBuiltIn: false,
@@ -1429,6 +1430,7 @@ interface AppleSongSearchResponse {
     trackTimeMillis?: number;
     primaryGenreName?: string;
     releaseDate?: string;
+    previewUrl?: string;
   }[];
 }
 
@@ -1481,6 +1483,7 @@ async function searchAppleOfficialSongs(
       format: 'Global Stream AAC',
       coverUrl,
       audioUrl: '',
+      previewUrl: item.previewUrl ? item.previewUrl.replace(/^http:\/\//i, 'https://') : undefined,
       rawLrc: '',
       lyrics: [],
       isBuiltIn: false,
