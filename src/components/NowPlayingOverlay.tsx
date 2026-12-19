@@ -155,6 +155,7 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
   const [closing, setClosing] = useState(false);
   const [dragY, setDragY] = useState(0);
   const [outputOpen, setOutputOpen] = useState(false);
+  const [coverTint, setCoverTint] = useState<string | null>(null);
   const [outputName, setOutputName] = useState('This phone');
   const coverRef = useRef<HTMLDivElement>(null);
   const tapTimerRef = useRef<number | null>(null);
@@ -183,6 +184,48 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
       setOutputOpen(false);
     }
   }, [isOpen]);
+
+  // Background takes the colour of the cover (purple cover, purple player; black-and-white cover, grey player).
+  const tintCoverUrl = track?.coverUrl;
+  useEffect(() => {
+    setCoverTint(null);
+    if (!isOpen || !tintCoverUrl) return;
+    let cancelled = false;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const size = 24;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, size, size);
+        const data = ctx.getImageData(0, 0, size, size).data;
+        let r = 0, g = 0, b = 0, w = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          const max = Math.max(data[i], data[i + 1], data[i + 2]);
+          const min = Math.min(data[i], data[i + 1], data[i + 2]);
+          const weight = 0.15 + (max - min) / 255; // colourful pixels count more than flat grey
+          r += data[i] * weight;
+          g += data[i + 1] * weight;
+          b += data[i + 2] * weight;
+          w += weight;
+        }
+        if (cancelled || w === 0) return;
+        // Darken so white text stays readable; grey covers stay grey.
+        const k = 0.62;
+        setCoverTint(`rgb(${Math.round((r / w) * k)}, ${Math.round((g / w) * k)}, ${Math.round((b / w) * k)})`);
+      } catch {
+        /* cover host does not allow reading pixels: keep the default backdrop */
+      }
+    };
+    img.src = tintCoverUrl;
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, tintCoverUrl]);
 
   useEffect(
     () => () => {
@@ -385,8 +428,10 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
         <div
           className="absolute inset-0"
           style={{
-            background:
-              'radial-gradient(620px circle at 30% 25%, var(--ink-glow), transparent 60%), linear-gradient(180deg, rgba(8,8,12,0.55) 0%, rgba(5,5,8,0.95) 85%)',
+            background: coverTint
+              ? `linear-gradient(180deg, ${coverTint} 0%, rgba(8,8,12,0.94) 88%)`
+              : 'radial-gradient(620px circle at 30% 25%, var(--ink-glow), transparent 60%), linear-gradient(180deg, rgba(8,8,12,0.55) 0%, rgba(5,5,8,0.95) 85%)',
+            transition: 'background 0.6s ease',
           }}
         />
       </div>
