@@ -174,6 +174,16 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
           <div className={`text-sm truncate ${muted}`}>{track.artist}</div>
         </div>
         <div className="flex items-center shrink-0">
+          {onBanTrack && (
+            <button
+              onClick={() => onBanTrack(track.id)}
+              className={`p-2 rounded-full transition hover:bg-red-500/20 hover:text-red-400 ${muted}`}
+              title="Don't play this song"
+              aria-label="Don't play this song"
+            >
+              <ThumbsDown className="w-4 h-4" />
+            </button>
+          )}
           <div className="hidden sm:flex items-center gap-0.5">
             <button
               onClick={() => onReorderQueue(absIdx, absIdx - 1)}
@@ -193,16 +203,6 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
             >
               <ArrowDown className="w-4 h-4" />
             </button>
-            {onBanTrack && (
-              <button
-                onClick={() => onBanTrack(track.id)}
-                className="p-1.5 rounded-md hover:bg-red-500/20 hover:text-red-400 transition"
-                title="Don't play this song"
-                aria-label="Don't play this song"
-              >
-                <ThumbsDown className="w-4 h-4" />
-              </button>
-            )}
           </div>
           <button
             onClick={() => onRemoveAtIndex(absIdx)}
