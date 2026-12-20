@@ -477,16 +477,16 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
           </div>
         </div>
 
-        {/* Clean minimal spacer on mobile (matches 01:13-01:21); desktop keeps quick EQ & More */}
-        <div className="hidden lg:flex items-center gap-1.5 shrink-0">
+        {/* Show EQ & More on mobile Lyrics/Queue sub-pane and Desktop; keep main player view clean */}
+        <div className={`${mobileSubPane !== 'none' ? 'flex' : 'hidden lg:flex'} items-center gap-1.5 shrink-0`}>
           <button
             onClick={onOpenDsp}
-            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-full bg-white/12 backdrop-blur-md border border-white/15 hover:bg-white/20 text-xs font-semibold transition active:scale-95"
+            className="grid h-9 w-9 sm:w-auto sm:px-3 sm:flex items-center justify-center gap-1.5 rounded-full bg-white/12 backdrop-blur-md border border-white/15 hover:bg-white/20 text-xs font-semibold transition active:scale-95"
             title="Audio DSP & Equalizer"
             aria-label="Audio DSP and Equalizer"
           >
             <Sliders className="w-3.5 h-3.5 text-[var(--ink-primary)]" />
-            <span>EQ</span>
+            <span className="hidden sm:inline">EQ</span>
           </button>
           <button
             onClick={() => setMoreMenuOpen(true)}
@@ -497,31 +497,35 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
             <MoreHorizontal className="w-4 h-4" />
           </button>
         </div>
-        <span className="lg:hidden w-9 shrink-0" />
+        {mobileSubPane === 'none' && <span className="lg:hidden w-9 shrink-0" />}
       </header>
 
       {/* Mobile Full Lyrics / Queue Sub-Pane */}
       {mobileSubPane !== 'none' && (
-        <div className="lg:hidden relative z-10 flex-1 min-h-0 min-w-0 px-4 pb-[max(1.2rem,env(safe-area-inset-bottom))] pt-2 flex flex-col">
-          <div className="flex items-center gap-2 pb-3">
+        <div className="lg:hidden relative z-10 flex-1 min-h-0 min-w-0 px-3.5 pb-[max(1.2rem,env(safe-area-inset-bottom))] pt-2 flex flex-col">
+          <div className="flex items-center gap-2.5 pb-3">
             <button
               onClick={() => setMobileSubPane('lyrics')}
-              className={`flex-1 py-2 rounded-full text-xs font-bold transition ${
-                mobileSubPane === 'lyrics' ? 'bg-white text-black' : 'bg-white/10 text-white/75'
+              className={`flex-1 py-2.5 rounded-full text-[13px] font-bold transition ${
+                mobileSubPane === 'lyrics'
+                  ? 'bg-white text-black shadow-lg'
+                  : 'bg-white/[0.11] text-white/80 border border-white/10'
               }`}
             >
               Synced Lyrics
             </button>
             <button
               onClick={() => setMobileSubPane('queue')}
-              className={`flex-1 py-2 rounded-full text-xs font-bold transition ${
-                mobileSubPane === 'queue' ? 'bg-white text-black' : 'bg-white/10 text-white/75'
+              className={`flex-1 py-2.5 rounded-full text-[13px] font-bold transition ${
+                mobileSubPane === 'queue'
+                  ? 'bg-white text-black shadow-lg'
+                  : 'bg-white/[0.11] text-white/80 border border-white/10'
               }`}
             >
               Up Next Queue ({queueIds.length})
             </button>
           </div>
-          <div className="flex-1 min-h-0 min-w-0 overflow-hidden rounded-3xl bg-white/[0.06] border border-white/12 p-4">
+          <div className="flex-1 min-h-0 min-w-0 overflow-hidden rounded-[28px] bg-white/[0.06] border border-white/20 backdrop-blur-xl shadow-2xl p-4">
             {mobileSubPane === 'lyrics' ? (
               <SyncedLyricsPanel
                 track={track}

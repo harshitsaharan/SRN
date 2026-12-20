@@ -81,14 +81,14 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
 
   return (
     <div className="flex flex-col h-full w-full min-w-0 overflow-hidden">
-      <div className="flex flex-col gap-2.5 pb-3 border-b border-zinc-500/15">
+      <div className="flex flex-col gap-3 pb-3.5 border-b border-white/10">
        <div className="flex items-center justify-between gap-2 min-w-0">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 min-w-0">
-          <ListMusic className="w-4 h-4 text-[var(--ink-primary)]" />
-          <span className="text-sm font-semibold">Up Next</span>
+          <ListMusic className="w-[18px] h-[18px] text-[var(--ink-primary)] shrink-0" />
+          <span className="text-[15px] font-extrabold tracking-tight">Up Next</span>
           {flowActive && (
             <span
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold"
+              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold tracking-wide"
               style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
             >
               <Radio className="w-2.5 h-2.5" />
@@ -97,16 +97,16 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
           )}
           {smartShuffleEnabled && (
             <span
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold tracking-wide bg-emerald-500/20 text-emerald-300 border border-emerald-500/35"
             >
-              <Sparkles className="w-2.5 h-2.5" />
+              <Sparkles className="w-3 h-3" />
               {smartShuffleLoading ? 'MIXING...' : 'SMART SHUFFLE'}
             </span>
           )}
           {!flowActive && onToggleAutoplaySimilar && (
             <button
               onClick={onToggleAutoplaySimilar}
-              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border transition ${
+              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border transition ${
                 autoplaySimilar
                   ? isLight
                     ? 'bg-sky-500/15 text-sky-700 border-sky-500/35 hover:bg-sky-500/25'
@@ -137,8 +137,8 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
         )}
        </div>
         <div
-          className={`flex items-center justify-between gap-1 rounded-xl p-1 ${
-            isLight ? 'bg-black/[0.05]' : 'bg-white/[0.06]'
+          className={`flex items-center justify-between gap-1 rounded-2xl p-1 ${
+            isLight ? 'bg-black/[0.05]' : 'bg-white/[0.08] border border-white/[0.06]'
           }`}
         >
           {onDownloadUpcoming && (
@@ -242,34 +242,34 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
         )}
         {currentTrack && (
           <div>
-            <div className="text-[11px] uppercase tracking-wider opacity-60 font-semibold mb-1.5 px-1">
+            <div className="text-[11px] uppercase tracking-wider opacity-65 font-bold mb-2 px-1">
               Now Playing
             </div>
             <div
-              className={`flex items-center gap-3 p-2.5 rounded-2xl border ${
-                isLight ? 'bg-black/5 border-black/10' : 'bg-white/10 border-white/15'
+              className={`flex items-center gap-3 p-2.5 rounded-2xl border shadow-lg ${
+                isLight ? 'bg-black/5 border-black/10' : 'bg-white/[0.11] border-white/[0.16]'
               }`}
             >
               <img
                 src={currentTrack.coverUrl}
                 alt={currentTrack.title}
-                className="w-11 h-11 rounded-xl object-cover shrink-0"
+                className="w-12 h-12 rounded-xl object-cover shrink-0 shadow"
               />
               <div className="min-w-0 flex-1">
-                <div className="text-sm font-semibold truncate" style={{ color: 'var(--ink-primary)' }}>
+                <div className="text-[14px] font-bold truncate" style={{ color: 'var(--ink-primary)' }}>
                   {currentTrack.title}
                 </div>
-                <div className="text-xs opacity-70 truncate">{currentTrack.artist}</div>
+                <div className="text-[12px] opacity-75 truncate">{currentTrack.artist}</div>
               </div>
-              <span className="text-xs font-mono opacity-60">{formatTime(currentTrack.duration)}</span>
+              <span className="text-[13px] font-mono opacity-65 shrink-0 pr-1">{formatTime(currentTrack.duration)}</span>
             </div>
           </div>
         )}
 
         <div>
-          <div className="flex items-center justify-between text-[11px] uppercase tracking-wider opacity-60 font-semibold mb-1.5 px-1">
+          <div className="flex items-center justify-between text-[11px] uppercase tracking-wider opacity-65 font-bold mb-2 px-1">
             <span>Playing Next ({upcomingCount})</span>
-            <span className="normal-case font-normal">Drag or use arrows</span>
+            <span className="normal-case font-medium opacity-80">Drag or use arrows</span>
           </div>
 
           {upcomingCount === 0 ? (
@@ -301,7 +301,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
                       setDragIdx(null);
                       setDragOverIdx(null);
                     }}
-                    className={`group flex items-center gap-2 p-2 rounded-xl border transition min-w-0 ${
+                    className={`group flex items-center gap-2.5 p-2 rounded-2xl border transition min-w-0 ${
                       isDragOver
                         ? 'border-[var(--ink-primary)] bg-[var(--ink-primary)]/15'
                         : isLight
@@ -312,7 +312,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
                     <GripVertical className="hidden sm:block w-4 h-4 opacity-35 group-hover:opacity-80 cursor-grab shrink-0" />
                     <button
                       onClick={() => onPlayAtIndex(absIdx)}
-                      className="relative w-10 h-10 rounded-lg overflow-hidden shrink-0 group/cover"
+                      className="relative w-11 h-11 rounded-xl overflow-hidden shrink-0 group/cover shadow"
                     >
                       <img src={track.coverUrl} alt={track.title} className="w-full h-full object-cover" />
                       <div className="absolute inset-0 bg-black/50 opacity-0 group-hover/cover:opacity-100 flex items-center justify-center transition">
@@ -325,15 +325,15 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
                       title={track.smartSeedTitle ? `Picked because of "${track.smartSeedTitle}"` : undefined}
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-xs font-semibold truncate">{track.title}</span>
+                        <span className="text-[13.5px] font-bold truncate">{track.title}</span>
                         {track.isSmartPick && (
                           <Sparkles
-                            className="w-3 h-3 text-emerald-300 shrink-0"
+                            className="w-3.5 h-3.5 text-emerald-300 shrink-0"
                             aria-label="Smart pick"
                           />
                         )}
                       </div>
-                      <div className="text-[11px] opacity-65 truncate">
+                      <div className="text-[11.5px] opacity-65 truncate">
                         {track.artist}
                         {track.smartReason
                           ? ` • ${track.smartReason}`
@@ -346,7 +346,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
                       <button
                         onClick={() => onReorderQueue(absIdx, absIdx - 1)}
                         disabled={absIdx <= currentIndex + 1}
-                        className="p-1 rounded-md hover:bg-zinc-500/15 disabled:opacity-20"
+                        className="p-1.5 rounded-lg hover:bg-white/10 disabled:opacity-20 transition"
                         title="Move up"
                         aria-label="Move track up in queue"
                       >
@@ -355,7 +355,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
                       <button
                         onClick={() => onReorderQueue(absIdx, absIdx + 1)}
                         disabled={absIdx >= queueIds.length - 1}
-                        className="p-1 rounded-md hover:bg-zinc-500/15 disabled:opacity-20"
+                        className="p-1.5 rounded-lg hover:bg-white/10 disabled:opacity-20 transition"
                         title="Move down"
                         aria-label="Move track down in queue"
                       >
@@ -364,7 +364,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
                       {onBanTrack && (
                         <button
                           onClick={() => onBanTrack(track.id)}
-                          className="p-1 rounded-md hover:bg-red-500/20 hover:text-red-400 transition"
+                          className="p-1.5 rounded-lg hover:bg-rose-500/20 hover:text-rose-300 transition"
                           title="Don't play this song"
                           aria-label="Don't play this song"
                         >
@@ -373,7 +373,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
                       )}
                       <button
                         onClick={() => onRemoveAtIndex(absIdx)}
-                        className="p-1 rounded-md hover:bg-red-500/20 hover:text-red-400 transition"
+                        className="p-1.5 rounded-lg hover:bg-rose-500/20 hover:text-rose-300 transition"
                         title="Remove from queue"
                         aria-label="Remove track from queue"
                       >
