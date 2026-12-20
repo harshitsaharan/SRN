@@ -1756,3 +1756,16 @@ test('queue albums: one song per film or album while other albums exist', () => 
   const out = composeSmartQueue({ seedTrack: seed, previousTrack: seed, candidates: [...bang, ...rest], limit: 6 });
   assert.ok(out.filter((t) => t.album === 'Bang Bang!').length <= 1, out.map((t) => `${t.title}/${t.album}`).join(', '));
 });
+
+test('queue mood: a soft seed gets soft songs before loud party songs of the same score', () => {
+  const seed = track('seed-soft', 'Vishal Dadlani', { title: 'Jee Le Zaraa', genre: 'Bollywood', genres: ['Bollywood'], language: 'hindi', releaseYear: 2012, energy: 0.3 });
+  const wrap = (t: Track, c = 0.6) => ({ track: t, contentScore: c, behaviorScore: 0.5, explorationScore: 0.4 });
+  const loud = ['Mika Singh', 'Yo Yo Honey Singh', 'Badshah', 'Benny Dayal'].map((a, i) =>
+    wrap(track(`loud-${i}`, a, { title: `party ${i}`, album: `Party ${i}`, genre: 'Bollywood', genres: ['Bollywood'], language: 'hindi', releaseYear: 2012, energy: 0.62 }), 0.68)
+  );
+  const soft = ['Arijit Singh', 'Mohit Chauhan', 'Falak', 'Rabbi'].map((a, i) =>
+    wrap(track(`soft-${i}`, a, { title: `soft ${i}`, album: `Soft ${i}`, genre: 'Bollywood', genres: ['Bollywood'], language: 'hindi', releaseYear: 2012, energy: 0.4 }))
+  );
+  const out = composeSmartQueue({ seedTrack: seed, previousTrack: seed, candidates: [...loud, ...soft], limit: 5 });
+  assert.ok(out.slice(0, 4).every((t) => t.id.startsWith('soft-')), out.map((t) => t.id).join(', '));
+});

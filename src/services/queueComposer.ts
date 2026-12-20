@@ -421,7 +421,7 @@ export function hasEnergyMoodClash(seed: Track, candidate: Track): boolean {
     return true;
   }
   if (typeof seed.energy === 'number' && typeof candidate.energy === 'number') {
-    if (Math.abs(seed.energy - candidate.energy) > 0.55) return true;
+    if (Math.abs(seed.energy - candidate.energy) > 0.45) return true;
   }
   return false;
 }
@@ -471,6 +471,13 @@ function eraBonus(seed: Track, cand: Track): number {
   if (gap <= 7) return 0.03;
   if (gap <= 11) return -0.05;
   return -0.14;
+}
+
+/** A measured energy gap (soft ballad next to a party song) lowers a song's score, scaled by how big the gap is. */
+function energyGapPenalty(seed: Track, cand: Track): number {
+  if (typeof seed.energy !== 'number' || typeof cand.energy !== 'number') return 0;
+  const gap = Math.abs(seed.energy - cand.energy);
+  return gap > 0.15 ? -(gap - 0.15) * 0.9 : 0;
 }
 
 /** Famous songs come first: plays on the source (log scale) lift a song a little, never over a real mismatch. */
@@ -806,7 +813,8 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
       const sceneBonus =
         (seedSceneId && (sceneOfArtist(cand.track.artist, cand.track.title) === seedSceneId) ? 0.1 : 0) +
         eraBonus(seedTrack, cand.track) +
-        popularityBonus(cand.track);
+        popularityBonus(cand.track) +
+        energyGapPenalty(seedTrack, cand.track);
 
       if (stage === 1) {
         // Stage 1: Tightest match to seed vibe/subgenre/language (max 1-2 seed artist hits)
