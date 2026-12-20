@@ -1,11 +1,13 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   Download,
   GripVertical,
+  Menu,
   Infinity as InfinityIcon,
   ListMusic,
+  Search,
   Play,
   Radio,
   RefreshCw,
@@ -67,6 +69,9 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
   const [saveFormOpen, setSaveFormOpen] = useState(false);
   const [playlistName, setPlaylistName] = useState('My Queue');
+  const [filter, setFilter] = useState('');
+  const [touchDrag, setTouchDrag] = useState<{ from: number; dy: number; rowH: number } | null>(null);
+  const touchStartRef = useRef<{ y: number; from: number; rowH: number } | null>(null);
 
   const currentTrack = currentIndex >= 0 ? tracksById[queueIds[currentIndex]] : undefined;
   const upcomingItems = queueIds
@@ -79,13 +84,161 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
     .filter((entry): entry is { id: string; absIdx: number; track: Track } => Boolean(entry.track));
   const upcomingCount = upcomingItems.length;
 
+  const query = filter.trim().toLowerCase();
+  const visibleItems = query
+    ? upcomingItems.filter(({ track }) => `${track.title} ${track.artist}`.toLowerCase().includes(query))
+    : upcomingItems;
+  // Songs the app picked (not added by the person) sit under their own AutoPlay heading.
+  const autoplayStart = visibleItems.findIndex(({ track }) => track.isSmartPick || track.smartSeedTitle);
+  const muted = isLight ? 'text-zinc-500' : 'text-white/60';
+
+  const iconBtn = `flex h-9 w-9 items-center justify-center rounded-full transition disabled:opacity-30 ${
+    isLight ? 'hover:bg-black/10' : 'hover:bg-white/10'
+  } active:scale-90`;
+
+  const handleGripDown = (e: React.PointerEvent<HTMLButtonElement>, absIdx: number) => {
+    const row = (e.currentTarget.closest('[data-queue-row]') as HTMLElement | null) ?? e.currentTarget;
+    const rowH = row.getBoundingClientRect().height || 72;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    touchStartRef.current = { y: e.clientY, from: absIdx, rowH };
+    setTouchDrag({ from: absIdx, dy: 0, rowH });
+  };
+  const handleGripMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const st = touchStartRef.current;
+    if (!st) return;
+    setTouchDrag({ from: st.from, dy: e.clientY - st.y, rowH: st.rowH });
+  };
+  const handleGripUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const st = touchStartRef.current;
+    touchStartRef.current = null;
+    setTouchDrag(null);
+    if (!st) return;
+    const delta = Math.round((e.clientY - st.y) / st.rowH);
+    const target = Math.min(queueIds.length - 1, Math.max(currentIndex + 1, st.from + delta));
+    if (target !== st.from) onReorderQueue(st.from, target);
+  };
+
+  const renderRow = ({ id, absIdx, track }: { id: string; absIdx: number; track: Track }) => {
+    const isDragOver = dragOverIdx === absIdx && dragIdx !== absIdx;
+    const dragging = touchDrag?.from === absIdx;
+    return (
+      <div
+        key={`${id}-${absIdx}`}
+        data-queue-row
+        draggable
+        onDragStart={() => setDragIdx(absIdx)}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragOverIdx(absIdx);
+        }}
+        onDrop={() => {
+          if (dragIdx !== null && dragIdx !== absIdx) onReorderQueue(dragIdx, absIdx);
+          setDragIdx(null);
+          setDragOverIdx(null);
+        }}
+        onDragEnd={() => {
+          setDragIdx(null);
+          setDragOverIdx(null);
+        }}
+        style={
+          dragging
+            ? { transform: `translateY(${touchDrag!.dy}px)`, zIndex: 20, position: 'relative', boxShadow: '0 10px 30px rgba(0,0,0,0.45)' }
+            : undefined
+        }
+        className={`group flex items-center gap-3 py-2 min-w-0 rounded-xl ${
+          dragging ? (isLight ? 'bg-white/90' : 'bg-zinc-900/90') : ''
+        } ${isDragOver ? 'bg-[var(--ink-primary)]/15' : ''}`}
+      >
+        <button
+          aria-label="Drag to reorder"
+          onPointerDown={(e) => handleGripDown(e, absIdx)}
+          onPointerMove={handleGripMove}
+          onPointerUp={handleGripUp}
+          onPointerCancel={handleGripUp}
+          className={`shrink-0 touch-none cursor-grab px-1 ${muted}`}
+        >
+          <Menu className="w-5 h-5" />
+        </button>
+        <button
+          onClick={() => onPlayAtIndex(absIdx)}
+          className="relative w-[58px] h-[58px] rounded-lg overflow-hidden shrink-0 bg-white/10"
+        >
+          <img src={track.coverUrl} alt={track.title} className="w-full h-full object-cover" loading="lazy" />
+        </button>
+        <div
+          className="min-w-0 flex-1 cursor-pointer"
+          onClick={() => onPlayAtIndex(absIdx)}
+          title={track.smartSeedTitle ? `Picked because of "${track.smartSeedTitle}"` : undefined}
+        >
+          <div className="text-base font-semibold leading-tight truncate">{track.title}</div>
+          <div className={`text-sm truncate ${muted}`}>{track.artist}</div>
+        </div>
+        <div className="flex items-center shrink-0">
+          <div className="hidden sm:flex items-center gap-0.5">
+            <button
+              onClick={() => onReorderQueue(absIdx, absIdx - 1)}
+              disabled={absIdx <= currentIndex + 1}
+              className="p-1.5 rounded-md hover:bg-zinc-500/15 disabled:opacity-20"
+              title="Move up"
+              aria-label="Move track up in queue"
+            >
+              <ArrowUp className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => onReorderQueue(absIdx, absIdx + 1)}
+              disabled={absIdx >= queueIds.length - 1}
+              className="p-1.5 rounded-md hover:bg-zinc-500/15 disabled:opacity-20"
+              title="Move down"
+              aria-label="Move track down in queue"
+            >
+              <ArrowDown className="w-4 h-4" />
+            </button>
+            {onBanTrack && (
+              <button
+                onClick={() => onBanTrack(track.id)}
+                className="p-1.5 rounded-md hover:bg-red-500/20 hover:text-red-400 transition"
+                title="Don't play this song"
+                aria-label="Don't play this song"
+              >
+                <ThumbsDown className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+          <button
+            onClick={() => onRemoveAtIndex(absIdx)}
+            className={`p-2 rounded-full transition hover:text-red-400 ${muted}`}
+            title="Remove from queue"
+            aria-label="Remove track from queue"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="flex flex-col h-full w-full min-w-0 overflow-hidden">
-      <div className="flex flex-col gap-2.5 pb-3 border-b border-zinc-500/15">
-       <div className="flex items-center justify-between gap-2 min-w-0">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 min-w-0">
-          <ListMusic className="w-4 h-4 text-[var(--ink-primary)]" />
-          <span className="text-sm font-semibold">Up Next</span>
+      {currentTrack && (
+        <div className="flex items-center gap-3 pb-3 min-w-0">
+          <img src={currentTrack.coverUrl} alt="" className="w-14 h-14 rounded-xl object-cover shrink-0 bg-white/10" />
+          <div className="min-w-0 flex-1">
+            <div className="text-lg font-bold leading-tight truncate" style={{ color: 'var(--ink-primary)' }}>
+              {currentTrack.title}
+            </div>
+            <div className={`text-sm truncate ${muted}`}>{currentTrack.artist}</div>
+          </div>
+          {onClose && (
+            <button onClick={onClose} className={iconBtn} aria-label="Close queue">
+              <X className="w-5 h-5" />
+            </button>
+          )}
+        </div>
+      )}
+
+      <div className="flex items-center justify-between gap-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <h2 className="text-2xl font-black tracking-tight">Queue</h2>
           {flowActive && (
             <span
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold"
@@ -96,60 +249,22 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
             </span>
           )}
           {smartShuffleEnabled && (
-            <span
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-            >
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
               <Sparkles className="w-2.5 h-2.5" />
-              {smartShuffleLoading ? 'MIXING...' : 'SMART SHUFFLE'}
+              {smartShuffleLoading ? 'MIXING...' : 'SMART'}
             </span>
           )}
-          {!flowActive && onToggleAutoplaySimilar && (
-            <button
-              onClick={onToggleAutoplaySimilar}
-              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border transition ${
-                autoplaySimilar
-                  ? isLight
-                    ? 'bg-sky-500/15 text-sky-700 border-sky-500/35 hover:bg-sky-500/25'
-                    : 'bg-sky-500/20 text-sky-300 border-sky-500/35 hover:bg-sky-500/30'
-                  : isLight
-                  ? 'bg-black/5 text-zinc-600 border-black/15 hover:bg-black/10'
-                  : 'bg-white/5 text-white/50 border-white/15 hover:bg-white/10'
-              }`}
-              title={
-                autoplaySimilar
-                  ? 'Infinite Autoplay ON: auto-queues similar songs when queue ends'
-                  : 'Infinite Autoplay OFF: tap to enable automatic similar tracks'
-              }
-            >
-              <InfinityIcon className="w-3 h-3" />
-              {autoplaySimilar ? 'Autoplay' : 'Auto Off'}
-            </button>
-          )}
         </div>
-        {onClose && (
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg hover:bg-zinc-500/15 transition shrink-0"
-            aria-label="Close queue"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        )}
-       </div>
-        <div
-          className={`flex items-center justify-between gap-1 rounded-xl p-1 ${
-            isLight ? 'bg-black/[0.05]' : 'bg-white/[0.06]'
-          }`}
-        >
+        <div className="flex items-center shrink-0">
           {onDownloadUpcoming && (
             <button
               onClick={onDownloadUpcoming}
               disabled={upcomingCount === 0}
-              className="flex flex-1 items-center justify-center py-2 rounded-lg hover:bg-zinc-500/15 disabled:opacity-30 transition"
+              className={iconBtn}
               title={`Download ${upcomingCount} upcoming tracks`}
               aria-label={`Download ${upcomingCount} upcoming tracks`}
             >
-              <Download className="w-4 h-4" />
+              <Download className="w-[18px] h-[18px]" />
             </button>
           )}
           {onSaveQueue && (
@@ -159,46 +274,66 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
                 setSaveFormOpen((open) => !open);
               }}
               disabled={queueIds.length === 0}
-              className="flex flex-1 items-center justify-center py-2 rounded-lg hover:bg-zinc-500/15 disabled:opacity-30 transition"
+              className={iconBtn}
               title="Save current and upcoming tracks as a playlist"
               aria-label="Save queue as playlist"
             >
-              <Save className="w-4 h-4" />
+              <Save className="w-[18px] h-[18px]" />
             </button>
           )}
           {smartShuffleEnabled && onRefreshSmartShuffle && (
             <button
               onClick={onRefreshSmartShuffle}
               disabled={smartShuffleLoading}
-              className="flex flex-1 items-center justify-center py-2 rounded-lg hover:bg-zinc-500/15 disabled:opacity-30 transition"
+              className={iconBtn}
               title="Refresh Smart Shuffle picks for current song"
               aria-label="Refresh Smart Shuffle picks"
             >
-              <RefreshCw className={`w-4 h-4 ${smartShuffleLoading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-[18px] h-[18px] ${smartShuffleLoading ? 'animate-spin' : ''}`} />
             </button>
           )}
           <button
             onClick={onShuffleUpcoming}
             disabled={upcomingCount < 2}
-            className="flex flex-1 items-center justify-center py-2 rounded-lg hover:bg-zinc-500/15 disabled:opacity-30 transition"
+            className={iconBtn}
             title="Shuffle upcoming queue"
             aria-label="Shuffle upcoming queue"
           >
-            <Shuffle className="w-4 h-4" />
+            <Shuffle className="w-[18px] h-[18px]" />
           </button>
           <button
             onClick={onClearUpcoming}
             disabled={upcomingCount === 0}
-            className="flex flex-1 items-center justify-center py-2 rounded-lg hover:bg-zinc-500/15 disabled:opacity-30 transition"
+            className={iconBtn}
             title="Clear upcoming tracks"
             aria-label="Clear upcoming tracks"
           >
-            <Trash2 className="w-4 h-4" />
+            <Trash2 className="w-[18px] h-[18px]" />
           </button>
         </div>
       </div>
 
-      <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden py-3 space-y-4">
+      <label
+        className={`mt-3 flex items-center gap-2.5 rounded-2xl px-4 py-3 ${
+          isLight ? 'bg-black/[0.06]' : 'bg-white/[0.1]'
+        }`}
+      >
+        <Search className={`w-[18px] h-[18px] shrink-0 ${muted}`} />
+        <input
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          placeholder="Search songs"
+          aria-label="Search songs in queue"
+          className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-current placeholder:opacity-50"
+        />
+        {filter && (
+          <button onClick={() => setFilter('')} aria-label="Clear search" className={muted}>
+            <X className="w-4 h-4" />
+          </button>
+        )}
+      </label>
+
+      <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden pt-3 pb-2">
         {saveFormOpen && onSaveQueue && (
           <form
             onSubmit={(event) => {
@@ -208,7 +343,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
               onSaveQueue(cleanName);
               setSaveFormOpen(false);
             }}
-            className={`flex gap-2 rounded-xl border p-2 ${
+            className={`mb-3 flex gap-2 rounded-xl border p-2 ${
               isLight ? 'border-black/10 bg-black/[0.03]' : 'border-white/10 bg-white/[0.04]'
             }`}
           >
@@ -218,7 +353,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
               onChange={(event) => setPlaylistName(event.target.value)}
               maxLength={80}
               aria-label="New playlist name"
-              className={`min-w-0 flex-1 bg-transparent px-2 text-xs outline-none ${
+              className={`min-w-0 flex-1 bg-transparent px-2 text-sm outline-none ${
                 isLight ? 'placeholder:text-zinc-500' : 'placeholder:text-white/40'
               }`}
               placeholder="Playlist name"
@@ -240,152 +375,47 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
             </button>
           </form>
         )}
-        {currentTrack && (
+
+        {upcomingCount === 0 ? (
+          <div className={`text-sm py-10 text-center ${muted}`}>
+            Queue is empty. Add tracks from Library or start Flow.
+          </div>
+        ) : visibleItems.length === 0 ? (
+          <div className={`text-sm py-10 text-center ${muted}`}>No songs match "{filter}".</div>
+        ) : (
           <div>
-            <div className="text-[11px] uppercase tracking-wider opacity-60 font-semibold mb-1.5 px-1">
-              Now Playing
-            </div>
-            <div
-              className={`flex items-center gap-3 p-2.5 rounded-2xl border ${
-                isLight ? 'bg-black/5 border-black/10' : 'bg-white/10 border-white/15'
-              }`}
-            >
-              <img
-                src={currentTrack.coverUrl}
-                alt={currentTrack.title}
-                className="w-11 h-11 rounded-xl object-cover shrink-0"
-              />
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-semibold truncate" style={{ color: 'var(--ink-primary)' }}>
-                  {currentTrack.title}
+            {(autoplayStart === -1 ? visibleItems : visibleItems.slice(0, autoplayStart)).map(renderRow)}
+            {autoplayStart !== -1 && (
+              <>
+                <div className="flex items-center gap-3 py-3">
+                  <InfinityIcon className={`w-6 h-6 shrink-0 ${muted}`} />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-base font-bold leading-tight">AutoPlay</div>
+                    <div className={`text-sm ${muted}`}>Similar music, selected to play next</div>
+                  </div>
+                  {onToggleAutoplaySimilar && !flowActive && (
+                    <button
+                      onClick={onToggleAutoplaySimilar}
+                      role="switch"
+                      aria-checked={autoplaySimilar}
+                      aria-label="AutoPlay similar songs"
+                      className={`relative h-6 w-11 shrink-0 rounded-full transition ${
+                        autoplaySimilar ? 'bg-[var(--ink-primary)]' : isLight ? 'bg-black/20' : 'bg-white/25'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${
+                          autoplaySimilar ? 'left-[22px]' : 'left-0.5'
+                        }`}
+                      />
+                    </button>
+                  )}
                 </div>
-                <div className="text-xs opacity-70 truncate">{currentTrack.artist}</div>
-              </div>
-              <span className="text-xs font-mono opacity-60">{formatTime(currentTrack.duration)}</span>
-            </div>
+                {visibleItems.slice(autoplayStart).map(renderRow)}
+              </>
+            )}
           </div>
         )}
-
-        <div>
-          <div className="flex items-center justify-between text-[11px] uppercase tracking-wider opacity-60 font-semibold mb-1.5 px-1">
-            <span>Playing Next ({upcomingCount})</span>
-            <span className="normal-case font-normal">Drag or use arrows</span>
-          </div>
-
-          {upcomingCount === 0 ? (
-            <div className="text-xs opacity-60 py-8 text-center">
-              Queue is empty. Add tracks from Library or start Flow.
-            </div>
-          ) : (
-            <div className="space-y-1.5">
-              {upcomingItems.map(({ id, absIdx, track }) => {
-                const isDragOver = dragOverIdx === absIdx && dragIdx !== absIdx;
-
-                return (
-                  <div
-                    key={`${id}-${absIdx}`}
-                    draggable
-                    onDragStart={() => setDragIdx(absIdx)}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      setDragOverIdx(absIdx);
-                    }}
-                    onDrop={() => {
-                      if (dragIdx !== null && dragIdx !== absIdx) {
-                        onReorderQueue(dragIdx, absIdx);
-                      }
-                      setDragIdx(null);
-                      setDragOverIdx(null);
-                    }}
-                    onDragEnd={() => {
-                      setDragIdx(null);
-                      setDragOverIdx(null);
-                    }}
-                    className={`group flex items-center gap-2 p-2 rounded-xl border transition min-w-0 ${
-                      isDragOver
-                        ? 'border-[var(--ink-primary)] bg-[var(--ink-primary)]/15'
-                        : isLight
-                        ? 'border-transparent hover:bg-black/5'
-                        : 'border-transparent hover:bg-white/[0.07]'
-                    }`}
-                  >
-                    <GripVertical className="hidden sm:block w-4 h-4 opacity-35 group-hover:opacity-80 cursor-grab shrink-0" />
-                    <button
-                      onClick={() => onPlayAtIndex(absIdx)}
-                      className="relative w-10 h-10 rounded-lg overflow-hidden shrink-0 group/cover"
-                    >
-                      <img src={track.coverUrl} alt={track.title} className="w-full h-full object-cover" />
-                      <div className="absolute inset-0 bg-black/50 opacity-0 group-hover/cover:opacity-100 flex items-center justify-center transition">
-                        <Play className="w-4 h-4 text-white fill-white" />
-                      </div>
-                    </button>
-                    <div
-                      className="min-w-0 flex-1 cursor-pointer"
-                      onClick={() => onPlayAtIndex(absIdx)}
-                      title={track.smartSeedTitle ? `Picked because of "${track.smartSeedTitle}"` : undefined}
-                    >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-xs font-semibold truncate">{track.title}</span>
-                        {track.isSmartPick && (
-                          <Sparkles
-                            className="w-3 h-3 text-emerald-300 shrink-0"
-                            aria-label="Smart pick"
-                          />
-                        )}
-                      </div>
-                      <div className="text-[11px] opacity-65 truncate">
-                        {track.artist}
-                        {track.smartReason
-                          ? ` • ${track.smartReason}`
-                          : track.smartSeedTitle
-                            ? ` • Like "${track.smartSeedTitle}"`
-                            : ''}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      <button
-                        onClick={() => onReorderQueue(absIdx, absIdx - 1)}
-                        disabled={absIdx <= currentIndex + 1}
-                        className="p-1 rounded-md hover:bg-zinc-500/15 disabled:opacity-20"
-                        title="Move up"
-                        aria-label="Move track up in queue"
-                      >
-                        <ArrowUp className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        onClick={() => onReorderQueue(absIdx, absIdx + 1)}
-                        disabled={absIdx >= queueIds.length - 1}
-                        className="p-1 rounded-md hover:bg-zinc-500/15 disabled:opacity-20"
-                        title="Move down"
-                        aria-label="Move track down in queue"
-                      >
-                        <ArrowDown className="w-3.5 h-3.5" />
-                      </button>
-                      {onBanTrack && (
-                        <button
-                          onClick={() => onBanTrack(track.id)}
-                          className="p-1 rounded-md hover:bg-red-500/20 hover:text-red-400 transition"
-                          title="Don't play this song"
-                          aria-label="Don't play this song"
-                        >
-                          <ThumbsDown className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                      <button
-                        onClick={() => onRemoveAtIndex(absIdx)}
-                        className="p-1 rounded-md hover:bg-red-500/20 hover:text-red-400 transition"
-                        title="Remove from queue"
-                        aria-label="Remove track from queue"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
       </div>
     </div>
   );
