@@ -458,6 +458,28 @@ function hasSharedCredit(a: Track, b: Track): boolean {
   return false;
 }
 
+/** Songs from the seed's own years sit together: close years add to the score, far-away years take from it. */
+function eraBonus(seed: Track, cand: Track): number {
+  const a = seed.releaseYear;
+  const b = cand.releaseYear;
+  // The radio mix already follows the seed's era, so a radio pick with no year is not held back for it.
+  if (!b && cand.fromRadio) return 0.16;
+  if (!a || !b || a < 1900 || b < 1900) return 0;
+  const gap = Math.abs(a - b);
+  if (gap <= 2) return 0.16;
+  if (gap <= 4) return 0.1;
+  if (gap <= 7) return 0.03;
+  if (gap <= 11) return -0.05;
+  return -0.14;
+}
+
+/** Famous songs come first: plays on the source (log scale) lift a song a little, never over a real mismatch. */
+function popularityBonus(cand: Track): number {
+  const plays = cand.playCount ?? 0;
+  if (plays <= 0) return 0;
+  return Math.max(0, Math.min(1, (Math.log10(plays + 1) - 4.5) / 4)) * 0.12;
+}
+
 export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
   const {
     seedTrack: givenSeedTrack,
@@ -661,6 +683,14 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
       return isTrusted(c) || !y || y - seedYear <= maxGap;
     });
     if (sameEra.length >= keepAtLeast) genrePool = sameEra;
+  } else if (mode !== 'explore' && seedYear && seedYear > 2005) {
+    // Newer seeds: stay within roughly one musical era in both directions (a 2009 song does not get a 2024 one).
+    const maxGap = mode === 'strict' ? 8 : 11;
+    const sameEra = genrePool.filter((c) => {
+      const y = c.track.releaseYear;
+      return isTrusted(c) || !y || Math.abs(y - seedYear) <= maxGap;
+    });
+    if (sameEra.length >= keepAtLeast) genrePool = sameEra;
   }
   // 2b-2b. Scene gate: a seed with a known scene (modern rap, classic rap, Punjabi, Bollywood, pop, R&B, EDM, rock, K-pop, Latin)
   // keeps out artists of clearly incompatible scenes when enough other songs remain; artists that bridge both worlds are never removed.
@@ -765,7 +795,10 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
                 : -0.06
               : 0;
       const repeat = -(cand.repeatPenalty ?? 0);
-      const sceneBonus = seedSceneId && (sceneOfArtist(cand.track.artist, cand.track.title) === seedSceneId) ? 0.1 : 0;
+      const sceneBonus =
+        (seedSceneId && (sceneOfArtist(cand.track.artist, cand.track.title) === seedSceneId) ? 0.1 : 0) +
+        eraBonus(seedTrack, cand.track) +
+        popularityBonus(cand.track);
 
       if (stage === 1) {
         // Stage 1: Tightest match to seed vibe/subgenre/language (max 1-2 seed artist hits)
@@ -820,6 +853,11 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
         if (pass < 3) {
           if (prevArtist && cand.artist === prevArtist) return false;
           if (prevChannel && cand.channel === prevChannel) return false;
+        }
+        // Same artist again only after at least two other songs (checked while enough other artists exist).
+        if (pass < 2 && uniqueArtistsCount >= 4) {
+          const recent = selected.slice(-2).map((e) => e.artist);
+          if (recent.includes(cand.artist)) return false;
         }
         if (pass === 0 && prevTrack && hasSharedCredit(prevTrack, cand.track)) {
           return false;
