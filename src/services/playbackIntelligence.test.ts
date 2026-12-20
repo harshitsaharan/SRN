@@ -1743,3 +1743,16 @@ test('queue spacing: the same artist is not repeated within three songs when oth
   const idx = out.map((t, i) => (t.artist === 'Travis Scott' ? i : -1)).filter((i) => i >= 0);
   assert.ok(idx.length < 2 || idx[1] - idx[0] >= 3, out.map((t) => t.artist).join(', '));
 });
+
+test('queue albums: one song per film or album while other albums exist', () => {
+  const seed = track('seed-f', 'Vishal Dadlani', { title: 'Jee Le Zaraa', album: 'Talaash', genre: 'Bollywood', genres: ['Bollywood'], language: 'hindi', releaseYear: 2012 });
+  const wrap = (t: Track, c: number) => ({ track: t, contentScore: c, behaviorScore: 0.5, explorationScore: 0.4 });
+  const bang = ['Tu Meri', 'Bang Bang'].map((n, i) =>
+    wrap(track(`bb-${i}`, i ? 'Benny Dayal' : 'Vishal Dadlani', { title: n, album: 'Bang Bang!', genre: 'Bollywood', genres: ['Bollywood'], language: 'hindi', releaseYear: 2014 }), 0.9)
+  );
+  const rest = ['Arijit Singh', 'Mohit Chauhan', 'Falak', 'Rabbi', 'Pritam', 'KK'].map((a, i) =>
+    wrap(track(`r-${i}`, a, { title: `Song ${i}`, album: `Film ${i}`, genre: 'Bollywood', genres: ['Bollywood'], language: 'hindi', releaseYear: 2012 + (i % 3) }), 0.6)
+  );
+  const out = composeSmartQueue({ seedTrack: seed, previousTrack: seed, candidates: [...bang, ...rest], limit: 6 });
+  assert.ok(out.filter((t) => t.album === 'Bang Bang!').length <= 1, out.map((t) => `${t.title}/${t.album}`).join(', '));
+});

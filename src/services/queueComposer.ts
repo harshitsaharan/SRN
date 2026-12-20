@@ -763,6 +763,14 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
   const remainingAfterStage1 = Math.max(0, targetLength - stage1Count);
   const stage2Count = remainingAfterStage1 > 1 ? Math.ceil(remainingAfterStage1 * 0.55) : remainingAfterStage1;
 
+  const albumKeyOf = (t: Track): string => {
+    const raw = (t.album || '').toLowerCase().replace(/\(.*?\)|\[.*?\]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+    if (raw.length < 3 || ['single', 'worldwide', 'unknown', 'ep'].includes(raw)) return '';
+    return raw;
+  };
+  const seedAlbumKey = albumKeyOf(seedTrack);
+  const uniqueAlbumCount = new Set(pool.map((c) => albumKeyOf(c.track)).filter(Boolean)).size;
+  const albumCounts = new Map<string, number>();
   const selected: EnrichedCandidate[] = [];
   const selectedIds = new Set<string>();
   const artistCounts = new Map<string, number>();
@@ -854,6 +862,11 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
           if (prevArtist && cand.artist === prevArtist) return false;
           if (prevChannel && cand.channel === prevChannel) return false;
         }
+        // One song per film or album while enough other albums are available.
+        if (pass < 2 && uniqueAlbumCount >= 4) {
+          const key = albumKeyOf(cand.track);
+          if (key && key !== seedAlbumKey && (albumCounts.get(key) ?? 0) >= 1) return false;
+        }
         // Same artist again only after at least two other songs (checked while enough other artists exist).
         if (pass < 2 && uniqueArtistsCount >= 4) {
           const recent = selected.slice(-2).map((e) => e.artist);
@@ -899,6 +912,8 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
     selectedIds.add(picked.track.id);
     artistCounts.set(picked.artist, (artistCounts.get(picked.artist) ?? 0) + 1);
     channelCounts.set(picked.channel, (channelCounts.get(picked.channel) ?? 0) + 1);
+    const pickedAlbum = albumKeyOf(picked.track);
+    if (pickedAlbum) albumCounts.set(pickedAlbum, (albumCounts.get(pickedAlbum) ?? 0) + 1);
     if (picked.isSeedArtist) seedArtistPicked += 1;
   }
 

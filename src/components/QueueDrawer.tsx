@@ -92,7 +92,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
   const autoplayStart = visibleItems.findIndex(({ track }) => track.isSmartPick || track.smartSeedTitle);
   const muted = isLight ? 'text-zinc-500' : 'text-white/60';
 
-  const iconBtn = `flex h-9 w-9 items-center justify-center rounded-full transition disabled:opacity-30 ${
+  const iconBtn = `flex h-10 flex-1 items-center justify-center rounded-xl transition disabled:opacity-30 ${
     isLight ? 'hover:bg-black/10' : 'hover:bg-white/10'
   } active:scale-90`;
 
@@ -161,7 +161,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
         </button>
         <button
           onClick={() => onPlayAtIndex(absIdx)}
-          className="relative w-[58px] h-[58px] rounded-lg overflow-hidden shrink-0 bg-white/10"
+          className="relative w-14 h-14 rounded-lg overflow-hidden shrink-0 bg-white/10"
         >
           <img src={track.coverUrl} alt={track.title} className="w-full h-full object-cover" loading="lazy" />
         </button>
@@ -170,8 +170,8 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
           onClick={() => onPlayAtIndex(absIdx)}
           title={track.smartSeedTitle ? `Picked because of "${track.smartSeedTitle}"` : undefined}
         >
-          <div className="text-base font-semibold leading-tight truncate">{track.title}</div>
-          <div className={`text-sm truncate ${muted}`}>{track.artist}</div>
+          <div className="text-[15px] font-semibold leading-tight line-clamp-2 break-words">{track.title}</div>
+          <div className={`text-[13px] truncate ${muted}`}>{track.artist}</div>
         </div>
         <div className="flex items-center shrink-0">
           {onBanTrack && (
@@ -236,10 +236,9 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
         </div>
       )}
 
-      <div className="flex items-center justify-between gap-2 min-w-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <h2 className="text-2xl font-black tracking-tight">Queue</h2>
-          {flowActive && (
+      <div className="flex items-center gap-2 min-w-0">
+        <h2 className="text-2xl font-black tracking-tight">Queue</h2>
+        {flowActive && (
             <span
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold"
               style={{ background: 'var(--ink-primary)', color: 'var(--ink-on-primary)' }}
@@ -254,8 +253,8 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
               {smartShuffleLoading ? 'MIXING...' : 'SMART'}
             </span>
           )}
-        </div>
-        <div className="flex items-center shrink-0">
+      </div>
+        <div className={`mt-2 flex items-center justify-between rounded-2xl px-1 py-0.5 ${isLight ? 'bg-black/[0.05]' : 'bg-white/[0.07]'}`}>
           {onDownloadUpcoming && (
             <button
               onClick={onDownloadUpcoming}
@@ -311,8 +310,6 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
             <Trash2 className="w-[18px] h-[18px]" />
           </button>
         </div>
-      </div>
-
       <label
         className={`mt-3 flex items-center gap-2.5 rounded-2xl px-4 py-3 ${
           isLight ? 'bg-black/[0.06]' : 'bg-white/[0.1]'
@@ -391,7 +388,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
                   <InfinityIcon className={`w-6 h-6 shrink-0 ${muted}`} />
                   <div className="min-w-0 flex-1">
                     <div className="text-base font-bold leading-tight">AutoPlay</div>
-                    <div className={`text-sm ${muted}`}>Similar music, selected to play next</div>
+                    <div className={`text-[13px] leading-snug ${muted}`}>Similar music, selected to play next</div>
                   </div>
                   {onToggleAutoplaySimilar && !flowActive && (
                     <button
