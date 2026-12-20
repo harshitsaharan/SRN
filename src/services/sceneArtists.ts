@@ -6,6 +6,7 @@
 export type Scene =
   | 'modern-rap'
   | 'classic-rap'
+  | 'throwback-pop-rap'
   | 'punjabi'
   | 'desi-rap'
   | 'bollywood'
@@ -26,13 +27,26 @@ const SCENES: Record<Scene, string[]> = {
     'lil mosey', 'jack harlow', 'chief keef', 'lil skies', 'bryson tiller', 'post malone',
     'kodak black', 'nav', 'quavo', 'takeoff', 'sheck wes', 'bnyx', 'tyler the creator', 'kid cudi',
     'yeat', 'ken carson', 'destroy lonely', 'central cee', 'rod wave', 'nba youngboy', 'moneybagg yo',
-    'a ap rocky', 'asap rocky', 'tyga',
+    'a ap rocky', 'asap rocky', 'asap ferg', 'a sap ferg', 'a s a p ferg', 'asap mob', 'tyga',
+    'fetty wap', 'rich gang', 'rich homie quan', 'ace hood', 'lil tjay', 'pnb rock',
+    'rich brian', 'rich chigga', 'keith ape', 'jasiah', 'sauce walka', 'comethazine',
+    'lil darkie', 'scarlxrd', 'zillakami', 'city morgue', 'rae sremmurd', 'swae lee',
+    'french montana', 'meek mill', 'big sean', 'schoolboy q', 'ty dolla sign', 'desiigner',
+    'yg', 'tory lanez', 'gucci mane', '2 chainz', 'rick ross', 'juicy j', 'waka flocka flame',
   ],
   'classic-rap': [
     'eminem', 'n w a', 'nwa', 'dr dre', '50 cent', '2pac', 'tupac', 'the notorious b i g',
-    'notorious big', 'nas', 'ice cube', 'ludacris', 'nelly', 'dmx', 'busta rhymes', 'wu tang clan',
-    'run dmc', 'lil jon', 'bone thugs n harmony', 'method man', 'eazy e', 't pain', 'akon',
-    'flo rida', 'nf',
+    'notorious big', 'nas', 'ice cube', 'ludacris', 'dmx', 'busta rhymes', 'wu tang clan',
+    'run dmc', 'lil jon', 'bone thugs n harmony', 'method man', 'eazy e', 'nf',
+    'mobb deep', 'outkast', 'xzibit', 'missy elliott',
+  ],
+  'throwback-pop-rap': [
+    'iyaz', 'sean kingston', 'jay sean', 'akon', 't pain', 'nelly', 'flo rida',
+    'soulja boy', 'soulja boy tell em', 'pitbull', 'taio cruz', 'jason derulo',
+    'wiz khalifa', 'b o b', 'timbaland', 'keri hilson', 'mike posner', 'lmfao',
+    'far east movement', 'kevin rudolf', 'travie mccoy', 'gym class heroes',
+    'edward maya', 'fergie', 'black eyed peas', 'dev', 'kardinal offishall',
+    'tinchy stryder', 'young money', 'birdman',
   ],
   punjabi: [
     'sidhu moose wala', 'karan aujla', 'diljit dosanjh', 'ap dhillon', 'prem dhillon', 'shubh',
@@ -53,6 +67,12 @@ const SCENES: Record<Scene, string[]> = {
     'kumar sanu', 'udit narayan', 'alka yagnik', 'lata mangeshkar', 'kishore kumar', 'mohammed rafi',
     'asees kaur', 'payal dev', 'stebin ben', 'sachet tandon', 'parampara tandon', 'dhvani bhanushali',
     'shaan', 'mika singh', 'sukhwinder singh', 'amit trivedi', 'vishal shekhar', 'shankar ehsaan loy',
+    'vishal dadlani', 'shekhar ravjiani', 'mustafa zahid', 'falak shabbir', 'shrey singhal',
+    'rabbi', 'rabbi shergill', 'benny dayal', 'aditya narayan', 'shafqat amanat ali',
+    'javed ali', 'mithoon', 'roop kumar rathod', 'gajendra verma', 'sachin jigar',
+    'kailash kher', 'papon', 'salim merchant', 'salim sulaiman', 'himesh reshammiya',
+    'pritam chakraborty', 'james', 'sajid wajid', 'sohail sen', 'jeet gannguli',
+    'neeraj shridhar', 'rekha bhardwaj', 'tochi raina', 'ash king', 'nikhil d souza',
   ],
   'global-pop': [
     'taylor swift', 'ed sheeran', 'dua lipa', 'ariana grande', 'billie eilish', 'justin bieber',
@@ -87,7 +107,7 @@ const SCENES: Record<Scene, string[]> = {
   ],
   kpop: [
     'bts', 'blackpink', 'twice', 'stray kids', 'newjeans', 'seventeen', 'exo', 'aespa', 'itzy',
-    'red velvet', 'txt', 'enhypen', 'ive', 'le sserafim', 'jungkook', 'jimin', 'v', 'jennie', 'rose',
+    'red velvet', 'txt', 'enhypen', 'ive', 'le sserafim', 'jungkook', 'jung kook', 'jimin', 'v', 'jennie', 'rose',
     'lisa', 'jisoo', 'psy', 'g dragon', 'ateez', 'nct 127', 'nct dream',
   ],
   latin: [
@@ -101,11 +121,12 @@ const SCENES: Record<Scene, string[]> = {
 const COMPATIBLE: Record<Scene, Scene[]> = {
   'modern-rap': ['modern-rap'],
   'classic-rap': ['classic-rap'],
+  'throwback-pop-rap': ['throwback-pop-rap', 'rnb', 'global-pop'],
   punjabi: ['punjabi', 'desi-rap'],
   'desi-rap': ['desi-rap', 'punjabi'],
   bollywood: ['bollywood'],
-  'global-pop': ['global-pop', 'edm', 'rnb'],
-  rnb: ['rnb', 'global-pop'],
+  'global-pop': ['global-pop', 'edm', 'rnb', 'throwback-pop-rap'],
+  rnb: ['rnb', 'global-pop', 'throwback-pop-rap'],
   edm: ['edm', 'global-pop'],
   rock: ['rock'],
   kpop: ['kpop'],
@@ -207,6 +228,14 @@ export function seedScene(artist: string, title?: string): Scene | '' {
   const seed =
     (first ? SEED_ONLY[first] ?? SEED_ONLY[strippedFirst] : undefined) || lookupArtistScene(firstRaw);
   if (seed) return seed;
+  if (!(first && (bridgeSet.has(first) || bridgeSet.has(strippedFirst)))) {
+    for (const credit of creditsOf(artist).slice(1)) {
+      const sCredit = stripChannelSuffix(credit);
+      const secondary =
+        SEED_ONLY[credit] ?? SEED_ONLY[sCredit] ?? lookupArtistScene(credit);
+      if (secondary) return secondary;
+    }
+  }
   const performer = titlePerformerHint(title);
   if (performer) {
     const pFirst = norm(performer.split(/,|&|\bfeat\.?\b|\bft\.?\b|\bx\b|\band\b|\bwith\b/i)[0] ?? '');

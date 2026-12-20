@@ -38,7 +38,9 @@ const KNOWN_RAP_ARTIST_RX = new RegExp(
       'metro boomin', 'playboi carti', 'eazy-e', '2pac', 'tupac', 'dr\\.? dre', 'snoop dogg',
       'ice cube', '50 cent', 'nelly', 'eminem', 'jay-z', 'notorious b\\.?i\\.?g', 'biggie', 'kendrick lamar',
       'j\\. ?cole', 'lil wayne', 'young thug', 'gunna', 'lil baby', 'polo g', 'nle choppa', 'pop smoke',
-      'roddy ricch', 'migos', 'offset', 'quavo', 'takeoff', 'a\\$ap', 'tyler, the creator', 'mac miller',
+      'roddy ricch', 'migos', 'offset', 'quavo', 'takeoff', 'a\\$ap', 'asap ferg', 'fetty wap', 'rich gang',
+      'rich homie quan', 'ace hood', 'lil tjay', 'pnb rock', 'rich brian', 'keith ape', 'jasiah',
+      'sauce walka', 'comethazine', 'rae sremmurd', 'swae lee', '6ix9ine', 'tyler, the creator', 'mac miller',
       'nba youngboy', 'lil durk', 'king von', 'lil tecca', 'iann dior', 'lil yachty', 'lil skies',
       'the kid laroi', '24kgoldn', 'post malone', 'yeat', 'ken carson', 'destroy lonely', 'central cee',
       'rod wave', 'ghostemane', 'night lovell', 'jack harlow', 'kid cudi', 'lil mosey', 'sheck wes', 'bryson tiller',
@@ -60,6 +62,10 @@ const KNOWN_OTHER_ARTISTS: Array<[GenreFamily, RegExp]> = [
   ['rock', /\b(?:m[aå]neskin|tame impala|nirvana|coldplay|radiohead|arctic monkeys|the strokes|foo fighters|green day|red hot chili peppers|u2|queen|the beatles|led zeppelin|pink floyd|ac\/dc|guns n' roses|linkin park|fall out boy|paramore|my chemical romance|blink-182|twenty one pilots|the killers|muse|firehouse)\b/i],
   ['metal', /\b(?:metallica|slipknot|iron maiden|megadeth|slayer|pantera|black sabbath|judas priest|system of a down|korn|disturbed|avenged sevenfold|bring me the horizon)\b/i],
 ];
+
+/** Throwback 2000s-2012 melodic Pop/R&B/Hip-Hop crossover artists (Iyaz, Akon, Sean Kingston, Jay Sean, etc.) */
+const THROWBACK_POP_RAP_RX =
+  /\b(?:iyaz|sean kingston|jay sean|akon|t-?pain|flo rida|taio cruz|pitbull|soulja boy|jason derulo|timbaland|keri hilson|b\.?o\.?b|mike posner|far east movement|lmfao|kevin rudolf|travie mccoy)\b/i;
 
 const FAMILY_RULES: Array<[GenreFamily, RegExp]> = [
   ['hiphop', /hip[\s-]?hop|\brap\b|\btrap\b|\bdrill\b|grime|gangsta|boom[\s-]?bap/],
@@ -157,6 +163,13 @@ export function inferGenreFamilies(
         }
       }
     }
+  }
+  if (
+    THROWBACK_POP_RAP_RX.test(leadArtist || artist) &&
+    (found.length === 0 || found.every((f) => f === 'pop' || f === 'alt'))
+  ) {
+    if (!found.includes('pop')) found.push('pop');
+    if (!found.includes('rnb')) found.push('rnb');
   }
   return found;
 }

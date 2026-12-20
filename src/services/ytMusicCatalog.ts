@@ -2670,6 +2670,7 @@ export async function fetchSmartShuffleRecommendations(
   const skipRegionalSaavnForSeed = new Set([
     'modern-rap',
     'classic-rap',
+    'throwback-pop-rap',
     'global-pop',
     'rnb',
     'edm',
@@ -2818,10 +2819,12 @@ export async function fetchSmartShuffleRecommendations(
     sceneQueries.push(`${coArtist} ${effectiveLanguage}`.trim());
   }
 
-  // Non-rap Indian scenes (Punjabi, Bollywood...) go through JioSaavn: add one real scene peer as a keyword search.
+  // Non-rap Indian scenes (Punjabi, Bollywood...) go through JioSaavn: add real scene peers as keyword searches.
   if (!skipRegionalSaavnForSeed && (!seedFamily || (effectiveLanguage && effectiveLanguage !== 'english'))) {
-    const peer = scenePeers(seedTrack.artist, seedTrack.id || seedTrack.title, 1)[0];
-    if (peer) sceneQueries.splice(Math.min(2, sceneQueries.length), 0, `${peer} ${effectiveLanguage}`.trim());
+    const peers = scenePeers(seedTrack.artist, seedTrack.id || seedTrack.title, 3);
+    for (let i = 0; i < peers.length; i++) {
+      sceneQueries.splice(Math.min(2 + i, sceneQueries.length), 0, `${peers[i]} ${effectiveLanguage}`.trim());
+    }
   }
 
   const [playlistBatches, queryBatches] = await Promise.all([
@@ -2836,7 +2839,7 @@ export async function fetchSmartShuffleRecommendations(
     skipRegionalSaavnForSeed || (seedFamily && (!effectiveLanguage || effectiveLanguage === 'english'))
       ? Promise.resolve([] as Track[][])
       : Promise.all(
-          sceneQueries.slice(0, 3).map((q) =>
+          sceneQueries.slice(0, 5).map((q) =>
             fetchSaavnSongsPage(q, 1, 14, signal).then((r) => r.tracks)
           )
         ),
@@ -2852,6 +2855,8 @@ export async function fetchSmartShuffleRecommendations(
     ...(queryBatches[1] ?? []),
     ...(artistCtx?.topSongs.slice(0, 8) ?? []),
     ...(queryBatches[2] ?? []),
+    ...(queryBatches[3] ?? []),
+    ...(queryBatches[4] ?? []),
   ].filter(
     (t) =>
       !isLowQualityVariant(t, seedTrack) &&
@@ -2899,7 +2904,7 @@ export async function fetchSmartShuffleRecommendations(
     // An unknown (niche) artist still gets peers from the scene of its genre family.
     const familyScene =
       seedFamily === 'hiphop' ? 'modern-rap' : seedFamily === 'electronic' ? 'edm' : seedFamily === 'rnb' ? 'rnb' : undefined;
-    const scenePeerNames = scenePeers(seedTrack.artist, seedTrack.id || seedTrack.title, 3, familyScene);
+    const scenePeerNames = scenePeers(seedTrack.artist, seedTrack.id || seedTrack.title, 5, familyScene);
     // Genre peers are searched by the song's real genre, so a rap song never gets "english hits".
     const inferredGlobalGenre =
       familySearchTerm(seedFamily) ||
@@ -2910,8 +2915,21 @@ export async function fetchSmartShuffleRecommendations(
     const genreMood = effectiveMoods.find(
       (m) => m !== 'hip hop' && !inferredGlobalGenre.toLowerCase().includes(m)
     );
+    const seedYear = seedTrack.releaseYear;
+    const eraGenreQuery =
+      seedYear && seedYear >= 1985 && seedYear <= 2018 && inferredGlobalGenre
+        ? `${seedYear} ${inferredGlobalGenre}`.trim()
+        : '';
     const genreAppleQueries = inferredGlobalGenre
-      ? [...new Set([`${inferredGlobalGenre} ${genreMood ?? 'hits'}`.trim(), `${inferredGlobalGenre} hits`])]
+      ? [
+          ...new Set(
+            [
+              eraGenreQuery,
+              scenePeerNames.length < 4 ? `${inferredGlobalGenre} ${genreMood ?? 'hits'}`.trim() : '',
+              discoveredPeers.size < 2 && scenePeerNames.length < 3 ? `${inferredGlobalGenre} hits` : '',
+            ].filter(Boolean)
+          ),
+        ]
       : [];
 
     const peerFetchTasks: Promise<Track[]>[] = [...discoveredPeers]
@@ -2926,10 +2944,10 @@ export async function fetchSmartShuffleRecommendations(
             splitArtistCredits(t.artist).some((c) => normalizeTitleKey(c) === normalizeTitleKey(resolvedArtist))
         );
       })
-      .concat(scenePeerNames.map((peer) => searchAppleOfficialSongs(peer, 8, signal)));
+      .concat(scenePeerNames.map((peer) => searchAppleOfficialSongs(peer, 6, signal)));
     for (const genreAppleQuery of genreAppleQueries) {
       if (genreAppleQuery.toLowerCase() === artistRadioQuery.toLowerCase()) continue;
-      peerFetchTasks.push(searchAppleOfficialSongs(genreAppleQuery, 12, signal));
+      peerFetchTasks.push(searchAppleOfficialSongs(genreAppleQuery, 8, signal));
     }
 
     const extraGlobalBatches =

@@ -1769,3 +1769,48 @@ test('queue mood: a soft seed gets soft songs before loud party songs of the sam
   const out = composeSmartQueue({ seedTrack: seed, previousTrack: seed, candidates: [...loud, ...soft], limit: 5 });
   assert.ok(out.slice(0, 4).every((t) => t.id.startsWith('soft-')), out.map((t) => t.id).join(', '));
 });
+
+test('throwback pop-rap queue: Replay (Iyaz, 2009) keeps Akon/Sean Kingston/Jay Sean/Nelly/Soulja Boy crossover hits and drops modern pop/trap', () => {
+  const seed = track('seed-replay', 'Iyaz', { title: 'Replay', genre: 'Pop', genres: ['Pop'], language: 'english', releaseYear: 2009 });
+  const peers = [
+    track('akon', 'Akon', { title: 'Right Now (Na Na Na)', genre: 'R&B/Soul', genres: ['R&B/Soul'], releaseYear: 2008, playCount: 500_000_000 }),
+    track('sean', 'Sean Kingston', { title: 'Eenie Meenie', genre: 'Pop', genres: ['Pop'], releaseYear: 2010, playCount: 600_000_000 }),
+    track('jay', 'Jay Sean', { title: 'Down', genre: 'Pop', genres: ['Pop'], releaseYear: 2009, playCount: 550_000_000 }),
+    track('nelly', 'Nelly', { title: 'Just A Dream', genre: 'Hip-Hop/Rap', genres: ['Hip-Hop/Rap'], releaseYear: 2010, playCount: 450_000_000 }),
+    track('soulja', 'Soulja Boy', { title: 'Kiss Me Thru The Phone', genre: 'Hip-Hop/Rap', genres: ['Hip-Hop/Rap'], releaseYear: 2008, playCount: 400_000_000 }),
+    track('wiz', 'Wiz Khalifa', { title: 'Roll Up', genre: 'Hip-Hop/Rap', genres: ['Hip-Hop/Rap'], releaseYear: 2011, playCount: 350_000_000 }),
+    track('pitbull', 'Pitbull', { title: 'International Love', genre: 'Pop', genres: ['Pop'], releaseYear: 2011, playCount: 500_000_000 }),
+  ];
+  const offEraOrOffScene = [
+    track('modern-pop', 'Dua Lipa', { title: 'Houdini', genre: 'Pop', genres: ['Pop'], releaseYear: 2024, playCount: 900_000_000 }),
+    track('trap-off', 'Playboi Carti', { title: 'Magnolia', genre: 'Hip-Hop/Rap', genres: ['Hip-Hop/Rap'], releaseYear: 2017, playCount: 900_000_000 }),
+  ];
+  const out = recommendCandidates(seed, [...offEraOrOffScene, ...peers], [], [], 8, 5000, [], [], seed);
+  assert.ok(out.some((t) => t.id === 'nelly'), '2010 hip-hop crossover Nelly stays in Replay queue');
+  assert.ok(out.some((t) => t.id === 'soulja'), 'Soulja Boy stays in Replay queue');
+  assert.ok(!out.some((t) => t.id === 'modern-pop' || t.id === 'trap-off'), out.map((t) => t.artist).join(', '));
+});
+
+test('multi-credit and bollywood scene resolution: Jee Le Zaraa, Plain Jane, and Gospel resolve scenes accurately', async () => {
+  const { seedScene } = await import('./sceneArtists.ts');
+  assert.equal(seedScene('Vishal Dadlani', 'Jee Le Zaraa'), 'bollywood');
+  assert.equal(seedScene('Pranay M. Rijia, Mustafa Zahid', 'Teri Yaadon Se'), 'bollywood');
+  assert.equal(seedScene('A$AP Ferg', 'Plain Jane'), 'modern-rap');
+  assert.equal(seedScene('Rich Brian, Keith Ape, XXXTENTACION', 'Gospel'), 'modern-rap');
+  assert.equal(seedScene('Iyaz', 'Replay'), 'throwback-pop-rap');
+
+  const jeeLeZaraa = track('seed-jlz', 'Vishal Dadlani', { title: 'Jee Le Zaraa', album: 'Talaash', genre: 'Bollywood', genres: ['Bollywood'], language: 'hindi', releaseYear: 2012, energy: 0.35 });
+  const bolly = [
+    track('b-1', 'Arijit Singh', { title: 'Milne Hai Mujhse Aayi', album: 'Aashiqui 2', genre: 'Bollywood', genres: ['Bollywood'], language: 'hindi', releaseYear: 2013, energy: 0.38 }),
+    track('b-2', 'Mohit Chauhan, Shekhar Ravjiani', { title: 'Tujhe Bhula Diya', album: 'Anjaana Anjaani', genre: 'Bollywood', genres: ['Bollywood'], language: 'hindi', releaseYear: 2010, energy: 0.36 }),
+    track('b-3', 'Pranay M. Rijia, Mustafa Zahid', { title: 'Teri Yaadon Se', album: 'Blood Money', genre: 'Bollywood', genres: ['Bollywood'], language: 'hindi', releaseYear: 2012, energy: 0.37 }),
+    track('b-4', 'Falak Shabbir', { title: 'Ijazat', album: 'Ijazat', genre: 'Bollywood', genres: ['Bollywood'], language: 'hindi', releaseYear: 2012, energy: 0.36 }),
+    track('b-5', 'Rabbi', { title: 'Challa', album: 'Jab Tak Hai Jaan', genre: 'Bollywood', genres: ['Bollywood'], language: 'hindi', releaseYear: 2012, energy: 0.42 }),
+  ];
+  const offScene = [
+    track('punj', 'Sidhu Moose Wala', { title: '295', genre: 'Punjabi', genres: ['Punjabi'], language: 'punjabi', releaseYear: 2021 }),
+    track('trap', 'A$AP Ferg', { title: 'Plain Jane', genre: 'Hip-Hop/Rap', genres: ['Hip-Hop/Rap'], language: 'english', releaseYear: 2017 }),
+  ];
+  const out = recommendCandidates(jeeLeZaraa, [...offScene, ...bolly], [], [], 6, 5000, [], [], jeeLeZaraa);
+  assert.ok(out.every((t) => t.id.startsWith('b-')), out.map((t) => `${t.artist}:${t.title}`).join(', '));
+});

@@ -464,6 +464,7 @@ function eraBonus(seed: Track, cand: Track): number {
   const b = cand.releaseYear;
   // The radio mix already follows the seed's era, so a radio pick with no year is not held back for it.
   if (!b && cand.fromRadio) return 0.16;
+  if (a && a >= 1900 && !b) return -0.04;
   if (!a || !b || a < 1900 || b < 1900) return 0;
   const gap = Math.abs(a - b);
   if (gap <= 2) return 0.16;
@@ -578,7 +579,15 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
   const rawSeedLang = normalizedLanguage(seedTrack);
   const seedSceneIdRaw = seedScene(seedTrack.artist, seedTrack.title);
   const seedFamilyRaw = inferGenreFamily(seedTrack);
-  const WESTERN_SCENES = new Set(['modern-rap', 'classic-rap', 'global-pop', 'rnb', 'edm', 'rock']);
+  const WESTERN_SCENES = new Set([
+    'modern-rap',
+    'classic-rap',
+    'throwback-pop-rap',
+    'global-pop',
+    'rnb',
+    'edm',
+    'rock',
+  ]);
   const hasNonLatinScript = /[\u0900-\u097f\u0a00-\u0a7f\uac00-\ud7af\u3040-\u30ff\u0600-\u06ff\u0b80-\u0cff]/.test(
     `${seedTrack.title} ${seedTrack.artist} ${seedTrack.album}`
   );
@@ -718,7 +727,13 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
   // tracks (like 2000s R&B or Alternative tracks next to rap) stay out.
   const sameGenreCount = genrePool.filter((c) => c.genreRelation === 'same').length;
   if (mode !== 'explore' && sameGenreCount >= Math.min(requestedLimit, 4)) {
-    genrePool = genrePool.filter((c) => c.genreRelation !== 'near' || c.isSeedArtist || hasSharedCredit(seedTrack, c.track));
+    genrePool = genrePool.filter(
+      (c) =>
+        c.genreRelation !== 'near' ||
+        c.isSeedArtist ||
+        hasSharedCredit(seedTrack, c.track) ||
+        (Boolean(seedSceneId) && sceneOfArtist(c.track.artist, c.track.title) === seedSceneId)
+    );
   }
 
   // 2c. When the YouTube Music radio gave enough songs, it decides who counts as similar: other songs must
