@@ -88,7 +88,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
 
   return (
     <div
-      className={`fixed lg:bottom-4 sm:left-6 sm:right-6 lg:left-72 z-30 pointer-events-none srn-gpu srn-slide-up transition-all duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+      className={`fixed lg:bottom-4 sm:left-6 sm:right-6 lg:left-72 z-30 pointer-events-none transition-all duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
         compact
           ? 'max-lg:bottom-[calc(10px+env(safe-area-inset-bottom))] max-lg:left-[74px] max-lg:right-[74px] sm:max-lg:left-[82px] sm:max-lg:right-[82px]'
           : 'bottom-[calc(76px+env(safe-area-inset-bottom))] left-3 right-3'
@@ -104,9 +104,9 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
             ? { transform: `translateX(${dragOffsetX}px)`, transition: 'none' }
             : undefined
         }
-        className={`pointer-events-auto relative mx-auto max-w-4xl rounded-full overflow-hidden srn-card-interactive touch-pan-y transition-all duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        className={`pointer-events-auto relative mx-auto max-w-4xl rounded-full overflow-hidden touch-pan-y transition-[box-shadow,border-color,background-color] duration-[300ms] ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.985] ${
           isLight
-            ? 'bg-white/75 border border-black/10 text-zinc-900 shadow-xl backdrop-blur-2xl saturate-150'
+            ? 'bg-white/85 border border-black/10 text-zinc-900 shadow-xl backdrop-blur-2xl saturate-150'
             : 'liquid-glass-dock text-white'
         }`}
       >
@@ -123,7 +123,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
             className="flex min-w-0 flex-1 items-center gap-2.5 text-left group cursor-pointer active:scale-[0.98] transition-transform"
             aria-label="Open Now Playing"
           >
-            <div className="relative h-9 w-9 shrink-0 overflow-hidden rounded-[10px] shadow-md ring-1 ring-white/15">
+            <div className="relative h-9 w-9 shrink-0 overflow-hidden rounded-full shadow-md ring-1 ring-white/15">
               <img
                 src={track.coverUrl}
                 alt={track.title}
@@ -187,7 +187,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
 
         {/* Subtle bottom micro-progress line */}
         <div
-          className={`absolute bottom-0 inset-x-6 h-[2px] rounded-full overflow-hidden ${
+          className={`absolute bottom-0 inset-x-7 h-[1.5px] rounded-full overflow-hidden opacity-75 ${
             isLight ? 'bg-black/10' : 'bg-white/10'
           }`}
         >

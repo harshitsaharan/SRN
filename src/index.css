@@ -32,29 +32,28 @@
 
 .liquid-glass-dock {
   background: linear-gradient(
-    170deg,
-    rgba(255, 255, 255, 0.18) 0%,
-    rgba(28, 28, 36, 0.34) 38%,
-    rgba(18, 18, 24, 0.44) 76%,
-    rgba(255, 255, 255, 0.11) 100%
+    180deg,
+    rgba(28, 28, 34, 0.72) 0%,
+    rgba(16, 16, 20, 0.80) 52%,
+    rgba(11, 11, 15, 0.86) 100%
   );
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  backdrop-filter: blur(22px) saturate(215%) brightness(1.08);
-  -webkit-backdrop-filter: blur(22px) saturate(215%) brightness(1.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
   box-shadow:
-    0 14px 36px -8px rgba(0, 0, 0, 0.65),
-    inset 0 1px 0 rgba(255, 255, 255, 0.48),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.16);
+    0 12px 32px -6px rgba(0, 0, 0, 0.82),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06);
 }
 
 [data-glass="frosted"] .liquid-glass-dock {
-  background: rgba(24, 24, 30, 0.52);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  backdrop-filter: blur(28px) saturate(165%);
-  -webkit-backdrop-filter: blur(28px) saturate(165%);
+  background: rgba(18, 18, 24, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(30px) saturate(165%);
+  -webkit-backdrop-filter: blur(30px) saturate(165%);
   box-shadow:
-    0 14px 34px -8px rgba(0, 0, 0, 0.68),
-    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    0 12px 32px -6px rgba(0, 0, 0, 0.82),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 
 .liquid-glass-lens {
