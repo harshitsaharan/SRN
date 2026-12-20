@@ -4,14 +4,14 @@ import { featureKeyFor, featuresFromPcm, loadAudioFeatures, saveAudioFeatures } 
 
 const failed = new Set<string>();
 
-/** Preview clips are about half a megabyte each: never fetch them on mobile data, data saver or a slow link. */
+/** Preview clips are about half a megabyte each and are measured once, then remembered. They are fetched on
+ * Wi-Fi and on mobile data, but never with data saver on or on a slow (2G/3G) link. */
 function canSpendData(): boolean {
   const c = (navigator as unknown as {
     connection?: { saveData?: boolean; type?: string; effectiveType?: string };
   }).connection;
   if (!c) return true;
   if (c.saveData) return false;
-  if (c.type === 'cellular') return false;
   return !c.effectiveType || c.effectiveType === '4g';
 }
 const inflight = new Map<string, Promise<void>>();
@@ -66,7 +66,7 @@ async function analyzeOne(track: Track): Promise<void> {
  * heard yet can still be matched on mood. Waits at most `budgetMs`; clips that need longer keep going in
  * the background and are used the next time the queue is built.
  */
-export async function warmPreviewFeatures(tracks: Track[], budgetMs = 2200, maxClips = 6): Promise<void> {
+export async function warmPreviewFeatures(tracks: Track[], budgetMs = 3200, maxClips = 10): Promise<void> {
   if (!canSpendData()) return;
   const known = loadAudioFeatures();
   const todo = tracks

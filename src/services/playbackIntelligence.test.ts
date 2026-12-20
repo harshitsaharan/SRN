@@ -1709,3 +1709,63 @@ test('account auth: the stored password hash cannot decrypt the vault; old hashe
   const legacyHash = Array.from(new Uint8Array(bits)).map((b) => b.toString(16).padStart(2, '0')).join('');
   assert.equal(await verifySecretDetailed(pw, legacyHash, saltHex), 'legacy');
 });
+
+test('queue era: a 2009 pop seed gets 2008-2011 songs before 2020s songs of the same score', () => {
+  const seed = track('seed-iyaz', 'Iyaz', { title: 'Replay', genre: 'Pop', genres: ['Pop'], releaseYear: 2009 });
+  const wrap = (t: Track) => ({ track: t, contentScore: 0.6, behaviorScore: 0.5, explorationScore: 0.4 });
+  const old = ['Akon', 'Sean Kingston', 'Jay Sean', 'Nelly', 'Pitbull', 'Flo Rida'].map((a, i) =>
+    wrap(track(`old-${i}`, a, { title: `old ${i}`, genre: 'Pop', genres: ['Pop'], releaseYear: 2009 + (i % 3) }))
+  );
+  const fresh = ['Dua Lipa', 'The Weeknd', 'Doja Cat', 'Olivia Rodrigo', 'Harry Styles', 'SZA'].map((a, i) =>
+    wrap(track(`new-${i}`, a, { title: `new ${i}`, genre: 'Pop', genres: ['Pop'], releaseYear: 2021 + (i % 3) }))
+  );
+  const out = composeSmartQueue({ seedTrack: seed, previousTrack: seed, candidates: [...fresh, ...old], limit: 6 });
+  assert.ok(out.every((t) => t.id.startsWith('old-')), out.map((t) => `${t.artist} ${t.releaseYear}`).join(', '));
+});
+
+test('queue popularity: a famous song beats an obscure upload at the same score', () => {
+  const seed = track('seed-p', 'Ski Mask The Slump God', { genre: 'Hip-Hop/Rap', genres: ['Hip-Hop/Rap'], releaseYear: 2018 });
+  const wrap = (t: Track) => ({ track: t, contentScore: 0.6, behaviorScore: 0.5, explorationScore: 0.4 });
+  const famous = wrap(track('famous', 'Fetty Wap', { title: 'Trap Queen', genre: 'Hip-Hop/Rap', genres: ['Hip-Hop/Rap'], releaseYear: 2015, playCount: 900_000_000 }));
+  const obscure = wrap(track('obscure', 'Nobody Rapper', { title: 'Some Upload', genre: 'Hip-Hop/Rap', genres: ['Hip-Hop/Rap'], releaseYear: 2016, playCount: 4_000 }));
+  const out = composeSmartQueue({ seedTrack: seed, previousTrack: seed, candidates: [obscure, famous], limit: 2 });
+  assert.equal(out[0].id, 'famous');
+});
+
+test('queue spacing: the same artist is not repeated within three songs when others exist', () => {
+  const seed = track('seed-g', 'Drake', { genre: 'Hip-Hop/Rap', genres: ['Hip-Hop/Rap'], releaseYear: 2018 });
+  const wrap = (t: Track, c = 0.6) => ({ track: t, contentScore: c, behaviorScore: 0.5, explorationScore: 0.4 });
+  const a = [0, 1].map((i) => wrap(track(`a-${i}`, 'Travis Scott', { title: `a ${i}`, genre: 'Hip-Hop/Rap', genres: ['Hip-Hop/Rap'], releaseYear: 2018 }), 0.9));
+  const others = ['Future', 'Lil Baby', 'Gunna', 'Roddy Ricch', 'Polo G', 'Lil Durk'].map((n, i) =>
+    wrap(track(`o-${i}`, n, { title: `o ${i}`, genre: 'Hip-Hop/Rap', genres: ['Hip-Hop/Rap'], releaseYear: 2018 }), 0.55)
+  );
+  const out = composeSmartQueue({ seedTrack: seed, previousTrack: seed, candidates: [...a, ...others], limit: 8 });
+  const idx = out.map((t, i) => (t.artist === 'Travis Scott' ? i : -1)).filter((i) => i >= 0);
+  assert.ok(idx.length < 2 || idx[1] - idx[0] >= 3, out.map((t) => t.artist).join(', '));
+});
+
+test('queue albums: one song per film or album while other albums exist', () => {
+  const seed = track('seed-f', 'Vishal Dadlani', { title: 'Jee Le Zaraa', album: 'Talaash', genre: 'Bollywood', genres: ['Bollywood'], language: 'hindi', releaseYear: 2012 });
+  const wrap = (t: Track, c: number) => ({ track: t, contentScore: c, behaviorScore: 0.5, explorationScore: 0.4 });
+  const bang = ['Tu Meri', 'Bang Bang'].map((n, i) =>
+    wrap(track(`bb-${i}`, i ? 'Benny Dayal' : 'Vishal Dadlani', { title: n, album: 'Bang Bang!', genre: 'Bollywood', genres: ['Bollywood'], language: 'hindi', releaseYear: 2014 }), 0.9)
+  );
+  const rest = ['Arijit Singh', 'Mohit Chauhan', 'Falak', 'Rabbi', 'Pritam', 'KK'].map((a, i) =>
+    wrap(track(`r-${i}`, a, { title: `Song ${i}`, album: `Film ${i}`, genre: 'Bollywood', genres: ['Bollywood'], language: 'hindi', releaseYear: 2012 + (i % 3) }), 0.6)
+  );
+  const out = composeSmartQueue({ seedTrack: seed, previousTrack: seed, candidates: [...bang, ...rest], limit: 6 });
+  assert.ok(out.filter((t) => t.album === 'Bang Bang!').length <= 1, out.map((t) => `${t.title}/${t.album}`).join(', '));
+});
+
+test('queue mood: a soft seed gets soft songs before loud party songs of the same score', () => {
+  const seed = track('seed-soft', 'Vishal Dadlani', { title: 'Jee Le Zaraa', genre: 'Bollywood', genres: ['Bollywood'], language: 'hindi', releaseYear: 2012, energy: 0.3 });
+  const wrap = (t: Track, c = 0.6) => ({ track: t, contentScore: c, behaviorScore: 0.5, explorationScore: 0.4 });
+  const loud = ['Mika Singh', 'Yo Yo Honey Singh', 'Badshah', 'Benny Dayal'].map((a, i) =>
+    wrap(track(`loud-${i}`, a, { title: `party ${i}`, album: `Party ${i}`, genre: 'Bollywood', genres: ['Bollywood'], language: 'hindi', releaseYear: 2012, energy: 0.62 }), 0.68)
+  );
+  const soft = ['Arijit Singh', 'Mohit Chauhan', 'Falak', 'Rabbi'].map((a, i) =>
+    wrap(track(`soft-${i}`, a, { title: `soft ${i}`, album: `Soft ${i}`, genre: 'Bollywood', genres: ['Bollywood'], language: 'hindi', releaseYear: 2012, energy: 0.4 }))
+  );
+  const out = composeSmartQueue({ seedTrack: seed, previousTrack: seed, candidates: [...loud, ...soft], limit: 5 });
+  assert.ok(out.slice(0, 4).every((t) => t.id.startsWith('soft-')), out.map((t) => t.id).join(', '));
+});

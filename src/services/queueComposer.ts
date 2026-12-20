@@ -421,7 +421,7 @@ export function hasEnergyMoodClash(seed: Track, candidate: Track): boolean {
     return true;
   }
   if (typeof seed.energy === 'number' && typeof candidate.energy === 'number') {
-    if (Math.abs(seed.energy - candidate.energy) > 0.55) return true;
+    if (Math.abs(seed.energy - candidate.energy) > 0.45) return true;
   }
   return false;
 }
@@ -456,6 +456,35 @@ function hasSharedCredit(a: Track, b: Track): boolean {
     if (creditsB.has(credit)) return true;
   }
   return false;
+}
+
+/** Songs from the seed's own years sit together: close years add to the score, far-away years take from it. */
+function eraBonus(seed: Track, cand: Track): number {
+  const a = seed.releaseYear;
+  const b = cand.releaseYear;
+  // The radio mix already follows the seed's era, so a radio pick with no year is not held back for it.
+  if (!b && cand.fromRadio) return 0.16;
+  if (!a || !b || a < 1900 || b < 1900) return 0;
+  const gap = Math.abs(a - b);
+  if (gap <= 2) return 0.16;
+  if (gap <= 4) return 0.1;
+  if (gap <= 7) return 0.03;
+  if (gap <= 11) return -0.05;
+  return -0.14;
+}
+
+/** A measured energy gap (soft ballad next to a party song) lowers a song's score, scaled by how big the gap is. */
+function energyGapPenalty(seed: Track, cand: Track): number {
+  if (typeof seed.energy !== 'number' || typeof cand.energy !== 'number') return 0;
+  const gap = Math.abs(seed.energy - cand.energy);
+  return gap > 0.15 ? -(gap - 0.15) * 0.9 : 0;
+}
+
+/** Famous songs come first: plays on the source (log scale) lift a song a little, never over a real mismatch. */
+function popularityBonus(cand: Track): number {
+  const plays = cand.playCount ?? 0;
+  if (plays <= 0) return 0;
+  return Math.max(0, Math.min(1, (Math.log10(plays + 1) - 4.5) / 4)) * 0.12;
 }
 
 export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
@@ -661,6 +690,14 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
       return isTrusted(c) || !y || y - seedYear <= maxGap;
     });
     if (sameEra.length >= keepAtLeast) genrePool = sameEra;
+  } else if (mode !== 'explore' && seedYear && seedYear > 2005) {
+    // Newer seeds: stay within roughly one musical era in both directions (a 2009 song does not get a 2024 one).
+    const maxGap = mode === 'strict' ? 8 : 11;
+    const sameEra = genrePool.filter((c) => {
+      const y = c.track.releaseYear;
+      return isTrusted(c) || !y || Math.abs(y - seedYear) <= maxGap;
+    });
+    if (sameEra.length >= keepAtLeast) genrePool = sameEra;
   }
   // 2b-2b. Scene gate: a seed with a known scene (modern rap, classic rap, Punjabi, Bollywood, pop, R&B, EDM, rock, K-pop, Latin)
   // keeps out artists of clearly incompatible scenes when enough other songs remain; artists that bridge both worlds are never removed.
@@ -733,6 +770,14 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
   const remainingAfterStage1 = Math.max(0, targetLength - stage1Count);
   const stage2Count = remainingAfterStage1 > 1 ? Math.ceil(remainingAfterStage1 * 0.55) : remainingAfterStage1;
 
+  const albumKeyOf = (t: Track): string => {
+    const raw = (t.album || '').toLowerCase().replace(/\(.*?\)|\[.*?\]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+    if (raw.length < 3 || ['single', 'worldwide', 'unknown', 'ep'].includes(raw)) return '';
+    return raw;
+  };
+  const seedAlbumKey = albumKeyOf(seedTrack);
+  const uniqueAlbumCount = new Set(pool.map((c) => albumKeyOf(c.track)).filter(Boolean)).size;
+  const albumCounts = new Map<string, number>();
   const selected: EnrichedCandidate[] = [];
   const selectedIds = new Set<string>();
   const artistCounts = new Map<string, number>();
@@ -765,7 +810,11 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
                 : -0.06
               : 0;
       const repeat = -(cand.repeatPenalty ?? 0);
-      const sceneBonus = seedSceneId && (sceneOfArtist(cand.track.artist, cand.track.title) === seedSceneId) ? 0.1 : 0;
+      const sceneBonus =
+        (seedSceneId && (sceneOfArtist(cand.track.artist, cand.track.title) === seedSceneId) ? 0.1 : 0) +
+        eraBonus(seedTrack, cand.track) +
+        popularityBonus(cand.track) +
+        energyGapPenalty(seedTrack, cand.track);
 
       if (stage === 1) {
         // Stage 1: Tightest match to seed vibe/subgenre/language (max 1-2 seed artist hits)
@@ -821,6 +870,16 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
           if (prevArtist && cand.artist === prevArtist) return false;
           if (prevChannel && cand.channel === prevChannel) return false;
         }
+        // One song per film or album while enough other albums are available.
+        if (pass < 2 && uniqueAlbumCount >= 4) {
+          const key = albumKeyOf(cand.track);
+          if (key && key !== seedAlbumKey && (albumCounts.get(key) ?? 0) >= 1) return false;
+        }
+        // Same artist again only after at least two other songs (checked while enough other artists exist).
+        if (pass < 2 && uniqueArtistsCount >= 4) {
+          const recent = selected.slice(-2).map((e) => e.artist);
+          if (recent.includes(cand.artist)) return false;
+        }
         if (pass === 0 && prevTrack && hasSharedCredit(prevTrack, cand.track)) {
           return false;
         }
@@ -861,6 +920,8 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
     selectedIds.add(picked.track.id);
     artistCounts.set(picked.artist, (artistCounts.get(picked.artist) ?? 0) + 1);
     channelCounts.set(picked.channel, (channelCounts.get(picked.channel) ?? 0) + 1);
+    const pickedAlbum = albumKeyOf(picked.track);
+    if (pickedAlbum) albumCounts.set(pickedAlbum, (albumCounts.get(pickedAlbum) ?? 0) + 1);
     if (picked.isSeedArtist) seedArtistPicked += 1;
   }
 
