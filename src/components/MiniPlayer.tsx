@@ -88,9 +88,9 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
 
   return (
     <div
-      className={`fixed lg:bottom-4 sm:left-6 sm:right-6 lg:left-72 z-30 pointer-events-none srn-gpu srn-slide-up transition-[bottom,left,right] duration-300 ease-out ${
+      className={`fixed lg:bottom-4 sm:left-6 sm:right-6 lg:left-72 z-30 pointer-events-none srn-gpu srn-slide-up transition-all duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
         compact
-          ? 'max-lg:bottom-[calc(13px+env(safe-area-inset-bottom))] max-lg:left-[76px] max-lg:right-[76px] sm:max-lg:left-[84px] sm:max-lg:right-[84px]'
+          ? 'max-lg:bottom-[calc(10px+env(safe-area-inset-bottom))] max-lg:left-[74px] max-lg:right-[74px] sm:max-lg:left-[82px] sm:max-lg:right-[82px]'
           : 'bottom-[calc(76px+env(safe-area-inset-bottom))] left-3 right-3'
       }`}
     >
@@ -104,13 +104,17 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({
             ? { transform: `translateX(${dragOffsetX}px)`, transition: 'none' }
             : undefined
         }
-        className={`pointer-events-auto relative mx-auto max-w-4xl rounded-full overflow-hidden srn-card-interactive touch-pan-y ${
+        className={`pointer-events-auto relative mx-auto max-w-4xl rounded-full overflow-hidden srn-card-interactive touch-pan-y transition-all duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
           isLight
-            ? 'bg-white/90 border border-black/10 text-zinc-900 shadow-xl backdrop-blur-2xl'
+            ? 'bg-white/75 border border-black/10 text-zinc-900 shadow-xl backdrop-blur-2xl saturate-150'
             : 'liquid-glass-dock text-white'
         }`}
       >
-        <div className="flex items-center gap-2.5 px-2.5 py-2 pr-3">
+        <div
+          className={`flex items-center gap-2.5 transition-all duration-300 ${
+            compact ? 'max-lg:h-[52px] max-lg:px-2 max-lg:pr-2.5 px-2.5 py-2 pr-3' : 'px-2.5 py-2 pr-3'
+          }`}
+        >
           <button
             onClick={() => {
               if (Date.now() < suppressClickUntilRef.current) return;

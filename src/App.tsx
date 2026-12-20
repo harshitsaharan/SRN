@@ -5501,11 +5501,24 @@ export function App() {
         compact={dockCompact}
       />
 
-      {/* Phone dock: while scrolling down with a song loaded, the tab bar folds into two bubbles
+      {/* Bottom Soft Atmospheric Edge Scrim (lets colorful cards shine through the water-glass pills above it) */}
+      {!nowPlayingOpen && activeTab !== 'classipod' && (
+        <div
+          aria-hidden="true"
+          className="lg:hidden pointer-events-none fixed inset-x-0 bottom-0 h-28 z-20 transition-opacity duration-300"
+          style={{
+            background: isLight
+              ? 'linear-gradient(to top, rgba(244,244,245,0.88) 0%, rgba(244,244,245,0.35) 55%, transparent 100%)'
+              : 'linear-gradient(to top, rgba(0,0,0,0.82) 0%, rgba(0,0,0,0.34) 55%, transparent 100%)',
+          }}
+        />
+      )}
+
+      {/* Phone dock: while scrolling down with a song loaded, the tab bar folds into two water-glass bubbles
           (current tab on the left, search on the right) around the slim mini player. */}
       <div
-        className={`lg:hidden fixed bottom-[calc(10px+env(safe-area-inset-bottom))] left-3 right-3 z-30 flex justify-between pointer-events-none transition-all duration-300 ease-out ${
-          dockCompact ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6'
+        className={`lg:hidden fixed bottom-[calc(10px+env(safe-area-inset-bottom))] left-3 right-3 z-30 flex justify-between pointer-events-none transition-all duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          dockCompact ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-6 scale-95'
         }`}
         aria-hidden={!dockCompact}
       >
@@ -5516,7 +5529,7 @@ export function App() {
           }}
           className={`grid h-[52px] w-[52px] place-items-center rounded-full shadow-xl active:scale-90 transition ${
             isLight
-              ? 'bg-white/90 border border-black/10 text-[var(--ink-primary)] backdrop-blur-2xl'
+              ? 'bg-white/75 border border-black/10 text-[var(--ink-primary)] backdrop-blur-2xl saturate-150'
               : 'liquid-glass-dock text-[var(--ink-primary)]'
           } ${dockCompact ? 'pointer-events-auto' : 'pointer-events-none'}`}
           aria-label={`Back to top of ${navItems.find((n) => n.id === activeTab)?.label ?? 'page'}`}
@@ -5528,8 +5541,8 @@ export function App() {
           onClick={() => navigateTab('search')}
           className={`grid h-[52px] w-[52px] place-items-center rounded-full shadow-xl active:scale-90 transition ${
             isLight
-              ? 'bg-white/90 border border-black/10 text-zinc-900 backdrop-blur-2xl'
-              : 'liquid-glass-dock text-white/90'
+              ? 'bg-white/75 border border-black/10 text-zinc-900 backdrop-blur-2xl saturate-150'
+              : 'liquid-glass-dock text-white/95'
           } ${dockCompact ? 'pointer-events-auto' : 'pointer-events-none'}`}
           aria-label="Search"
         >
@@ -5537,21 +5550,21 @@ export function App() {
         </button>
       </div>
 
-      {/* Mobile bottom navigation: Floating Liquid Glass Pill Dock with red/accent active glow */}
+      {/* Mobile bottom navigation: Floating Liquid Water-Glass Pill Dock */}
       <div
-        className={`lg:hidden fixed bottom-0 left-3 right-3 z-30 pb-[max(0.6rem,env(safe-area-inset-bottom))] srn-gpu transition-all duration-300 ease-out ${
+        className={`lg:hidden fixed bottom-0 left-3 right-3 z-30 pb-[max(0.6rem,env(safe-area-inset-bottom))] srn-gpu transition-all duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
           activeTab === 'search'
             ? 'hidden'
             : dockCompact
-            ? 'translate-y-[130%] opacity-0 pointer-events-none'
-            : 'translate-y-0 opacity-100'
+            ? 'translate-y-[120%] opacity-0 scale-95 pointer-events-none'
+            : 'translate-y-0 opacity-100 scale-100'
         }`}
         aria-hidden={dockCompact || activeTab === 'search'}
       >
         <nav
           className={`grid h-[56px] w-full grid-cols-5 items-center gap-1 rounded-full px-1.5 ${
             isLight
-              ? 'bg-white/90 border border-black/10 shadow-2xl backdrop-blur-2xl text-zinc-900'
+              ? 'bg-white/75 border border-black/10 shadow-2xl backdrop-blur-2xl saturate-150 text-zinc-900'
               : 'liquid-glass-dock text-white'
           }`}
           aria-label="Mobile Navigation"
@@ -5564,22 +5577,14 @@ export function App() {
                 key={item.id}
                 onClick={() => navigateTab(item.id)}
                 aria-current={active ? 'page' : undefined}
-                style={
-                  active
-                    ? {
-                        background:
-                          'color-mix(in srgb, var(--ink-primary) 18%, rgba(255,255,255,0.06))',
-                        boxShadow:
-                          '0 0 18px -4px var(--ink-glow), inset 0 1px 0 rgba(255,255,255,0.22)',
-                      }
-                    : undefined
-                }
                 className={`h-[44px] min-w-0 rounded-full flex flex-col items-center justify-center gap-0.5 text-[9.5px] font-bold transition-all active:scale-95 ${
                   active
-                    ? 'text-[var(--ink-primary)]'
+                    ? isLight
+                      ? 'bg-black/[0.08] text-[var(--ink-primary)] shadow-inner'
+                      : 'liquid-glass-lens text-[var(--ink-primary)]'
                     : isLight
                     ? 'text-zinc-600 hover:text-zinc-950'
-                    : 'text-white/60 hover:text-white/95'
+                    : 'text-white/75 hover:text-white'
                 }`}
               >
                 <Icon
