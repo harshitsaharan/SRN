@@ -64,17 +64,22 @@ function attachSrnMiddlewares(middlewares: Connect.Server) {
         res.end('{}');
         return;
       }
-      const upstream = await fetch('https://www.youtube.com/youtubei/v1/next?prettyPrint=false', {
+      const upstream = await fetch('https://music.youtube.com/youtubei/v1/next?prettyPrint=false', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          Origin: 'https://music.youtube.com',
+          Referer: 'https://music.youtube.com/',
+          'X-YouTube-Client-Name': '67',
+          'X-YouTube-Client-Version': '1.20250101.01.00',
           'User-Agent':
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
         },
         body: JSON.stringify({
-          context: { client: { clientName: 'WEB', clientVersion: '2.20250227.01.00', hl: 'en', gl: 'US' } },
+          context: { client: { clientName: 'WEB_REMIX', clientVersion: '1.20250101.01.00', hl: 'en', gl: 'US' }, user: { lockedSafetyMode: false } },
           videoId,
-          playlistId: `RD${videoId}`,
+          playlistId: `RDAMVM${videoId}`,
+          isAudioOnly: true,
         }),
         signal: AbortSignal.timeout(5000),
       });

@@ -1814,3 +1814,50 @@ test('multi-credit and bollywood scene resolution: Jee Le Zaraa, Plain Jane, and
   const out = recommendCandidates(jeeLeZaraa, [...offScene, ...bolly], [], [], 6, 5000, [], [], jeeLeZaraa);
   assert.ok(out.every((t) => t.id.startsWith('b-')), out.map((t) => `${t.artist}:${t.title}`).join(', '));
 });
+
+test('YouTube Music radio parser keeps official songs first, drops uploads, takes only the artist from the byline', async () => {
+  const { parseYtNextResponse } = await import('./ytNextParser.ts');
+  const mk = (videoId: string, title: string, type: string, artist: string, len: string) => ({
+    playlistPanelVideoRenderer: {
+      videoId,
+      title: { runs: [{ text: title }] },
+      longBylineText: { runs: [{ text: artist }, { text: ' • ' }, { text: 'Some Album' }, { text: ' • ' }, { text: '2019' }] },
+      lengthText: { runs: [{ text: len }] },
+      navigationEndpoint: { watchEndpoint: { watchEndpointMusicSupportedConfigs: { watchEndpointMusicConfig: { musicVideoType: type } } } },
+    },
+  });
+  const data = {
+    contents: {
+      singleColumnMusicWatchNextResultsRenderer: {
+        tabbedRenderer: {
+          watchNextTabbedResultsRenderer: {
+            tabs: [
+              {
+                tabRenderer: {
+                  content: {
+                    musicQueueRenderer: {
+                      content: {
+                        playlistPanelRenderer: {
+                          contents: [
+                            mk('seed', 'Seed Song', 'MUSIC_VIDEO_TYPE_ATV', 'A', '3:30'),
+                            mk('v1', 'Video Version', 'MUSIC_VIDEO_TYPE_OMV', 'B', '3:40'),
+                            mk('u1', 'Random Upload', 'MUSIC_VIDEO_TYPE_UGC', 'C', '3:10'),
+                            mk('s1', 'Real Song', 'MUSIC_VIDEO_TYPE_ATV', 'D', '4:05'),
+                          ],
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+    },
+  };
+  const out = parseYtNextResponse(data, 'seed', 10);
+  assert.deepEqual(out.map((o: { videoId: string }) => o.videoId), ['s1', 'v1']);
+  assert.equal(out[0].artist, 'D');
+  assert.equal(out[0].duration, 245);
+});

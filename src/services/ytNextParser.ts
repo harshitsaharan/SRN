@@ -22,41 +22,79 @@ interface TextRuns {
 
 const joinRuns = (t?: TextRuns) => t?.simpleText || t?.runs?.map((r) => r.text || '').join('') || '';
 
-/**
- * Reads the song list out of a YouTube "watch next" response (the radio mix for one video).
- * The playing video itself, very short or very long videos, and compilations/junk uploads are skipped.
- */
-export function parseYtNextResponse(data: unknown, seedVideoId: string, limit = 30): YtNextItem[] {
-  const contents =
-    (
-      data as {
-        contents?: {
-          twoColumnWatchNextResults?: {
-            playlist?: { playlist?: { contents?: { playlistPanelVideoRenderer?: Record<string, unknown> }[] } };
+type Pvr = {
+  videoId?: string;
+  title?: TextRuns;
+  shortBylineText?: TextRuns;
+  longBylineText?: TextRuns;
+  lengthText?: TextRuns;
+  thumbnail?: { thumbnails?: { url?: string }[] };
+  navigationEndpoint?: {
+    watchEndpoint?: {
+      watchEndpointMusicSupportedConfigs?: { watchEndpointMusicConfig?: { musicVideoType?: string } };
+    };
+  };
+};
+
+/** Finds the radio queue in either the YouTube Music or the plain YouTube "next" response. */
+function panelContents(data: unknown): Record<string, unknown>[] {
+  const d = data as {
+    contents?: {
+      singleColumnMusicWatchNextResultsRenderer?: {
+        tabbedRenderer?: {
+          watchNextTabbedResultsRenderer?: {
+            tabs?: { tabRenderer?: { content?: { musicQueueRenderer?: { content?: { playlistPanelRenderer?: { contents?: Record<string, unknown>[] } } } } } }[];
           };
         };
-      }
-    )?.contents?.twoColumnWatchNextResults?.playlist?.playlist?.contents ?? [];
-  const out: YtNextItem[] = [];
+      };
+      twoColumnWatchNextResults?: { playlist?: { playlist?: { contents?: Record<string, unknown>[] } } };
+    };
+  };
+  const music =
+    d?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer?.watchNextTabbedResultsRenderer?.tabs?.[0]?.tabRenderer
+      ?.content?.musicQueueRenderer?.content?.playlistPanelRenderer?.contents;
+  if (music && music.length > 0) return music;
+  return d?.contents?.twoColumnWatchNextResults?.playlist?.playlist?.contents ?? [];
+}
+
+/** Artist part of a YouTube Music byline ("Artist • Album • 2019" is split by runs separated with " • "). */
+function musicArtist(t?: TextRuns): string {
+  const runs = t?.runs;
+  if (!runs || runs.length === 0) return joinRuns(t);
+  const parts: string[] = [];
+  for (const r of runs) {
+    const text = (r.text || '').trim();
+    if (text === '•' || text === '·') break;
+    parts.push(r.text || '');
+  }
+  return parts.join('').trim() || joinRuns(t);
+}
+
+/**
+ * Reads the song list out of a YouTube / YouTube Music "watch next" response (the radio mix for one video).
+ * The playing video itself, very short or very long videos, and compilations/junk uploads are skipped.
+ * In a YouTube Music response, official songs (ATV) are kept ahead of music videos, and user uploads / podcasts are dropped.
+ */
+export function parseYtNextResponse(data: unknown, seedVideoId: string, limit = 30): YtNextItem[] {
+  const contents = panelContents(data);
+  const songs: YtNextItem[] = [];
+  const videos: YtNextItem[] = [];
   const seen = new Set<string>();
   for (const entry of contents) {
-    const pvr = entry?.playlistPanelVideoRenderer as
-      | {
-          videoId?: string;
-          title?: TextRuns;
-          shortBylineText?: TextRuns;
-          longBylineText?: TextRuns;
-          lengthText?: TextRuns;
-          thumbnail?: { thumbnails?: { url?: string }[] };
-        }
-      | undefined;
+    const wrapper = entry as {
+      playlistPanelVideoRenderer?: Pvr;
+      playlistPanelVideoWrapperRenderer?: { primaryRenderer?: { playlistPanelVideoRenderer?: Pvr } };
+    };
+    const pvr = wrapper?.playlistPanelVideoRenderer ?? wrapper?.playlistPanelVideoWrapperRenderer?.primaryRenderer?.playlistPanelVideoRenderer;
     if (!pvr?.videoId || pvr.videoId === seedVideoId || seen.has(pvr.videoId)) continue;
+    const kind = pvr.navigationEndpoint?.watchEndpoint?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType;
+    if (kind && kind !== 'MUSIC_VIDEO_TYPE_ATV' && kind !== 'MUSIC_VIDEO_TYPE_OMV') continue;
     const title = joinRuns(pvr.title);
-    const rawArtist = joinRuns(pvr.shortBylineText) || joinRuns(pvr.longBylineText);
+    const rawArtist = kind ? musicArtist(pvr.longBylineText) || musicArtist(pvr.shortBylineText) : joinRuns(pvr.shortBylineText) || joinRuns(pvr.longBylineText);
     if (!title || !rawArtist) continue;
     if (/[°•●★☆✦✧]/.test(rawArtist)) continue;
     const artist = cleanYoutubeChannelName(rawArtist) || rawArtist;
-    const duration = parseLength(pvr.lengthText?.simpleText);
+    const duration = parseLength(pvr.lengthText?.simpleText || joinRuns(pvr.lengthText));
     if (duration < 45 || duration > 540) continue;
     if (isCompilationOrJunkVideo(title, duration, artist, '')) continue;
     const thumbs = pvr.thumbnail?.thumbnails ?? [];
@@ -67,8 +105,7 @@ export function parseYtNextResponse(data: unknown, seedVideoId: string, limit = 
         ? rawThumb
         : `https://i.ytimg.com/vi/${pvr.videoId}/hqdefault.jpg`;
     seen.add(pvr.videoId);
-    out.push({ videoId: pvr.videoId, title, artist, duration, thumbnail });
-    if (out.length >= limit) break;
+    (kind === 'MUSIC_VIDEO_TYPE_OMV' ? videos : songs).push({ videoId: pvr.videoId, title, artist, duration, thumbnail });
   }
-  return out;
+  return [...songs, ...videos].slice(0, limit);
 }

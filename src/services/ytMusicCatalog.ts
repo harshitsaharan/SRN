@@ -2423,20 +2423,27 @@ function isCredibleSeedMatch(cand: Track, seedTitleKey: string, seedArtistKey: s
  * YouTube Music radio for one video: the songs YouTube plays after it. This is a hint about what sounds
  * alike; it is unofficial, so any failure just returns an empty list.
  */
+const YT_MUSIC_NEXT_BODY = (videoId: string) => ({
+  context: { client: { clientName: 'WEB_REMIX', clientVersion: '1.20250101.01.00', hl: 'en', gl: 'US' }, user: { lockedSafetyMode: false } },
+  videoId,
+  playlistId: `RDAMVM${videoId}`,
+  isAudioOnly: true,
+});
+
 async function requestYtNext(videoId: string, signal?: AbortSignal): Promise<unknown> {
   if (Capacitor.isNativePlatform()) {
     const res = await CapacitorHttp.post({
-      url: 'https://www.youtube.com/youtubei/v1/next?prettyPrint=false',
+      url: 'https://music.youtube.com/youtubei/v1/next?prettyPrint=false',
       headers: {
         'Content-Type': 'application/json',
+        Origin: 'https://music.youtube.com',
+        Referer: 'https://music.youtube.com/',
+        'X-YouTube-Client-Name': '67',
+        'X-YouTube-Client-Version': '1.20250101.01.00',
         'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
       },
-      data: {
-        context: { client: { clientName: 'WEB', clientVersion: '2.20250227.01.00', hl: 'en', gl: 'US' } },
-        videoId,
-        playlistId: `RD${videoId}`,
-      },
+      data: YT_MUSIC_NEXT_BODY(videoId),
       connectTimeout: 6500,
       readTimeout: 6500,
     });
