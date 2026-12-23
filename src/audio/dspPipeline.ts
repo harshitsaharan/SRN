@@ -95,6 +95,10 @@ export class SrnDspPipeline {
   private spatialDryGain: GainNode | null = null;
   private spatialHaasGain: GainNode | null = null;
   private spatialReverbGain: GainNode | null = null;
+  private spatialConvolver: ConvolverNode | null = null;
+  private spatialConvolverLive = false;
+  private spatialSource: AudioNode | null = null;
+  private convolverDetachTimer: number | null = null;
   private spatialEnabled = false;
 
   private analyser: AnalyserNode | null = null;
@@ -562,7 +566,11 @@ export class SrnDspPipeline {
     // Convolver stereo reverb tail
     const convolver = ctx.createConvolver();
     convolver.buffer = createImpulseResponse(ctx, 1.6, 3.2);
-    singSumNode.connect(convolver);
+    // The reverb is only wired in while Spatial is on: a convolver left connected costs CPU on every
+    // phone even at zero gain, which is a common cause of audio breaking up on mid-range devices.
+    this.spatialConvolver = convolver;
+    this.spatialSource = singSumNode;
+    this.spatialConvolverLive = false;
     convolver.connect(this.spatialReverbGain);
     this.spatialReverbGain.connect(spatialSum);
 
@@ -584,23 +592,23 @@ export class SrnDspPipeline {
     // Gentle peak tamer (soft knee, moderate ratio) followed by a soft clipper, so peaks round off
     // smoothly instead of being squashed by a hard 20:1 limiter or hard-clipped at the output.
     this.compressor = ctx.createDynamicsCompressor();
-    this.compressor.threshold.value = -3;
-    this.compressor.knee.value = 3;
-    this.compressor.ratio.value = 4;
+    this.compressor.threshold.value = -1;
+    this.compressor.knee.value = 2;
+    this.compressor.ratio.value = 3;
     this.compressor.attack.value = 0.005;
     this.compressor.release.value = 0.2;
 
     const softClip = ctx.createWaveShaper();
     const curveSize = 4096;
     const curve = new Float32Array(curveSize);
-    const kneeStart = 0.85;
+    const kneeStart = 0.95;
     for (let i = 0; i < curveSize; i++) {
       const x = (i / (curveSize - 1)) * 2 - 1;
       const a = Math.abs(x);
       curve[i] = Math.sign(x) * (a <= kneeStart ? a : kneeStart + (1 - kneeStart) * Math.tanh((a - kneeStart) / (1 - kneeStart)));
     }
     softClip.curve = curve;
-    softClip.oversample = '4x';
+    softClip.oversample = '2x';
 
     spatialSum.connect(crystalShelf);
     crystalShelf.connect(this.analyser);
@@ -1175,6 +1183,28 @@ export class SrnDspPipeline {
   private applySpatialGains(enabled: boolean) {
     if (!this.ctx || !this.spatialDryGain || !this.spatialHaasGain || !this.spatialReverbGain) return;
     const now = this.ctx.currentTime;
+    if (this.spatialConvolver && this.spatialSource) {
+      if (this.convolverDetachTimer !== null) {
+        window.clearTimeout(this.convolverDetachTimer);
+        this.convolverDetachTimer = null;
+      }
+      if (enabled && !this.spatialConvolverLive) {
+        this.spatialSource.connect(this.spatialConvolver);
+        this.spatialConvolverLive = true;
+      } else if (!enabled && this.spatialConvolverLive) {
+        this.convolverDetachTimer = window.setTimeout(() => {
+          this.convolverDetachTimer = null;
+          if (this.spatialConvolverLive && this.spatialConvolver && this.spatialSource) {
+            try {
+              this.spatialSource.disconnect(this.spatialConvolver);
+            } catch {
+              // already disconnected
+            }
+            this.spatialConvolverLive = false;
+          }
+        }, 300);
+      }
+    }
     if (enabled) {
       // Sums to ~1.0 (was 1.37): the wide mode keeps the same loudness instead of pushing into the limiter.
       this.spatialDryGain.gain.setTargetAtTime(0.62, now, 0.03);

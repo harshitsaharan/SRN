@@ -1638,6 +1638,28 @@ function scoreTrackRelevance(track: Track, queryLower: string): number {
  * Searches worldwide music across JioSaavn 320k, Official Apple Catalog, Piped/YouTube Music, Invidious, and Audius in parallel,
  * filtering out fan compilations and ranking authentic artist tracks first.
  */
+/**
+ * Resolves with the promise's value, or with `fallback` once `ms` has passed or `cutoff` fires (or the promise fails).
+ * A slow or dead provider then costs the person its own results only, never the whole list.
+ */
+function orFallback<T>(promise: Promise<T>, fallback: T, ms: number, cutoff?: Promise<unknown>): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const done = (v: T) => resolve(v);
+    const timer = setTimeout(() => done(fallback), ms);
+    cutoff?.then(() => done(fallback));
+    promise.then(
+      (v) => {
+        clearTimeout(timer);
+        done(v);
+      },
+      () => {
+        clearTimeout(timer);
+        done(fallback);
+      }
+    );
+  });
+}
+
 export async function searchOnlineCatalogPage(
   rawQuery: string,
   startPage = 1,
@@ -1646,13 +1668,22 @@ export async function searchOnlineCatalogPage(
   const cleanQuery = rawQuery.trim() || 'Global Top Hits';
   const queryLower = cleanQuery.toLowerCase();
 
+  // The main JioSaavn page decides when results are ready; the other providers get a short grace window
+  // after it (and a hard cap) instead of making every search wait for the slowest one.
+  const emptyPage = { tracks: [] as Track[], total: 0 };
+  const p1Promise = fetchSaavnSongsPage(cleanQuery, startPage, 35, signal);
+  const grace = p1Promise.then(
+    () => new Promise((r) => setTimeout(r, 1400)),
+    () => new Promise((r) => setTimeout(r, 1400))
+  );
+  const side = <T,>(promise: Promise<T>, fb: T) => orFallback(promise, fb, 4500, grace);
   const [p1, p2, artists, appleSongs, globalTracks, audiusTracks] = await Promise.all([
-    fetchSaavnSongsPage(cleanQuery, startPage, 35, signal),
-    startPage === 1 ? fetchSaavnSongsPage(cleanQuery, startPage + 1, 25, signal) : Promise.resolve({ tracks: [], total: 0 }),
-    startPage === 1 ? searchMatchingArtists(cleanQuery, 4, signal) : Promise.resolve([]),
-    startPage === 1 ? searchAppleOfficialSongs(cleanQuery, 20, signal) : Promise.resolve([]),
-    startPage === 1 ? searchGlobalMusicProviders(cleanQuery, 18, signal) : Promise.resolve([]),
-    startPage === 1 ? searchAudiusCatalog(cleanQuery, 10, signal) : Promise.resolve([]),
+    orFallback(p1Promise, emptyPage, 7000),
+    startPage === 1 ? side(fetchSaavnSongsPage(cleanQuery, startPage + 1, 25, signal), emptyPage) : Promise.resolve(emptyPage),
+    startPage === 1 ? side(searchMatchingArtists(cleanQuery, 4, signal), []) : Promise.resolve([]),
+    startPage === 1 ? side(searchAppleOfficialSongs(cleanQuery, 20, signal), [] as Track[]) : Promise.resolve([] as Track[]),
+    startPage === 1 ? side(searchGlobalMusicProviders(cleanQuery, 18, signal), [] as Track[]) : Promise.resolve([] as Track[]),
+    startPage === 1 ? side(searchAudiusCatalog(cleanQuery, 10, signal), [] as Track[]) : Promise.resolve([] as Track[]),
   ]);
 
   const ytByKey = new Map<string, Track>();
@@ -2444,12 +2475,12 @@ async function requestYtNext(videoId: string, signal?: AbortSignal): Promise<unk
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
       },
       data: YT_MUSIC_NEXT_BODY(videoId),
-      connectTimeout: 6500,
-      readTimeout: 6500,
+      connectTimeout: 4500,
+      readTimeout: 4500,
     });
     return typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
   }
-  return httpGetJson<unknown>(`/api/yt-next?v=${encodeURIComponent(videoId)}`, 6500, signal);
+  return httpGetJson<unknown>(`/api/yt-next?v=${encodeURIComponent(videoId)}`, 4500, signal);
 }
 
 function relatedToTracks(
@@ -2528,7 +2559,10 @@ export async function fetchYtNextMix(videoId: string, limit = 30, signal?: Abort
   if (!videoId || signal?.aborted) return [];
 
   // 1. YouTube's own radio, one retry because a first request on a cold mobile connection often times out.
+  const radioStart = Date.now();
   for (let attempt = 0; attempt < 2 && !signal?.aborted; attempt++) {
+    // A second try is only worth it when the first failed fast; after a long wait go straight to the backup.
+    if (attempt === 1 && Date.now() - radioStart > 3000) break;
     try {
       const data = await requestYtNext(videoId, signal);
       if (signal?.aborted) return [];
@@ -2711,7 +2745,9 @@ export async function fetchSmartShuffleRecommendations(
   );
 
   const [artistCtxInitial, exactSeedSearch, appleArtistRes, radioTracks] = await Promise.all([
-    hasValidArtist && !skipRegionalSaavnForSeed ? fetchArtistRadioContext(primaryArtist, signal) : Promise.resolve(null),
+    hasValidArtist && !skipRegionalSaavnForSeed
+      ? orFallback(fetchArtistRadioContext(primaryArtist, signal), null, 6000)
+      : Promise.resolve(null),
     !initialLanguage && !skipRegionalSaavnForSeed && seedTrack.title
       ? fetchSaavnSongsPage(
           `${cleanTitleQuery || seedTrack.title} ${

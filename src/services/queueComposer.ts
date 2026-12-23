@@ -458,6 +458,15 @@ function hasSharedCredit(a: Track, b: Track): boolean {
   return false;
 }
 
+const COMPILATION_ALBUM_RE =
+  /\b(best of|greatest hits|hits of|unforgettable|jukebox|collection|top \d+|love songs|romantic songs|bollywood (love |romantic |party )?songs|(songs|hits|mix) vol(ume)?\.? ?\d+|vol(ume)?\.? ?\d+)\b/i;
+
+/** A song that only appears on a "Best of / Love Songs Vol. 4" compilation is usually a cover or re-upload of the real one. */
+function compilationAlbumPenalty(cand: Track): number {
+  const album = cand.album || '';
+  return album && COMPILATION_ALBUM_RE.test(album) ? -0.22 : 0;
+}
+
 /** Songs from the seed's own years sit together: close years add to the score, far-away years take from it. */
 function eraBonus(seed: Track, cand: Track): number {
   const a = seed.releaseYear;
@@ -829,6 +838,7 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
         (seedSceneId && (sceneOfArtist(cand.track.artist, cand.track.title) === seedSceneId) ? 0.1 : 0) +
         eraBonus(seedTrack, cand.track) +
         popularityBonus(cand.track) +
+        compilationAlbumPenalty(cand.track) +
         energyGapPenalty(seedTrack, cand.track);
 
       if (stage === 1) {
