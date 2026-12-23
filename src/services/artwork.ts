@@ -26,11 +26,19 @@ export function hdCoverUrl(url: string | undefined | null): string {
 
 /** If a rewritten URL does not exist, this is the safe smaller version of it. */
 export function fallbackCoverUrl(failed: string): string | null {
+  // Any other YouTube thumbnail form (webp, hq720, sddefault, ...) that does not exist: the classic one always does.
+  const yt = /^https?:\/\/i\d?\.ytimg\.com\/vi(?:_webp)?\/([\w-]{6,15})\/(?!hqdefault\.jpg)/i.exec(failed);
+  if (yt && !/\/maxresdefault\.jpg/i.test(failed)) return `https://i.ytimg.com/vi/${yt[1]}/hqdefault.jpg`;
+  if (/saavncdn\.com/i.test(failed) && /-(500x500|350x350)\./i.test(failed)) return failed.replace(/-(500x500|350x350)\./i, '-150x150.');
   if (/\/maxresdefault\.jpg/i.test(failed)) return failed.replace(/\/maxresdefault\.jpg.*$/i, '/hqdefault.jpg');
   if (/mzstatic\.com/i.test(failed) && /\/1200x1200bb\./i.test(failed)) return failed.replace('/1200x1200bb.', '/600x600bb.');
   if (/=w1200-h1200-l90-rj$/i.test(failed)) return failed.replace(/=w1200-h1200-l90-rj$/i, '=w544-h544-l90-rj');
   return null;
 }
+
+const PLACEHOLDER_COVER = `data:image/svg+xml;utf8,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5b2a45"/><stop offset="1" stop-color="#1c1420"/></linearGradient></defs><rect width="200" height="200" fill="url(#g)"/><g fill="none" stroke="#ffffff" stroke-opacity=".55" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M122 62v66"/><path d="M122 62l30-8v62"/><circle cx="104" cy="130" r="17" fill="#ffffff" fill-opacity=".2"/><circle cx="134" cy="118" r="17" fill="#ffffff" fill-opacity=".2"/></g></svg>'
+)}`;
 
 let installed = false;
 
@@ -42,11 +50,23 @@ export function installCoverFallback(): void {
     'error',
     (event) => {
       const img = event.target;
-      if (!(img instanceof HTMLImageElement) || img.dataset.coverFallback === '1') return;
-      const next = fallbackCoverUrl(img.currentSrc || img.src);
-      if (!next) return;
-      img.dataset.coverFallback = '1';
-      img.src = next;
+      if (!(img instanceof HTMLImageElement)) return;
+      const failedSrc = img.currentSrc || img.src;
+      if (!failedSrc || failedSrc.startsWith('data:')) return;
+      // React reuses the same <img> for the next song: a new src that we did not set starts the chain again.
+      if (img.dataset.coverSet !== failedSrc) delete img.dataset.coverFallback;
+      const next = img.dataset.coverFallback === '1' ? null : fallbackCoverUrl(failedSrc);
+      if (next) {
+        img.dataset.coverFallback = '1';
+        img.dataset.coverSet = next;
+        img.src = next;
+        return;
+      }
+      // Nothing better exists for this cover: show a clean placeholder instead of a broken-image icon.
+      img.dataset.coverFallback = 'placeholder';
+      img.dataset.coverSet = PLACEHOLDER_COVER;
+      img.removeAttribute('srcset');
+      img.src = PLACEHOLDER_COVER;
     },
     true
   );
@@ -54,12 +74,15 @@ export function installCoverFallback(): void {
     'load',
     (event) => {
       const img = event.target;
-      if (!(img instanceof HTMLImageElement) || img.dataset.coverFallback === '1') return;
+      if (!(img instanceof HTMLImageElement)) return;
       const src = img.currentSrc || img.src;
+      if (img.dataset.coverSet !== src) delete img.dataset.coverFallback;
+      if (img.dataset.coverFallback === '1') return;
       if (/\/maxresdefault\.jpg/i.test(src) && img.naturalWidth === 120 && img.naturalHeight === 90) {
         const next = fallbackCoverUrl(src);
         if (!next) return;
         img.dataset.coverFallback = '1';
+        img.dataset.coverSet = next;
         img.src = next;
       }
     },

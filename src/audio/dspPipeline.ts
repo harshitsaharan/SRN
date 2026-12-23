@@ -66,6 +66,8 @@ export class SrnDspPipeline {
   private deckB: HTMLAudioElement;
   private fallbackDeck: HTMLAudioElement;
   private usingFallback = false;
+  private cleanPathActive = false;
+  private crossfadeWanted = false;
   private activeDeck: 'A' | 'B' = 'A';
 
   private sourceA: MediaElementAudioSourceNode | null = null;
@@ -627,6 +629,36 @@ export class SrnDspPipeline {
     return ctx;
   }
 
+  private effectsWanted(): boolean {
+    return this.crossfadeWanted || this.eqGains.some((g) => Math.abs(g) > 0.05) || this.spatialEnabled || this.singMode !== 'off';
+  }
+
+  /** An effect was switched on while the clean path is playing: move the current song into the effects graph. */
+  private rehomeIfNeeded(): void {
+    if (!this.cleanPathActive || !this.usingFallback || !this.effectsWanted()) return;
+    const el = this.fallbackDeck;
+    const src = el.currentSrc || el.src;
+    if (!src) return;
+    const resumeAt = el.currentTime;
+    const wasPlaying = !el.paused;
+    this.cleanPathActive = false;
+    void this.loadAndPlay(src, wasPlaying)
+      .then(() => {
+        if (this.usingFallback) return;
+        const active = this.getActiveElement();
+        const seek = () => {
+          try {
+            active.currentTime = resumeAt;
+          } catch {
+            // not seekable yet
+          }
+        };
+        if (active.readyState >= 1) seek();
+        else active.addEventListener('loadedmetadata', seek, { once: true });
+      })
+      .catch(() => {});
+  }
+
   private getNormalizedDeckGain(): number {
     // Leave real digital headroom: loud masters + EQ + spatial otherwise hit the limiter and sound crushed.
     return this.loudnessNormalization ? 0.86 : 0.92;
@@ -729,6 +761,16 @@ export class SrnDspPipeline {
     if (signal?.aborted || seq !== this.loadSeq) return;
     this.onBufferingChange?.(true);
 
+    // Clean path: with no EQ, Spatial or Sing mode the song goes straight from the decoder to the
+    // output, like a normal media player. Routing through Web Audio resamples and adds buffers, which on
+    // Bluetooth earphones and car stereos is what makes the sound crackle and break up.
+    this.cleanPathActive = false;
+    if (!this.effectsWanted() && /^(https?:|blob:)/.test(audioUrl)) {
+      this.cleanPathActive = true;
+      await this.loadFallbackDeck(audioUrl, autoplay, seq, signal);
+      return;
+    }
+
     let ctx: AudioContext;
     try {
       ctx = await this.ensureContext(autoplay);
@@ -812,6 +854,9 @@ export class SrnDspPipeline {
   ): Promise<void> {
     const seq = ++this.loadSeq;
     this.cancelCrossfade();
+    // Automix is on: crossfading needs two decks inside the effects graph from here on.
+    this.crossfadeWanted = true;
+    this.cleanPathActive = false;
     if (this.usingFallback) {
       await this.loadAndPlay(nextAudioUrl, true, signal);
       return;
@@ -988,6 +1033,8 @@ export class SrnDspPipeline {
    * starts audio immediately without cold AudioContext construction delay.
    */
   public warmUp(): void {
+    // The clean path needs no AudioContext; an idle one would only keep a second output stream open.
+    if (!this.effectsWanted()) return;
     void this.ensureContext(true).catch(() => {});
   }
 
@@ -1025,6 +1072,12 @@ export class SrnDspPipeline {
   public async play(): Promise<void> {
     if (this.usingFallback) {
       if (this.fallbackDeck.src) await this.fallbackDeck.play();
+      return;
+    }
+    const restored = this.getActiveElement();
+    if (!this.effectsWanted() && restored.src && /^(https?:|blob:)/.test(restored.src)) {
+      this.cleanPathActive = true;
+      await this.loadFallbackDeck(restored.src, true, ++this.loadSeq, undefined, restored.currentTime);
       return;
     }
     const ctx = await this.ensureContext(true);
@@ -1097,6 +1150,7 @@ export class SrnDspPipeline {
   public setEqGains(gains: number[]): void {
     const sanitized = sanitizeEqGains(gains);
     this.eqGains = sanitized;
+    this.rehomeIfNeeded();
     if (this.ctx) {
       const now = this.ctx.currentTime;
       if (this.preEqTrimGain) {
@@ -1154,6 +1208,7 @@ export class SrnDspPipeline {
 
   public setSingMode(mode: SingMode): void {
     this.singMode = mode;
+    this.rehomeIfNeeded();
     this.applySingGains(mode);
   }
 
@@ -1220,6 +1275,7 @@ export class SrnDspPipeline {
   public setSpatialEnabled(enabled: boolean): void {
     this.spatialEnabled = enabled;
     this.applySpatialGains(enabled);
+    this.rehomeIfNeeded();
   }
 
   public getAnalyser(): AnalyserNode | null {
