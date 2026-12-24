@@ -1,3 +1,4 @@
+import { cleanSongTitle } from './lyricsUtils';
 import { sceneOfArtist, scenePeers, scenesCompatible, seedScene } from './sceneArtists.ts';
 import { dedupeArtistAliases } from './artistAliases';
 import { wideYoutubeThumb } from './artwork';
@@ -1432,6 +1433,17 @@ interface AppleSongSearchResponse {
     releaseDate?: string;
     previewUrl?: string;
   }[];
+}
+
+/** A 30 s preview clip for one exact song (matched by title), so the playing song's energy can be measured. */
+export async function findPreviewClipFor(track: Track, signal?: AbortSignal): Promise<string | undefined> {
+  if (track.previewUrl) return track.previewUrl;
+  const wanted = normalizeTitleKey(cleanSongTitle(track.title || ''));
+  if (!wanted) return undefined;
+  const artist = splitArtistCredits(track.artist || '')[0] ?? '';
+  const results = await orFallback(searchAppleOfficialSongs(`${track.title} ${artist}`.trim(), 6, signal), [] as Track[], 4000);
+  const hit = results.find((t) => t.previewUrl && normalizeTitleKey(cleanSongTitle(t.title)) === wanted);
+  return hit?.previewUrl;
 }
 
 async function searchAppleOfficialSongs(

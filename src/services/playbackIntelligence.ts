@@ -1,7 +1,7 @@
 import { sceneOfArtist, scenesCompatible, seedScene } from './sceneArtists';
 import { warmPreviewFeatures } from './previewAnalyzer';
 import { injectFavouriteTwist } from './queueTwist';
-import { withMeasuredFeatures } from './audioFeatures';
+import { featureKeyFor, loadAudioFeatures, withMeasuredFeatures } from './audioFeatures';
 import { PlaybackEvent, QueueMode, Track } from '../types/music';
 import {
   loadImportedTrackMetadata,
@@ -9,7 +9,7 @@ import {
   savePlaybackEvent,
 } from '../storage/indexedDb';
 import { loadFlowStats, loadSavedOnlineTracks } from '../storage/localSettings';
-import { fetchSmartShuffleRecommendations, getResolvedSeedGenre } from './ytMusicCatalog';
+import { fetchSmartShuffleRecommendations, findPreviewClipFor, getResolvedSeedGenre } from './ytMusicCatalog';
 import { inferGenreFamily } from './genreFamily';
 import { recommendCandidates } from './recommendationAlgorithms';
 
@@ -74,7 +74,10 @@ export async function getRecommendedTracks({
 
   const excluded = new Set([currentTrackId, ...excludeTrackIds]);
   const since = Date.now() - 7 * 86400000;
-  const [events, candidates] = await Promise.all([
+  const knownFeatures = loadAudioFeatures();
+  const seedNeedsClip =
+    typeof currentTrack.energy !== 'number' && !knownFeatures[currentTrack.id] && !knownFeatures[featureKeyFor(currentTrack)];
+  const [events, candidates, seedClip] = await Promise.all([
     loadPlaybackEvents(userId, since),
     fetchSmartShuffleRecommendations(
       currentTrack,
@@ -83,10 +86,12 @@ export async function getRecommendedTracks({
       Math.max(limit * 3, 24),
       signal
     ),
+    seedNeedsClip ? findPreviewClipFor(currentTrack, signal).catch(() => undefined) : Promise.resolve(undefined),
   ]);
   if (signal?.aborted) return [];
   // Measure energy and tempo of not-yet-heard songs from their short preview clips (time-boxed).
-  await warmPreviewFeatures([currentTrack, ...candidates]);
+  // The playing song is measured first (its own clip is looked up when it has none), then as many candidates as time allows.
+  await warmPreviewFeatures([seedClip ? { ...currentTrack, previewUrl: seedClip } : currentTrack, ...candidates], 4500, 18);
   if (signal?.aborted) return [];
   const recentEvents = events.filter((event) => event.created_at >= since);
   const now = Date.now();

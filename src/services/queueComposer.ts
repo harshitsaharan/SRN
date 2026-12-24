@@ -484,8 +484,17 @@ function eraBonus(seed: Track, cand: Track): number {
 }
 
 /** A measured energy gap (soft ballad next to a party song) lowers a song's score, scaled by how big the gap is. */
+const PARTY_WORDS_RE = /\b(party|club|dj|dance|disco|dhol|nachle?|naach|desi beat|bass boosted|item)\b/i;
+
 function energyGapPenalty(seed: Track, cand: Track): number {
-  if (typeof seed.energy !== 'number' || typeof cand.energy !== 'number') return 0;
+  const seedIsParty = PARTY_WORDS_RE.test(`${seed.title} ${seed.album ?? ''}`);
+  // Without a measurement, a song whose own title or album says "party / club / dance" still should not follow a calm song.
+  const calmSeed = typeof seed.energy === 'number' ? seed.energy < 0.5 : !seedIsParty;
+  if (typeof cand.energy !== 'number') {
+    if (!calmSeed) return 0;
+    return PARTY_WORDS_RE.test(`${cand.title} ${cand.album ?? ''}`) ? -0.14 : typeof seed.energy === 'number' ? -0.04 : 0;
+  }
+  if (typeof seed.energy !== 'number') return 0;
   const gap = Math.abs(seed.energy - cand.energy);
   return gap > 0.15 ? -(gap - 0.15) * 0.9 : 0;
 }
