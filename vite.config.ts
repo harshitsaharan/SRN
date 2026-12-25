@@ -157,8 +157,8 @@ function attachSrnMiddlewares(middlewares: Connect.Server) {
               v.title?.runs?.map((r: { text?: string }) => r.text || '').join('') || q;
             const rawArtist =
               v.ownerText?.runs?.map((r: { text?: string }) => r.text || '').join('') ||
-              'YouTube Music';
-            const artist = rawArtist.replace(/\s*-\s*Topic$/i, '').trim() || 'YouTube Music';
+              'Unknown artist';
+            const artist = rawArtist.replace(/\s*-\s*Topic$/i, '').trim() || 'Unknown artist';
             const lengthText = v.lengthText?.simpleText;
             if (!lengthText) continue;
             const duration = parseDurationText(lengthText);

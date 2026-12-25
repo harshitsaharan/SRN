@@ -765,10 +765,10 @@ test('stream health counts successes and failures per source and lists the most 
   recordStreamAttempt('Piped a', false, 2);
   recordStreamAttempt('Catalog', true, 3);
   recordStreamAttempt('Catalog', false, 4);
-  recordStreamAttempt('YouTube (app)', true, 5);
+  recordStreamAttempt('Stream (app)', true, 5);
   recordStreamAttempt('   ', true);
   const health = getStreamHealth();
-  assert.deepEqual(health.map((h) => h.source), ['YouTube (app)', 'Catalog', 'Piped a']);
+  assert.deepEqual(health.map((h) => h.source), ['Stream (app)', 'Catalog', 'Piped a']);
   const catalog = health.find((h) => h.source === 'Catalog')!;
   assert.equal(catalog.ok, 1);
   assert.equal(catalog.fail, 1);

@@ -3805,16 +3805,6 @@ export function App() {
     });
   }, [userProfile.id, userProfile.authProtected]);
 
-  // Accounts that signed in before cloud backup existed have no cloud key until the password is typed once.
-  useEffect(() => {
-    if (!userProfile.authProtected || !userProfile.id || !userProfile.email || isSessionLocked(userProfile)) return;
-    if (getCloudLocator(userProfile.id)) return;
-    const timer = window.setTimeout(() => {
-      showToast('Cloud backup is off: tap Lock & Sign Out, then log in once to turn it on');
-    }, 6000);
-    return () => window.clearTimeout(timer);
-  }, [userProfile.id, userProfile.authProtected, userProfile.email, showToast]);
-
   // "Stay signed in" follows the profile's launch-login setting. Accounts made before this setting
   // existed defaulted to asking on every launch; switch them once so login is not asked again and again.
   useEffect(() => {

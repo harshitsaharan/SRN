@@ -1132,8 +1132,8 @@ async function searchNativeOrProxyYt(
           if (duration < 40) continue;
           const title = v.title?.runs?.map((r: { text?: string }) => r.text || '').join('') || cleanQuery;
           const rawArtist =
-            v.ownerText?.runs?.map((r: { text?: string }) => r.text || '').join('') || 'YouTube Music';
-          const artist = cleanYoutubeChannelName(rawArtist) || 'YouTube Music';
+            v.ownerText?.runs?.map((r: { text?: string }) => r.text || '').join('') || 'Unknown artist';
+          const artist = cleanYoutubeChannelName(rawArtist) || 'Unknown artist';
           if (isCompilationOrJunkVideo(title, duration, artist, cleanQuery)) continue;
           const thumbs = v.thumbnail?.thumbnails || [];
           const thumbnail =
@@ -1145,7 +1145,7 @@ async function searchNativeOrProxyYt(
               artist,
               duration,
               thumbnail,
-              sourceLabel: 'YouTube Music Full Song',
+              sourceLabel: 'Full song',
             })
           );
           if (tracks.length >= limit) return tracks;
@@ -1173,7 +1173,7 @@ async function searchNativeOrProxyYt(
           artist: cleanYoutubeChannelName(item.artist) || item.artist,
           duration: Number(item.duration) || 225,
           thumbnail: item.thumbnail,
-          sourceLabel: 'YouTube Music Full Song',
+          sourceLabel: 'Full song',
         })
       );
   } catch {
@@ -1383,7 +1383,7 @@ export async function resolveTrackStreamUrl(
       );
     const bestUrl = await raceFirstTruthy([
       tracked('Catalog (JioSaavn / Audius)', directCatalogPromise),
-      Capacitor.isNativePlatform() ? tracked('YouTube (app)', nativeYtPromise) : nativeYtPromise,
+      Capacitor.isNativePlatform() ? tracked('Stream (app)', nativeYtPromise) : nativeYtPromise,
       ...pipedTasks.map((t, i) => tracked(`Piped ${hostLabel(PIPED_INSTANCES[i])}`, t)),
       ...invidiousTasks.map((t, i) => tracked(`Invidious ${hostLabel(INVIDIOUS_INSTANCES[i])}`, t)),
     ]);
@@ -2511,10 +2511,10 @@ function relatedToTracks(
       ...makeYtGlobalTrack({
         videoId: item.videoId,
         title: item.title,
-        artist: cleanYoutubeChannelName(item.artist) || 'YouTube Music',
+        artist: cleanYoutubeChannelName(item.artist) || 'Unknown artist',
         duration: item.duration || 220,
         thumbnail: item.thumbnail,
-        sourceLabel: 'YouTube Music Radio',
+        sourceLabel: 'Radio',
       }),
       radioRank: out.length,
       fromRadio: true,
@@ -2580,7 +2580,7 @@ export async function fetchYtNextMix(videoId: string, limit = 30, signal?: Abort
       if (signal?.aborted) return [];
       const parsed = parseYtNextResponse(data, videoId, limit);
       if (parsed.length > 0) {
-        recordStreamAttempt('Queue radio: YouTube', true);
+        recordStreamAttempt('Queue radio', true);
         return parsed.map((item, radioRank) => ({
           ...makeYtGlobalTrack({
             videoId: item.videoId,
@@ -2588,7 +2588,7 @@ export async function fetchYtNextMix(videoId: string, limit = 30, signal?: Abort
             artist: item.artist,
             duration: item.duration,
             thumbnail: item.thumbnail,
-            sourceLabel: 'YouTube Music Radio',
+            sourceLabel: 'Radio',
           }),
           radioRank,
           fromRadio: true,
@@ -2598,7 +2598,7 @@ export async function fetchYtNextMix(videoId: string, limit = 30, signal?: Abort
       // Fall through to the retry / backup below.
     }
   }
-  recordStreamAttempt('Queue radio: YouTube', false);
+  recordStreamAttempt('Queue radio', false);
   if (signal?.aborted) return [];
 
   // 2. Backup: related videos from Piped / Invidious.
@@ -2658,7 +2658,7 @@ const seedGenreCache = new Map<string, string>();
 
 /** Genre found for a playing song by the last recommendation lookup (used to rank the same candidates). */
 function describePickReason(seed: Track, candidate: Track): string {
-  if (candidate.fromRadio) return 'YouTube radio';
+  if (candidate.fromRadio) return 'Radio mix';
   if (normalizeTitleKey(splitArtistCredits(candidate.artist)[0] ?? '') === normalizeTitleKey(splitArtistCredits(seed.artist)[0] ?? '')) {
     return 'Same artist';
   }

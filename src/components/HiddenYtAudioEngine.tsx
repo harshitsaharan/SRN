@@ -146,7 +146,7 @@ export const HiddenYtAudioEngine = React.forwardRef<HiddenYtHandle, HiddenYtAudi
               },
               onError: () => {
                 if (destroyed || !activeVideoRef.current) return;
-                callbacksRef.current.onError('Stream unavailable on YouTube player');
+                callbacksRef.current.onError('Stream unavailable');
               },
             },
           });

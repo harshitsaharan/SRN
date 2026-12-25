@@ -545,65 +545,12 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
               setSelectedArtist(null);
               setQuery('');
             }}
-            className="absolute right-11 top-1/2 -translate-y-1/2 p-1.5 rounded-full hover:bg-white/10"
+            className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 rounded-full hover:bg-white/10"
             aria-label="Clear search"
           >
             <X className="w-4 h-4" />
           </button>
         )}
-        <button
-          type="button"
-          onClick={() => setScope((current) => current === 'online' ? 'library' : 'online')}
-          className={`absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-2 transition ${
-            scope === 'library' ? 'bg-white text-black' : 'text-white/70 hover:bg-white/10 hover:text-white'
-          }`}
-          aria-label={scope === 'library' ? 'Search online catalog' : 'Search library only'}
-          title={scope === 'library' ? 'Search online catalog' : 'Search library only'}
-        >
-          <Globe className="w-4 h-4" />
-        </button>
-      </div>
-
-      {/* Source Switcher (Online Catalog vs Library) */}
-      <div className="flex items-center gap-2">
-        <div
-          className={`grid flex-1 max-w-xs grid-cols-2 gap-1 rounded-full p-1 ${
-            isLight ? 'bg-black/[0.05]' : 'bg-white/[0.07]'
-          }`}
-          role="tablist"
-          aria-label="Search source"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={scope === 'online'}
-            onClick={() => setScope('online')}
-            className={`rounded-full py-1.5 text-xs font-bold transition ${
-              scope === 'online'
-                ? isLight
-                  ? 'bg-zinc-900 text-white shadow'
-                  : 'bg-white text-black shadow'
-                : muted
-            }`}
-          >
-            Online
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={scope === 'library'}
-            onClick={() => setScope('library')}
-            className={`rounded-full py-1.5 text-xs font-bold transition ${
-              scope === 'library'
-                ? isLight
-                  ? 'bg-zinc-900 text-white shadow'
-                  : 'bg-white text-black shadow'
-                : muted
-            }`}
-          >
-            Library
-          </button>
-        </div>
       </div>
 
       {/* Mobile Floating Thumb-Reach Search Bottom Dock (Matches Video 00:39 - 00:45) */}
