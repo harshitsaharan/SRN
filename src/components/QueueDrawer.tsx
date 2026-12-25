@@ -401,9 +401,6 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
                         >
                           <div className="text-[14px] font-bold leading-snug line-clamp-2 break-words">{track.title}</div>
                           <div className="text-[12px] opacity-65 truncate">{track.artist}</div>
-                          {track.smartReason && (
-                            <div className="text-[10.5px] opacity-50 truncate">{track.smartReason}</div>
-                          )}
                         </div>
                         <div className="flex items-center shrink-0">
                           <button
