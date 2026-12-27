@@ -67,6 +67,7 @@ export class SrnDspPipeline {
   private fallbackDeck: HTMLAudioElement;
   private usingFallback = false;
   private cleanPathActive = false;
+  private loudBoost = false;
   private crossfadeWanted = false;
   private activeDeck: 'A' | 'B' = 'A';
 
@@ -594,11 +595,11 @@ export class SrnDspPipeline {
     // Gentle peak tamer (soft knee, moderate ratio) followed by a soft clipper, so peaks round off
     // smoothly instead of being squashed by a hard 20:1 limiter or hard-clipped at the output.
     this.compressor = ctx.createDynamicsCompressor();
-    this.compressor.threshold.value = -1;
-    this.compressor.knee.value = 2;
-    this.compressor.ratio.value = 3;
+    this.compressor.threshold.value = this.loudBoost ? -9 : -1;
+    this.compressor.knee.value = this.loudBoost ? 8 : 2;
+    this.compressor.ratio.value = this.loudBoost ? 4 : 3;
     this.compressor.attack.value = 0.005;
-    this.compressor.release.value = 0.2;
+    this.compressor.release.value = this.loudBoost ? 0.12 : 0.2;
 
     const softClip = ctx.createWaveShaper();
     const curveSize = 4096;
@@ -630,7 +631,7 @@ export class SrnDspPipeline {
   }
 
   private effectsWanted(): boolean {
-    return this.crossfadeWanted || this.eqGains.some((g) => Math.abs(g) > 0.05) || this.spatialEnabled || this.singMode !== 'off';
+    return this.loudBoost || this.crossfadeWanted || this.eqGains.some((g) => Math.abs(g) > 0.05) || this.spatialEnabled || this.singMode !== 'off';
   }
 
   /** An effect was switched on while the clean path is playing: move the current song into the effects graph. */
@@ -661,6 +662,7 @@ export class SrnDspPipeline {
 
   private getNormalizedDeckGain(): number {
     // Leave real digital headroom: loud masters + EQ + spatial otherwise hit the limiter and sound crushed.
+    if (this.loudBoost) return 1.9;
     return this.loudnessNormalization ? 0.86 : 0.92;
   }
 
@@ -1219,6 +1221,20 @@ export class SrnDspPipeline {
 
   public setAutomixStyle(style: AutomixStyle): void {
     this.automixStyle = style;
+  }
+
+  /** Louder, denser sound: +5.6 dB of gain into a firmer compressor, then the soft-clip catches the rest. */
+  public setLoudBoost(enabled: boolean): void {
+    this.loudBoost = enabled;
+    if (this.ctx && this.compressor) {
+      const now = this.ctx.currentTime;
+      this.compressor.threshold.setTargetAtTime(enabled ? -9 : -1, now, 0.05);
+      this.compressor.knee.setTargetAtTime(enabled ? 8 : 2, now, 0.05);
+      this.compressor.ratio.setTargetAtTime(enabled ? 4 : 3, now, 0.05);
+      this.compressor.release.setTargetAtTime(enabled ? 0.12 : 0.2, now, 0.05);
+    }
+    this.setLoudnessNormalization(this.loudnessNormalization);
+    this.rehomeIfNeeded();
   }
 
   public setLoudnessNormalization(enabled: boolean): void {

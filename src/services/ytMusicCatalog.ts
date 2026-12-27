@@ -1967,13 +1967,15 @@ export async function fetchOfficialAlbumTracks(
         album: song.collectionName || album.title,
         genre: album.genre || playable?.genre || 'Album',
         duration,
-        bitrateKbps: playable?.bitrateKbps ?? (previewUrl ? 96 : 0),
+        bitrateKbps: playable?.bitrateKbps ?? 256,
         sampleRate: playable?.sampleRate ?? 44100,
         channels: playable?.channels ?? 2,
         fileSizeBytes: playable?.fileSizeBytes ?? 0,
-        format: playable?.format ?? (previewUrl ? 'AAC Preview' : 'Unknown'),
+        format: playable?.format ?? 'Global Stream AAC',
         coverUrl: artwork,
-        audioUrl: playable?.audioUrl || previewUrl,
+        // Never the 30 s preview clip as the playable file: when no full stream matched, the player looks one up when the song starts.
+        audioUrl: playable?.audioUrl || '',
+        previewUrl: previewUrl || undefined,
         rawLrc: playable?.rawLrc,
         lyrics: playable?.lyrics ?? [],
         isBuiltIn: false,
@@ -1981,11 +1983,7 @@ export async function fetchOfficialAlbumTracks(
         addedAt: Date.now(),
         ytVideoId: playable?.ytVideoId,
         sourceTier: playable?.sourceTier ?? 'ytmusic',
-        sourceLabel: playable?.audioUrl
-          ? 'Official album · matched full-length stream'
-          : previewUrl
-            ? 'Official album · preview stream'
-            : 'Official album · stream unavailable',
+        sourceLabel: playable?.audioUrl ? 'Official album · matched full-length stream' : 'Official album',
         artistId: normalizeTitleKey(song.artistName!),
         albumId: album.id,
         genres: album.genre ? [album.genre] : [],

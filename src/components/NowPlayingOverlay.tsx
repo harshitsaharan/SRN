@@ -1200,6 +1200,20 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
               Bluetooth, headphones and speakers are switched from your phone&apos;s quick settings. SRN follows
               whichever output is active.
             </p>
+            <button
+              onClick={() => onUpdateSettings({ loudBoost: !settings.loudBoost })}
+              className={`w-full mb-2 flex items-center justify-between rounded-2xl px-4 py-3 text-left active:scale-[0.99] transition ${
+                settings.loudBoost ? 'bg-white text-black' : 'bg-white/10'
+              }`}
+            >
+              <span>
+                <span className="block text-sm font-bold">Loud &amp; clear</span>
+                <span className={`block text-[11px] ${settings.loudBoost ? 'text-black/60' : 'text-white/50'}`}>
+                  Louder, fuller sound. May crackle on some Bluetooth devices.
+                </span>
+              </span>
+              <span className="text-xs font-bold">{settings.loudBoost ? 'On' : 'Off'}</span>
+            </button>
             <div className="grid grid-cols-3 gap-2">
               <button
                 onClick={() => onUpdateSettings({ spatialEnabled: !settings.spatialEnabled })}

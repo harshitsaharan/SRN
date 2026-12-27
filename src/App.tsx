@@ -627,6 +627,7 @@ export function App() {
     dspPipeline.setSingMethod(settings.singMethod);
     dspPipeline.setAutomixStyle(settings.automixStyle);
     dspPipeline.setLoudnessNormalization(settings.loudnessNormalization);
+    dspPipeline.setLoudBoost(Boolean(settings.loudBoost));
     dspPipeline.setSpatialEnabled(settings.spatialEnabled);
     dspPipeline.setVolume(settings.volume, settings.muted);
     dspPipeline.setPlaybackRate(settings.playbackRate, settings.preservesPitch);
@@ -807,6 +808,9 @@ export function App() {
     }
     if (patch.loudnessNormalization !== undefined) {
       dspPipeline.setLoudnessNormalization(syncNext.loudnessNormalization);
+    }
+    if (patch.loudBoost !== undefined) {
+      dspPipeline.setLoudBoost(Boolean(syncNext.loudBoost));
     }
     if (patch.spatialEnabled !== undefined) {
       dspPipeline.setSpatialEnabled(syncNext.spatialEnabled);
@@ -1475,9 +1479,21 @@ export function App() {
     void playAtQueueIndex(prevIdx, false);
   }, [persistCurrentPlaybackState, playAtQueueIndex]);
 
+  const shortStreamGuardRef = useRef('');
+  const recoveryFnRef = useRef<((source: 'dsp' | 'yt', errMsg?: string) => Promise<void>) | null>(null);
+
   const handleEngineTimeUpdate = useCallback(
     (time: number, dur: number, allowAutomix: boolean) => {
         stateRef.current.currentTime = time;
+        // A 30 s preview clip standing in for a full song: look for the real stream once per song.
+        if (dur > 0 && dur < 45 && !usingHiddenYtRef.current) {
+          const { queueIds: gq, currentIndex: gi, tracksById: gm } = stateRef.current;
+          const gt = gi >= 0 && gq[gi] ? gm[gq[gi]] : undefined;
+          if (gt && !gt.isBuiltIn && gt.duration > 100 && shortStreamGuardRef.current !== gt.id) {
+            shortStreamGuardRef.current = gt.id;
+            void recoveryFnRef.current?.('dsp');
+          }
+        }
         const isPageHidden = typeof document !== 'undefined' && document.hidden;
         if (!isPageHidden && (Math.abs(time - lastUiTimeRef.current) >= 0.45 || time === 0)) {
           lastUiTimeRef.current = time;
@@ -1725,6 +1741,8 @@ export function App() {
     },
     [advanceNext, playAtQueueIndex, showToast]
   );
+
+  recoveryFnRef.current = handlePlaybackFailureRecovery;
 
   // Bind DSP pipeline callbacks once
   useEffect(() => {
