@@ -1243,7 +1243,8 @@ export async function resolveTrackStreamUrl(
   }
 
   const task = (async (): Promise<string | null> => {
-    const cleanTitle = stripTrackVariantKey(track.title) || normalizeTitleKey(track.title);
+    const tidyTitle = tidyVideoTitle(track.title, track.artist);
+    const cleanTitle = stripTrackVariantKey(tidyTitle) || normalizeTitleKey(tidyTitle);
     const primaryArtist = splitArtistCredits(track.artist)[0] || track.artist;
 
     const pipedTasks = PIPED_INSTANCES.map(async (instance) => {
@@ -1296,7 +1297,8 @@ export async function resolveTrackStreamUrl(
 
     // Also race direct catalog audio match (JioSaavn / Audius) so English/global tracks can use Web Audio DSP + EQ + Offline Save
     const directCatalogPromise = (async (): Promise<string | null> => {
-      if (!cleanTitle || cleanTitle.length < 2) return null;
+      // Symbol-only or very short titles ('!') cannot be matched safely by name; the exact video is used instead.
+      if (!cleanTitle || cleanTitle.length < 2 || cleanTitle.startsWith('sym:')) return null;
       const q = `${cleanTitle} ${primaryArtist}`.trim();
       const [saavn, audius] = await Promise.all([
         fetchSaavnSongsPage(q, 1, 5).catch(() => ({ tracks: [] as Track[], total: 0 })),
@@ -1310,9 +1312,8 @@ export async function resolveTrackStreamUrl(
         }
         const candKey = stripTrackVariantKey(cand.title) || normalizeTitleKey(cand.title);
         if (!candKey) continue;
-        const titleMatch =
-          candKey === cleanTitle ||
-          (cleanTitle.length >= 4 && (candKey.includes(cleanTitle) || cleanTitle.includes(candKey)));
+        // The exact video is already known, so the catalog copy must be the same song: same title, never just "contains".
+        const titleMatch = candKey === cleanTitle;
         if (!titleMatch) continue;
         if (!primaryArtist || primaryArtist === 'Artist' || isOfficialArtistTrack(cand, primaryArtist)) {
           return cand.audioUrl;
@@ -1524,8 +1525,9 @@ export async function resolveAlternateTrackSource(
 ): Promise<{ audioUrl?: string; ytVideoId?: string } | null> {
   if (signal?.aborted) return null;
   const primaryArtist = splitArtistCredits(track.artist)[0] || track.artist;
-  const cleanTitle = stripTrackVariantKey(track.title) || normalizeTitleKey(track.title);
-  const query = `${cleanTitle || track.title} ${primaryArtist}`.trim();
+  const tidyTitle = tidyVideoTitle(track.title, track.artist);
+  const cleanTitle = stripTrackVariantKey(tidyTitle) || normalizeTitleKey(tidyTitle);
+  const query = `${cleanTitle.startsWith('sym:') ? tidyTitle : cleanTitle || track.title} ${primaryArtist}`.trim();
   const [saavn, globalList] = await Promise.all([
     fetchSaavnSongsPage(query, 1, 8, signal),
     searchGlobalMusicProviders(query, 8, signal),
@@ -1536,10 +1538,11 @@ export async function resolveAlternateTrackSource(
     if (isCompilationOrJunkVideo(cand.title, cand.duration, cand.artist, query)) return false;
     const candTitle = stripTrackVariantKey(cand.title) || normalizeTitleKey(cand.title);
     if (!candTitle || !cleanTitle) return false;
+    // Short or symbol-only titles ("!", "Koi") match only exactly, never as a piece of a longer title.
+    const exactOnly = cleanTitle.length < 4 || cleanTitle.startsWith('sym:');
     const titleMatches =
       candTitle === cleanTitle ||
-      candTitle.includes(cleanTitle) ||
-      (cleanTitle.length >= 4 && cleanTitle.includes(candTitle));
+      (!exactOnly && (candTitle.includes(cleanTitle) || cleanTitle.includes(candTitle)));
     if (!titleMatches) return false;
     if (track.duration > 40 && cand.duration > 40 && Math.abs(cand.duration - track.duration) > 50) {
       return false;
