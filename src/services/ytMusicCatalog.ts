@@ -1705,11 +1705,13 @@ export async function searchOnlineCatalogPage(
   // after it (and a hard cap) instead of making every search wait for the slowest one.
   const emptyPage = { tracks: [] as Track[], total: 0 };
   const p1Promise = fetchSaavnSongsPage(cleanQuery, startPage, 35, signal);
+  // The grace window only starts when the main page actually has results. If it failed or came back empty,
+  // the other providers are the only source left, so they keep their full time.
   const grace = p1Promise.then(
-    () => new Promise((r) => setTimeout(r, 1400)),
-    () => new Promise((r) => setTimeout(r, 1400))
+    (page) => (page.tracks.length >= 5 ? new Promise((r) => setTimeout(r, 1800)) : new Promise(() => {})),
+    () => new Promise(() => {})
   );
-  const side = <T,>(promise: Promise<T>, fb: T) => orFallback(promise, fb, 4500, grace);
+  const side = <T,>(promise: Promise<T>, fb: T) => orFallback(promise, fb, 6500, grace);
   const [p1, p2, artists, appleSongs, globalTracks, audiusTracks] = await Promise.all([
     orFallback(p1Promise, emptyPage, 7000),
     startPage === 1 ? side(fetchSaavnSongsPage(cleanQuery, startPage + 1, 25, signal), emptyPage) : Promise.resolve(emptyPage),
