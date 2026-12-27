@@ -134,3 +134,10 @@ jobs:
           else
             gh release create latest-apk SRN.apk "SRN-build-${{ github.run_number }}.apk" --title "SRN Android APK" --notes "Direct Android APK install for SRN" --latest
           fi
+
+          # Keep only the five newest versioned APKs so the release page stays small.
+          gh release view latest-apk --json assets --jq '.assets[].name' \
+            | grep -E '^SRN-build-[0-9]+\.apk$' \
+            | sort -t- -k3 -n -r \
+            | tail -n +6 \
+            | while read -r old; do gh release delete-asset latest-apk "$old" --yes; done
