@@ -943,6 +943,7 @@ function makeYtGlobalTrack(params: {
   sourceLabel?: string;
 }): Track {
   const dur = params.duration > 40 ? params.duration : 225;
+  params = { ...params, title: tidyVideoTitle(params.title, params.artist) };
   return {
     id: `yt-${params.videoId}`,
     title: params.title,
@@ -1578,11 +1579,28 @@ export async function resolveAlternateTrackStream(
 }
 
 function normalizeTitleKey(title: string): string {
-  return title
+  const key = title
     .toLowerCase()
     .replace(/\(.*?\)|\[.*?\]/g, '')
     .replace(/[^a-z0-9\u0900-\u097F\u0A00-\u0A7F\uAC00-\uD7AF\u3040-\u30FF\s]/g, '')
     .trim();
+  if (key) return key;
+  // A title made only of symbols ("!", "?", "∞") must not become an empty key that matches every song.
+  const symbols = title.replace(/\(.*?\)|\[.*?\]/g, '').replace(/\s+/g, '');
+  return symbols ? `sym:${Array.from(symbols, (c) => c.codePointAt(0)!.toString(16)).join('-')}` : '';
+}
+
+/** "Trippie Redd - ! (Official Audio)" -> "!": drops the "Artist - " prefix and video-noise brackets of an upload title. */
+function tidyVideoTitle(title: string, artist: string): string {
+  let t = title.trim();
+  const m = /^(.{1,60}?)\s+[-\u2013\u2014]\s+(.+)$/.exec(t);
+  if (m) {
+    const head = normalizeTitleKey(m[1]);
+    const art = normalizeTitleKey(artist);
+    if (head && art && (head === art || art.includes(head) || head.includes(art))) t = m[2].trim();
+  }
+  const cleaned = cleanSongTitle(t);
+  return cleaned || t || title;
 }
 
 function scoreTrackRelevance(track: Track, queryLower: string): number {

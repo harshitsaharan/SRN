@@ -179,7 +179,8 @@ export function saveAudioFeatures(trackId: string, next: AudioFeatures): void {
 export function featureKeyFor(track: Pick<Track, 'artist' | 'title'>): string {
   const plain = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const artist = plain(((track.artist ?? '').split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0] ?? ''));
-  return `k:${artist}|${plain(cleanSongTitle(track.title ?? ''))}`;
+  const rawTitle = cleanSongTitle(track.title ?? '');
+  return `k:${artist}|${plain(rawTitle) || `sym:${rawTitle.trim()}`}`;
 }
 
 /** Measure a decoded clip (mono or mixed-down samples) the same way live playback is measured. */

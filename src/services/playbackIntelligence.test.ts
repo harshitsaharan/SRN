@@ -1861,3 +1861,13 @@ test('YouTube Music radio parser keeps official songs first, drops uploads, take
   assert.equal(out[0].artist, 'D');
   assert.equal(out[0].duration, 245);
 });
+
+test('songs titled only with symbols keep their own identity', async () => {
+  const { featureKeyFor } = await import('./audioFeatures.ts');
+  const bang = featureKeyFor({ title: 'Trippie Redd - ! (Official Audio)', artist: 'Trippie Redd' });
+  const koi = featureKeyFor({ title: 'Koi', artist: 'Trippie Redd' });
+  const plainBang = featureKeyFor({ title: '!', artist: 'Trippie Redd' });
+  assert.notEqual(bang, koi);
+  assert.notEqual(plainBang, koi);
+  assert.ok(!plainBang.endsWith('|'));
+});

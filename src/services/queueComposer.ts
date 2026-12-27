@@ -174,11 +174,13 @@ export function canonicalTrackTitle(title: string, artist?: string): string {
     cleaned = cleaned.replace(prefixRx, '');
   }
 
-  return cleaned
+  const key = cleaned
     .toLocaleLowerCase()
     .replace(/[^a-z0-9\u0900-\u097f\u0a00-\u0a7f\uac00-\ud7af\u3040-\u30ff\u0600-\u06ff]+/g, ' ')
     .trim()
     .replace(/\s+/g, ' ');
+  // Symbol-only titles ("!") keep a distinct key instead of colliding with every other symbol title.
+  return key || (cleaned.trim() ? `sym:${cleaned.trim()}` : '');
 }
 
 function canonicalBareSongTitle(title: string, artist?: string): string {
