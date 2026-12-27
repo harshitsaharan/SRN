@@ -140,6 +140,26 @@ export function buildPersonalShelves(input: PersonalShelfInput): PersonalShelves
     blends.push(toMix('blend-all', 'Your Blend', everyday));
   }
 
+  // More everyday mixes, each only when there are enough songs and artists for it to feel like a real mix.
+  const addMix = (id: string, title: string, entries: typeof pool, perArtist = 3) => {
+    const tracks = interleaveByArtist(entries, 40, perArtist);
+    if (tracks.length < 8 || new Set(tracks.map(primaryArtist)).size < 3) return;
+    const ids = new Set(tracks.map((t) => t.id));
+    // A mix that is mostly the same songs as one already shown adds nothing.
+    const mostlyRepeats = blends.some((b) => {
+      let shared = 0;
+      for (const t of b.tracks) if (ids.has(t.id)) shared += 1;
+      return shared / Math.min(ids.size, b.tracks.length) > 0.85;
+    });
+    if (!mostlyRepeats) blends.push(toMix(id, title, tracks));
+  };
+  addMix('blend-repeat', 'On Repeat', pool.filter((e) => (e.stats?.plays ?? 0) >= 2), 4);
+  addMix('blend-liked', 'Liked Mix', pool.filter((e) => e.isLiked), 3);
+  const thisYear = new Date(now).getFullYear();
+  addMix('blend-throwback', 'Throwback', pool.filter((e) => typeof e.track.releaseYear === 'number' && e.track.releaseYear <= thisYear - 8));
+  addMix('blend-power', 'Power Hour', pool.filter((e) => typeof e.track.energy === 'number' && e.track.energy >= 0.62));
+  addMix('blend-slow', 'Slow Down', pool.filter((e) => typeof e.track.energy === 'number' && e.track.energy <= 0.4));
+
   const byFamily = new Map<GenreFamily, typeof pool>();
   for (const entry of pool) {
     const family = inferGenreFamily(entry.track);
@@ -152,7 +172,7 @@ export function buildPersonalShelves(input: PersonalShelfInput): PersonalShelves
     .map(([family, list]) => ({ family, list, tracks: interleaveByArtist(list, 40) }))
     .filter(({ tracks }) => tracks.length >= 8 && new Set(tracks.map(primaryArtist)).size >= 3)
     .sort((a, b) => b.tracks.length - a.tracks.length)
-    .slice(0, 3);
+    .slice(0, 5);
   for (const { family, tracks } of familyBlends) {
     // A family blend identical to the all-round blend adds nothing.
     if (blends[0] && tracks.length === blends[0].tracks.length && tracks.every((t) => blends[0].tracks.includes(t))) continue;
@@ -183,7 +203,7 @@ export function buildPersonalShelves(input: PersonalShelfInput): PersonalShelves
   const usedSets: Array<Set<string>> = [];
   const seedArtists = [...artistTaste.entries()].filter(([, row]) => row.entries.length >= 1).sort((a, b) => b[1].score - a[1].score);
   for (const [seedKey, row] of seedArtists) {
-    if (mixtapes.length >= 6) break;
+    if (mixtapes.length >= 10) break;
     const seedFamily = inferGenreFamily(row.entries[0].track);
     const own = [...row.entries].sort((a, b) => b.score - a.score).slice(0, 4);
     const ownIds = new Set(own.map((e) => e.track.id));

@@ -2257,6 +2257,17 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         mutedClass={muted}
         onPlayList={playList}
         onShuffleList={shuffleList}
+        onOpenMix={(mix) =>
+          setSelectedMix({
+            id: mix.id,
+            title: mix.title,
+            subtitle: `${mix.tracks.length} songs${mix.subtitle ? ` · ${mix.subtitle}` : ''}`,
+            coverUrl: mix.covers[0] ?? '',
+            accent: `hsl(${mix.hue} 62% 46%)`,
+            tracks: mix.tracks,
+            kind: 'mix',
+          })
+        }
       />
 
       {isOnline && (

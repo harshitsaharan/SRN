@@ -10,14 +10,28 @@ interface PersonalShelvesProps {
   mutedClass: string;
   onPlayList: (list: Track[], start?: Track) => void;
   onShuffleList: (list: Track[]) => void;
+  /** Opens the mix as a playlist page so its songs can be seen before playing. */
+  onOpenMix?: (mix: PersonalMix) => void;
 }
 
 /** A blend card: its songs' covers fanned out over a tint that is unique to that blend. */
-const BlendCard: React.FC<{ mix: PersonalMix; mutedClass: string; onPlay: () => void }> = ({ mix, mutedClass, onPlay }) => {
+const BlendCard: React.FC<{ mix: PersonalMix; mutedClass: string; onPlay: () => void; onOpen?: () => void }> = ({ mix, mutedClass, onPlay, onOpen }) => {
   const fan = mix.covers.slice(0, 3);
   const rotations = fan.length === 1 ? [0] : fan.length === 2 ? [-6, 6] : [-10, 0, 10];
   return (
-    <button onClick={onPlay} className="snap-start shrink-0 w-40 text-left group srn-card-interactive" aria-label={`Play ${mix.title}`}>
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={onOpen ?? onPlay}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          (onOpen ?? onPlay)();
+        }
+      }}
+      className="snap-start shrink-0 w-40 text-left group srn-card-interactive cursor-pointer"
+      aria-label={onOpen ? `Open ${mix.title}` : `Play ${mix.title}`}
+    >
       <div
         className="relative h-40 w-40 overflow-hidden rounded-2xl shadow-xl"
         style={{
@@ -39,12 +53,20 @@ const BlendCard: React.FC<{ mix: PersonalMix; mutedClass: string; onPlay: () => 
         <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/55 to-transparent p-2.5 pt-8">
           <div className="text-[15px] font-black leading-tight text-white drop-shadow">{mix.title}</div>
         </div>
-        <div className="absolute bottom-2 right-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/55 backdrop-blur-sm">
-          <Play className="ml-0.5 h-3 w-3 fill-white text-white" />
-        </div>
+        <button
+          type="button"
+          aria-label={`Play ${mix.title}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onPlay();
+          }}
+          className="absolute bottom-2 right-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/55 backdrop-blur-sm active:scale-90"
+        >
+          <Play className="ml-0.5 h-3.5 w-3.5 fill-white text-white" />
+        </button>
       </div>
-      <div className={`mt-2 truncate text-[11px] ${mutedClass}`}>{mix.subtitle || `${mix.tracks.length} songs`}</div>
-    </button>
+      <div className={`mt-2 truncate text-[11px] ${mutedClass}`}>{`${mix.tracks.length} songs`}{mix.subtitle ? ` · ${mix.subtitle}` : ''}</div>
+    </div>
   );
 };
 
@@ -68,9 +90,9 @@ export const PersonalShelves: React.FC<PersonalShelvesProps> = ({
   mutedClass,
   onPlayList,
   onShuffleList,
+  onOpenMix,
 }) => {
-  // With artist mixtapes on screen, per-genre blends would mostly repeat them; keep only the all-round blend.
-  const blends = shelves.mixtapes.length >= 2 ? shelves.blends.filter((mix) => mix.id === 'blend-all') : shelves.blends;
+  const blends = shelves.blends;
   const hasAnything = blends.length > 0 || shelves.mixtapes.length > 0 || shelves.dusty.length > 0 || (because && because.tracks.length > 0);
   if (!hasAnything) return null;
 
@@ -87,7 +109,7 @@ export const PersonalShelves: React.FC<PersonalShelvesProps> = ({
           </div>
           <div className="flex snap-x gap-3.5 overflow-x-auto pb-2">
             {shelves.mixtapes.map((mix) => (
-              <BlendCard key={mix.id} mix={mix} mutedClass={mutedClass} onPlay={() => onPlayList(mix.tracks, mix.tracks[0])} />
+              <BlendCard key={mix.id} mix={mix} mutedClass={mutedClass} onPlay={() => onPlayList(mix.tracks, mix.tracks[0])} onOpen={onOpenMix ? () => onOpenMix(mix) : undefined} />
             ))}
           </div>
         </section>
@@ -104,7 +126,7 @@ export const PersonalShelves: React.FC<PersonalShelvesProps> = ({
           </div>
           <div className="flex snap-x gap-3.5 overflow-x-auto pb-2">
             {blends.map((mix) => (
-              <BlendCard key={mix.id} mix={mix} mutedClass={mutedClass} onPlay={() => onPlayList(mix.tracks, mix.tracks[0])} />
+              <BlendCard key={mix.id} mix={mix} mutedClass={mutedClass} onPlay={() => onPlayList(mix.tracks, mix.tracks[0])} onOpen={onOpenMix ? () => onOpenMix(mix) : undefined} />
             ))}
           </div>
         </section>

@@ -1871,3 +1871,19 @@ test('songs titled only with symbols keep their own identity', async () => {
   assert.notEqual(plainBang, koi);
   assert.ok(!plainBang.endsWith('|'));
 });
+
+test('personal shelves: extra mixes (On Repeat, Liked Mix) appear only with distinct songs', () => {
+  const now = 50 * 86_400_000;
+  const artists = ['A', 'B', 'C', 'D', 'E', 'F'];
+  const tracks = Array.from({ length: 60 }, (_, i) =>
+    track(`x${i}`, artists[i % 6], { title: `Song ${i}`, coverUrl: `c${i}`, genre: 'Pop', genres: ['Pop'] })
+  );
+  // 24 songs played a lot, the rest lightly; ten of the light ones are liked.
+  const flowStats = Object.fromEntries(
+    tracks.map((t, i) => [t.id, { plays: i < 24 ? 5 : 1, skips: 0, lastPlayedAt: now - 86_400_000, totalSecondsListened: 50 }])
+  );
+  const favoriteIds = tracks.slice(40, 52).map((t) => t.id);
+  const ids = buildPersonalShelves({ tracks, flowStats, favoriteIds, bannedIds: [], now }).blends.map((m) => m.id);
+  assert.ok(ids.includes('blend-liked'));
+  assert.ok(new Set(ids).size === ids.length);
+});
