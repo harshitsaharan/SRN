@@ -1201,18 +1201,18 @@ export const NowPlayingOverlay: React.FC<NowPlayingOverlayProps> = React.memo(({
               whichever output is active.
             </p>
             <button
-              onClick={() => onUpdateSettings({ loudBoost: !settings.loudBoost })}
+              onClick={() => onUpdateSettings({ loudBoost: settings.loudBoost === false })}
               className={`w-full mb-2 flex items-center justify-between rounded-2xl px-4 py-3 text-left active:scale-[0.99] transition ${
-                settings.loudBoost ? 'bg-white text-black' : 'bg-white/10'
+                settings.loudBoost !== false ? 'bg-white text-black' : 'bg-white/10'
               }`}
             >
               <span>
                 <span className="block text-sm font-bold">Loud &amp; clear</span>
-                <span className={`block text-[11px] ${settings.loudBoost ? 'text-black/60' : 'text-white/50'}`}>
-                  Louder, fuller sound. May crackle on some Bluetooth devices.
+                <span className={`block text-[11px] ${settings.loudBoost !== false ? 'text-black/60' : 'text-white/50'}`}>
+                  Louder, fuller, protected from distortion.
                 </span>
               </span>
-              <span className="text-xs font-bold">{settings.loudBoost ? 'On' : 'Off'}</span>
+              <span className="text-xs font-bold">{settings.loudBoost !== false ? 'On' : 'Off'}</span>
             </button>
             <div className="grid grid-cols-3 gap-2">
               <button

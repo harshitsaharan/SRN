@@ -627,7 +627,7 @@ export function App() {
     dspPipeline.setSingMethod(settings.singMethod);
     dspPipeline.setAutomixStyle(settings.automixStyle);
     dspPipeline.setLoudnessNormalization(settings.loudnessNormalization);
-    dspPipeline.setLoudBoost(Boolean(settings.loudBoost));
+    dspPipeline.setLoudBoost(settings.loudBoost !== false);
     dspPipeline.setSpatialEnabled(settings.spatialEnabled);
     dspPipeline.setVolume(settings.volume, settings.muted);
     dspPipeline.setPlaybackRate(settings.playbackRate, settings.preservesPitch);
@@ -810,7 +810,7 @@ export function App() {
       dspPipeline.setLoudnessNormalization(syncNext.loudnessNormalization);
     }
     if (patch.loudBoost !== undefined) {
-      dspPipeline.setLoudBoost(Boolean(syncNext.loudBoost));
+      dspPipeline.setLoudBoost(syncNext.loudBoost !== false);
     }
     if (patch.spatialEnabled !== undefined) {
       dspPipeline.setSpatialEnabled(syncNext.spatialEnabled);

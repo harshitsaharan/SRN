@@ -166,7 +166,7 @@ export interface AppSettings {
   singMode: SingMode;
   singMethod: SingMethod;
   spatialEnabled: boolean;
-  /** Louder, denser sound (about +5 dB) like streaming services' "loud" mode; routes the song through the effects chain. */
+  /** Louder, denser sound (about +5 dB) like streaming services' "loud" mode. On unless set to false. */
   loudBoost?: boolean;
   playbackRate: number; // 0.5 to 2.0
   preservesPitch: boolean;

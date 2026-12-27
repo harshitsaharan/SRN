@@ -68,6 +68,10 @@ export class SrnDspPipeline {
   private usingFallback = false;
   private cleanPathActive = false;
   private loudBoost = false;
+  private liteCtx: AudioContext | null = null;
+  private liteGain: GainNode | null = null;
+  private liteComp: DynamicsCompressorNode | null = null;
+  private liteLimiter: DynamicsCompressorNode | null = null;
   private crossfadeWanted = false;
   private activeDeck: 'A' | 'B' = 'A';
 
@@ -631,7 +635,7 @@ export class SrnDspPipeline {
   }
 
   private effectsWanted(): boolean {
-    return this.loudBoost || this.crossfadeWanted || this.eqGains.some((g) => Math.abs(g) > 0.05) || this.spatialEnabled || this.singMode !== 'off';
+    return this.crossfadeWanted || this.eqGains.some((g) => Math.abs(g) > 0.05) || this.spatialEnabled || this.singMode !== 'off';
   }
 
   /** An effect was switched on while the clean path is playing: move the current song into the effects graph. */
@@ -769,6 +773,7 @@ export class SrnDspPipeline {
     this.cleanPathActive = false;
     if (!this.effectsWanted() && /^(https?:|blob:)/.test(audioUrl)) {
       this.cleanPathActive = true;
+      if (this.loudBoost || this.liteCtx) this.ensureLiteChain();
       await this.loadFallbackDeck(audioUrl, autoplay, seq, signal);
       return;
     }
@@ -1036,7 +1041,11 @@ export class SrnDspPipeline {
    */
   public warmUp(): void {
     // The clean path needs no AudioContext; an idle one would only keep a second output stream open.
-    if (!this.effectsWanted()) return;
+    if (!this.effectsWanted()) {
+      // Plain player: only the small loud/clear chain is needed, created now while the tap is a user gesture.
+      if (this.loudBoost) this.ensureLiteChain();
+      return;
+    }
     void this.ensureContext(true).catch(() => {});
   }
 
@@ -1079,6 +1088,7 @@ export class SrnDspPipeline {
     const restored = this.getActiveElement();
     if (!this.effectsWanted() && restored.src && /^(https?:|blob:)/.test(restored.src)) {
       this.cleanPathActive = true;
+      if (this.loudBoost || this.liteCtx) this.ensureLiteChain();
       await this.loadFallbackDeck(restored.src, true, ++this.loadSeq, undefined, restored.currentTime);
       return;
     }
@@ -1223,6 +1233,62 @@ export class SrnDspPipeline {
     this.automixStyle = style;
   }
 
+  /**
+   * Small, cheap chain for the plain player: element -> gain -> compressor -> limiter -> output.
+   * It is the full effects graph minus everything that costs CPU (analyser, EQ, spatial, sing filters),
+   * which keeps the sound steady on Bluetooth and car stereos while still being loud and clean.
+   */
+  private ensureLiteChain(): void {
+    if (this.liteCtx) {
+      if (this.liteCtx.state === 'suspended') void this.liteCtx.resume().catch(() => {});
+      this.applyLiteParams();
+      return;
+    }
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    try {
+      const ctx = new AudioCtx({ latencyHint: 'playback' });
+      const source = ctx.createMediaElementSource(this.fallbackDeck);
+      const gain = ctx.createGain();
+      const comp = ctx.createDynamicsCompressor();
+      const limiter = ctx.createDynamicsCompressor();
+      comp.attack.value = 0.005;
+      limiter.threshold.value = -1.5;
+      limiter.knee.value = 0;
+      limiter.ratio.value = 20;
+      limiter.attack.value = 0.001;
+      limiter.release.value = 0.1;
+      source.connect(gain);
+      gain.connect(comp);
+      comp.connect(limiter);
+      limiter.connect(ctx.destination);
+      ctx.onstatechange = () => {
+        if (ctx.state !== 'running') void ctx.resume().catch(() => {});
+      };
+      this.liteCtx = ctx;
+      this.liteGain = gain;
+      this.liteComp = comp;
+      this.liteLimiter = limiter;
+      this.applyLiteParams();
+      void ctx.resume().catch(() => {});
+    } catch {
+      this.liteCtx = null;
+    }
+  }
+
+  private applyLiteParams(): void {
+    if (!this.liteCtx || !this.liteGain || !this.liteComp || !this.liteLimiter) return;
+    const now = this.liteCtx.currentTime;
+    const on = this.loudBoost;
+    this.liteGain.gain.setTargetAtTime(on ? 1.9 : 1, now, 0.05);
+    this.liteComp.threshold.setTargetAtTime(on ? -9 : 0, now, 0.05);
+    this.liteComp.knee.setTargetAtTime(on ? 8 : 0, now, 0.05);
+    this.liteComp.ratio.setTargetAtTime(on ? 4 : 1, now, 0.05);
+    this.liteComp.release.setTargetAtTime(on ? 0.12 : 0.25, now, 0.05);
+    this.liteLimiter.threshold.setTargetAtTime(on ? -1.5 : 0, now, 0.05);
+    this.liteLimiter.ratio.setTargetAtTime(on ? 20 : 1, now, 0.05);
+  }
+
   /** Louder, denser sound: +5.6 dB of gain into a firmer compressor, then the soft-clip catches the rest. */
   public setLoudBoost(enabled: boolean): void {
     this.loudBoost = enabled;
@@ -1234,7 +1300,9 @@ export class SrnDspPipeline {
       this.compressor.release.setTargetAtTime(enabled ? 0.12 : 0.2, now, 0.05);
     }
     this.setLoudnessNormalization(this.loudnessNormalization);
-    this.rehomeIfNeeded();
+    if (this.usingFallback || this.liteCtx) {
+      if (enabled || this.liteCtx) this.ensureLiteChain();
+    }
   }
 
   public setLoudnessNormalization(enabled: boolean): void {
