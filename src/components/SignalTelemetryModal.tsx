@@ -233,6 +233,52 @@ export const SignalTelemetryModal: React.FC<SignalTelemetryModalProps> = ({
             })}
           </div>
 
+          {(() => {
+            const info = dspPipeline.getPathInfo();
+            const pathLabel =
+              info.path === 'effects' ? 'Effects chain (EQ / Spatial / Sing / Automix)' : info.path === 'loud' ? 'Loud & clear chain' : 'Plain player (no processing)';
+            const rows: [string, string][] = currentTrack
+              ? [
+                  ['Song', `${currentTrack.title} — ${currentTrack.artist}`],
+                  ['Source', currentTrack.sourceLabel || currentTrack.album || 'unknown'],
+                  ['Format', `${currentTrack.format} · ${currentTrack.bitrateKbps} kbps`],
+                  ['Stream length', info.streamSeconds ? `${info.streamSeconds}s (song ${currentTrack.duration}s)` : 'not loaded'],
+                  ['Stream host', info.host || 'none'],
+                  ['Audio route', pathLabel],
+                  ['Audio engine', info.contextState],
+                  ['Video id', currentTrack.ytVideoId ? 'yes' : 'no'],
+                ]
+              : [];
+            const report = [...rows, ...getStreamHealth().map((e): [string, string] => [e.source, `${e.ok} ok / ${e.fail} failed`])]
+              .map(([k, v]) => `${k}: ${v}`)
+              .join('\n');
+            return (
+              <div className="mt-5 rounded-2xl border border-white/10 bg-white/[0.03] p-3.5">
+                <div className="flex items-center justify-between mb-2">
+                  <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-400">This song</div>
+                  <button
+                    onClick={() => void navigator.clipboard?.writeText(report).catch(() => {})}
+                    className="text-[11px] font-semibold rounded-full bg-white/10 px-3 py-1 active:scale-95"
+                  >
+                    Copy report
+                  </button>
+                </div>
+                {rows.length === 0 ? (
+                  <div className="text-xs text-zinc-500">Play a song to see where it comes from.</div>
+                ) : (
+                  <dl className="space-y-1 text-xs">
+                    {rows.map(([k, v]) => (
+                      <div key={k} className="flex justify-between gap-3">
+                        <dt className="text-zinc-400 shrink-0">{k}</dt>
+                        <dd className="text-zinc-100 text-right truncate">{v}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+              </div>
+            );
+          })()}
+
           <div className="mt-5 rounded-2xl border border-white/10 bg-white/[0.03] p-3.5">
             <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-400 mb-2">
               Audio sources this session

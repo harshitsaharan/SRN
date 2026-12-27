@@ -1362,6 +1362,25 @@ export class SrnDspPipeline {
     this.rehomeIfNeeded();
   }
 
+  /** For the diagnostics screen: which route the current song takes to the speakers. */
+  public getPathInfo(): { path: 'plain' | 'loud' | 'effects'; contextState: string; streamSeconds: number; host: string } {
+    const el = this.usingFallback ? this.fallbackDeck : this.getActiveElement();
+    let host = '';
+    try {
+      host = el.currentSrc ? new URL(el.currentSrc).host : '';
+    } catch {
+      host = '';
+    }
+    const path = this.usingFallback ? (this.loudBoost && this.liteCtx ? 'loud' : 'plain') : 'effects';
+    const ctx = this.usingFallback ? this.liteCtx : this.ctx;
+    return {
+      path,
+      contextState: ctx ? ctx.state : 'none',
+      streamSeconds: Number.isFinite(el.duration) ? Math.round(el.duration) : 0,
+      host,
+    };
+  }
+
   public getAnalyser(): AnalyserNode | null {
     return this.analyser;
   }

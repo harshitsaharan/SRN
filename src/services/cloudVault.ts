@@ -93,6 +93,31 @@ async function putCloudRecord(locator: string, record: CloudRecord): Promise<voi
   if (!res.ok) throw new Error(`cloud save ${res.status}`);
 }
 
+const STATUS_KEY = 'srn_cloud_status_v1';
+
+function setBackupStatus(ok: boolean): void {
+  try {
+    const prev = JSON.parse(localStorage.getItem(STATUS_KEY) || '{}') as { lastOkAt?: number };
+    localStorage.setItem(STATUS_KEY, JSON.stringify({ lastOkAt: ok ? Date.now() : prev.lastOkAt, lastTryOk: ok, lastTryAt: Date.now() }));
+  } catch {
+    // storage unavailable
+  }
+}
+
+/** For the settings line: "Backed up 2 min ago", "Waiting to back up", or "Cloud backup not set up". */
+export function getBackupStatusLine(profileId: string): string {
+  if (!getCloudLocator(profileId)) return 'Cloud backup not set up: lock & sign in once to start it';
+  try {
+    const s = JSON.parse(localStorage.getItem(STATUS_KEY) || '{}') as { lastOkAt?: number; lastTryOk?: boolean };
+    if (!s.lastOkAt) return s.lastTryOk === false ? 'Backup failed, will retry on the next change' : 'Waiting for the first backup';
+    const mins = Math.max(0, Math.round((Date.now() - s.lastOkAt) / 60000));
+    const when = mins < 1 ? 'just now' : mins < 60 ? `${mins} min ago` : mins < 1440 ? `${Math.round(mins / 60)} h ago` : `${Math.round(mins / 1440)} d ago`;
+    return `Backed up ${when}${s.lastTryOk === false ? ' (last try failed)' : ''}`;
+  } catch {
+    return 'Cloud backup status unavailable';
+  }
+}
+
 let pending: { locator: string; record: CloudRecord } | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -102,8 +127,10 @@ async function runPending(): Promise<void> {
   if (!job) return;
   try {
     await putCloudRecord(job.locator, job.record);
+    setBackupStatus(true);
   } catch {
     // Offline or server trouble: the next vault save tries again.
+    setBackupStatus(false);
   }
 }
 

@@ -28,6 +28,7 @@ import {
 import { FollowedArtist } from '../storage/followedArtists';
 import { ProfileFollower, UserProfile } from '../storage/profileRegistry';
 import { Playlist, ThemeMode, Track } from '../types/music';
+import { getBackupStatusLine } from '../services/cloudVault';
 
 interface UserProfileDashboardProps {
   profile: UserProfile;
@@ -534,6 +535,11 @@ export const UserProfileDashboard: React.FC<UserProfileDashboardProps> = ({
                           ? 'Your playlists, favorites, and listening history are password-encrypted.'
                           : 'Set a password to lock your account and encrypt saved data.'}
                       </div>
+                      {profile.authProtected && profile.id && (
+                        <div className={`text-[11px] font-semibold mt-0.5 ${muted}`}>
+                          {getBackupStatusLine(profile.id)}
+                        </div>
+                      )}
                     </div>
                   </div>
                   {profile.authProtected && (
