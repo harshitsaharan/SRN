@@ -1876,7 +1876,7 @@ export function App() {
 
         // Re-check current state after async fetch so we never clobber a manual queue change
         const latest = stateRef.current;
-        if (!latest.settings.shuffleEnabled || !latest.settings.smartShuffleEnabled) return;
+        if (!force && (!latest.settings.shuffleEnabled || !latest.settings.smartShuffleEnabled)) return;
         const latestIdx = Math.max(0, latest.currentIndex);
         const activeId = latest.queueIds[latestIdx];
         if (activeId && activeId !== seedTrack.id && radioSeedTrackRef.current?.id !== seedTrack.id) {
@@ -2046,7 +2046,9 @@ export function App() {
       const { shuffleEnabled, smartShuffleEnabled } = stateRef.current.settings;
 
       // When user plays a searched track or starts Song Radio with Smart Shuffle active, seed a fresh Spotify-style radio queue
-      if ((resolvedMode === 'search' || (resolvedMode === 'radio' && !contextTracks)) && shuffleEnabled && smartShuffleEnabled) {
+      // A song picked from search results starts a radio queue from that song, always: the other search results are
+      // not "songs like it" (searching "Lonely" returns twenty different songs called Lonely).
+      if (resolvedMode === 'search' || (resolvedMode === 'radio' && !contextTracks && shuffleEnabled && smartShuffleEnabled)) {
         const nextQ = [track.id];
         stateRef.current.queueIds = nextQ;
         setQueueIds(nextQ);
