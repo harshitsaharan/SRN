@@ -934,6 +934,16 @@ function extractVideoIdFromUrl(urlStr?: string): string {
   return shortMatch ? shortMatch[1] : '';
 }
 
+/** Covers from Piped/Invidious are often relative paths or dead proxy hosts: only trust known image hosts, else use YouTube's own thumbnail. */
+function reliableYtCover(videoId: string, thumbnail: string): string {
+  const t = (thumbnail || '').trim();
+  const classic = /^[\w-]{6,15}$/.test(videoId) ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : '';
+  if (/^https?:\/\/(?:i\d?\.ytimg\.com|lh\d\.googleusercontent\.com|yt\d\.ggpht\.com|yt\d\.googleusercontent\.com|is\d-ssl\.mzstatic\.com|[\w.-]+\.mzstatic\.com)\//i.test(t)) {
+    return wideYoutubeThumb(t);
+  }
+  return classic || generateProceduralCover('', '', { label: 'GLOBAL' });
+}
+
 function makeYtGlobalTrack(params: {
   videoId: string;
   title: string;
@@ -956,9 +966,7 @@ function makeYtGlobalTrack(params: {
     channels: 2,
     fileSizeBytes: Math.round((256 * 1000 * dur) / 8),
     format: 'Global Stream AAC',
-    coverUrl:
-      (params.thumbnail ? wideYoutubeThumb(params.thumbnail) : '') ||
-      generateProceduralCover(params.title, params.artist, { label: 'GLOBAL' }),
+    coverUrl: reliableYtCover(params.videoId, params.thumbnail),
     audioUrl: '',
     ytVideoId: params.videoId,
     rawLrc: '',
