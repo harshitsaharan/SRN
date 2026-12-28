@@ -1473,6 +1473,20 @@ export async function findPreviewClipFor(track: Track, signal?: AbortSignal): Pr
   return hit?.previewUrl;
 }
 
+/** The official cover of one exact song (matched by title and artist) from the Apple catalog, or undefined. */
+export async function findCoverFor(track: Track, signal?: AbortSignal): Promise<string | undefined> {
+  const wanted = normalizeTitleKey(cleanSongTitle(track.title || ''));
+  if (!wanted) return undefined;
+  const artist = splitArtistCredits(track.artist || '')[0] ?? '';
+  const artistKey = normalizeTitleKey(artist);
+  const results = await orFallback(searchAppleOfficialSongs(`${track.title} ${artist}`.trim(), 8, signal), [] as Track[], 4500);
+  const ok = (t: Track) => Boolean(t.coverUrl) && !t.coverUrl.startsWith('data:');
+  const hit =
+    results.find((t) => ok(t) && normalizeTitleKey(cleanSongTitle(t.title)) === wanted && artistKey && normalizeTitleKey(t.artist).includes(artistKey)) ??
+    results.find((t) => ok(t) && normalizeTitleKey(cleanSongTitle(t.title)) === wanted);
+  return hit?.coverUrl;
+}
+
 async function searchAppleOfficialSongs(
   cleanQuery: string,
   limit = 20,

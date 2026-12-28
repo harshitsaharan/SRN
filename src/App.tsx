@@ -52,6 +52,7 @@ import { smartShuffle } from './services/recommendationAlgorithms';
 import {
   fetchArtistProfileQuick,
   fetchStationMixFast,
+  findCoverFor,
   getLoudnessDbFor,
   prefetchTrackStream,
   resolveAlternateTrackSource,
@@ -134,6 +135,7 @@ import {
   Track,
 } from './types/music';
 import { isLikelyAiTrack } from './utils/aiBadge';
+import { coverIdentityKey } from './services/artwork';
 import { extractInkPaletteFromCover, generateProceduralCover } from './utils/artworkEngine';
 import { parseLocalAudioFile } from './utils/audioMetadata';
 import { parseLrc } from './utils/lrcParser';
@@ -1755,6 +1757,30 @@ export function App() {
   );
 
   recoveryFnRef.current = handlePlaybackFailureRecovery;
+
+  // A cover that failed to load everywhere: look the song's official cover up and replace it for good.
+  useEffect(() => {
+    const tried = new Set<string>();
+    const onFailed = (event: Event) => {
+      const src = (event as CustomEvent<{ src?: string }>).detail?.src;
+      if (!src || src.startsWith('data:') || tried.has(src)) return;
+      tried.add(src);
+      const key = coverIdentityKey(src);
+      const matches = Object.values(stateRef.current.tracksById)
+        .filter((t) => !t.isBuiltIn && t.coverUrl && !t.coverUrl.startsWith('data:') && coverIdentityKey(t.coverUrl) === key)
+        .slice(0, 6);
+      for (const t of matches) {
+        void findCoverFor(t).then((fresh) => {
+          if (!fresh || fresh === t.coverUrl) return;
+          const updated = { ...(stateRef.current.tracksById[t.id] ?? t), coverUrl: fresh };
+          stateRef.current.tracksById[t.id] = updated;
+          setOnlineTracksMap((prev) => (prev[t.id] ? { ...prev, [t.id]: updated } : prev));
+        });
+      }
+    };
+    window.addEventListener('srn-cover-failed', onFailed);
+    return () => window.removeEventListener('srn-cover-failed', onFailed);
+  }, []);
 
   // Bind DSP pipeline callbacks once
   useEffect(() => {

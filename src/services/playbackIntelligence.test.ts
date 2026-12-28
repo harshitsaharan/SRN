@@ -1919,3 +1919,19 @@ test('non-rap seed with a rich radio: the queue is the radio itself, in its orde
   assert.ok(out.indexOf('pr-0') < out.indexOf('pr-1') && out.indexOf('pr-1') < out.indexOf('pr-2'), 'radio order is kept');
   assert.ok(out.filter((id) => ['pr-2', 'pr-3', 'pr-4'].includes(id)).length <= 2, 'at most 2 songs per artist');
 });
+
+test('cover identity key is the same across size and quality variants of one cover', async () => {
+  const { coverIdentityKey } = await import('./artwork.ts');
+  assert.equal(
+    coverIdentityKey('https://i.ytimg.com/vi/abcdefghijk/maxresdefault.jpg'),
+    coverIdentityKey('https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg?sqp=x&rs=y')
+  );
+  assert.equal(
+    coverIdentityKey('https://lh3.googleusercontent.com/AbC=w1200-h1200-l90-rj'),
+    coverIdentityKey('https://lh3.googleusercontent.com/AbC=w544-h544-l90-rj')
+  );
+  assert.notEqual(
+    coverIdentityKey('https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg'),
+    coverIdentityKey('https://i.ytimg.com/vi/zzzzzzzzzzz/hqdefault.jpg')
+  );
+});

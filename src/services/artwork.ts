@@ -64,6 +64,12 @@ export function installCoverFallback(): void {
       }
       // Nothing better exists for this cover: show a clean placeholder instead of a broken-image icon.
       img.dataset.coverFallback = 'placeholder';
+      // Tell the app: it looks the song's cover up in the official catalog and replaces it everywhere.
+      try {
+        window.dispatchEvent(new CustomEvent('srn-cover-failed', { detail: { src: failedSrc } }));
+      } catch {
+        /* no-op */
+      }
       img.dataset.coverSet = PLACEHOLDER_COVER;
       img.removeAttribute('srcset');
       img.src = PLACEHOLDER_COVER;
@@ -88,4 +94,14 @@ export function installCoverFallback(): void {
     },
     true
   );
+}
+
+/** A key that stays the same across the size / quality variants of one cover, to match a failed image to its songs. */
+export function coverIdentityKey(url: string | undefined | null): string {
+  return (url ?? '')
+    .replace(/\?.*$/, '')
+    .replace(/\/(?:maxres|hq|sd|mq)?(?:default|\d+)\.(?:jpg|webp)$/i, '/D')
+    .replace(/=[wsh]\d.*$/i, '')
+    .replace(/-(?:150x150|350x350|500x500)\./i, '.')
+    .replace(/\/\d+x\d+(?:bb|cc|sr)?\./i, '/S.');
 }
