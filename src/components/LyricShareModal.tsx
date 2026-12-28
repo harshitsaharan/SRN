@@ -1,3 +1,6 @@
+import { Capacitor } from '@capacitor/core';
+import { Directory, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Download, Loader2, Share2, Sparkles, X } from 'lucide-react';
 import { Track } from '../types/music';
@@ -106,7 +109,56 @@ export const LyricShareModal: React.FC<LyricShareModalProps> = ({
     });
   };
 
+  const nativeBase64 = (): string => (previewUrl ? previewUrl.split(',')[1] ?? '' : '');
+
+  /** Android app: the web "download" and file-share APIs do not exist in the WebView, so use the native plugins. */
+  const nativeShare = async (): Promise<boolean> => {
+    if (!Capacitor.isNativePlatform() || !previewUrl) return false;
+    try {
+      const written = await Filesystem.writeFile({
+        path: `lyric-cards/${cardFilename}`,
+        data: nativeBase64(),
+        directory: Directory.Cache,
+        recursive: true,
+      });
+      await Share.share({
+        title: `${track.title} — ${track.artist}`,
+        text: `${track.title} — ${track.artist}`,
+        files: [written.uri],
+        dialogTitle: 'Share lyric card',
+      });
+      return true;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      // Closing the share sheet is not an error.
+      if (/cancel|dismiss/i.test(message)) return true;
+      onNotify?.('Could not open the share sheet');
+      return false;
+    }
+  };
+
+  const nativeSave = async (): Promise<boolean> => {
+    if (!Capacitor.isNativePlatform() || !previewUrl) return false;
+    try {
+      const saved = await Filesystem.writeFile({
+        path: `SRN/${cardFilename}`,
+        data: nativeBase64(),
+        directory: Directory.Documents,
+        recursive: true,
+      });
+      onNotify?.(`Saved to Documents/SRN/${cardFilename}`);
+      return Boolean(saved.uri);
+    } catch {
+      // No permission to write there: let the person pick a place from the share sheet instead.
+      return nativeShare();
+    }
+  };
+
   const triggerDownload = () => {
+    if (Capacitor.isNativePlatform()) {
+      void nativeSave();
+      return;
+    }
     if (!previewUrl) return;
     const link = document.createElement('a');
     link.href = previewUrl;
@@ -118,6 +170,10 @@ export const LyricShareModal: React.FC<LyricShareModalProps> = ({
   };
 
   const handleShare = async () => {
+    if (Capacitor.isNativePlatform()) {
+      await nativeShare();
+      return;
+    }
     if (!cardBlob) {
       triggerDownload();
       return;
