@@ -2848,7 +2848,17 @@ export async function fetchSmartShuffleRecommendations(
   const seedVideoIdPromise: Promise<string> = seedTrack.ytVideoId
     ? Promise.resolve(seedTrack.ytVideoId)
     : hasValidArtist
-      ? searchGlobalMusicProviders(`${primaryArtist} ${cleanTitleQuery || seedTrack.title}`.trim(), 8, signal)
+      ? // YouTube Music's own Songs search finds the official song itself (right artist, right version), so its radio is the
+        // right one; the Piped / YouTube search is the backup.
+        (async () => {
+          const q = `${primaryArtist} ${cleanTitleQuery || seedTrack.title}`.trim();
+          const official = await orFallback(searchYtMusicSongs(q, 6), [] as Track[], 4500).catch(() => [] as Track[]);
+          const hit = official.find(
+            (t) => t.ytVideoId && isCredibleSeedMatch(t, cleanTitleQuery, seedArtistKey)
+          );
+          if (hit?.ytVideoId) return [hit];
+          return searchGlobalMusicProviders(q, 8, signal);
+        })()
           .then(
             (found) =>
               found.find(
