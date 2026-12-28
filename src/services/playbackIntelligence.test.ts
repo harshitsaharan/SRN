@@ -1905,3 +1905,17 @@ test('YT Music songs search parser reads title, artist, duration and video id', 
   assert.equal(out[0].artist, 'Amrinder Gill');
   assert.equal(out[0].duration, 252);
 });
+
+test('non-rap seed with a rich radio: the queue is the radio itself, in its order, with per-artist caps', () => {
+  const seed = track('seed-p', 'Sidhu Moose Wala', { title: 'Aroma', genre: 'Punjabi', language: 'punjabi', releaseYear: 2020 });
+  const names = ['Shubh', 'AP Dhillon', 'Karan Aujla', 'Karan Aujla', 'Karan Aujla', 'Diljit Dosanjh', 'Imran Khan', 'Bilal Saeed', 'Prem Dhillon', 'Tarsem Jassar'];
+  const radio = names.map((a, i) =>
+    track(`pr-${i}`, a, { title: ['Dhoop','Chaand','Sitare','Hawa','Paani','Raat','Subah','Baarish','Mausam','Tara'][i], genre: 'Punjabi', language: 'punjabi', radioRank: i, fromRadio: true })
+  );
+  const extra = track('extra-1', 'Some Pop Star', { title: 'Extra Pop', genre: 'Pop', language: 'english' });
+  const out = recommendCandidates(seed, [extra, ...[...radio].reverse()], [], [], 12, 5000, [], [], seed).map((t) => t.id);
+  assert.ok(!out.includes('extra-1'), 'non-radio songs do not join a rich radio queue');
+  assert.equal(out.filter((id) => id.startsWith('pr-')).length >= 8, true);
+  assert.ok(out.indexOf('pr-0') < out.indexOf('pr-1') && out.indexOf('pr-1') < out.indexOf('pr-2'), 'radio order is kept');
+  assert.ok(out.filter((id) => ['pr-2', 'pr-3', 'pr-4'].includes(id)).length <= 2, 'at most 2 songs per artist');
+});

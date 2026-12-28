@@ -595,6 +595,42 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
 
   if (dedupedTracks.length === 0) return [];
 
+  // Radio-first, the way the YouTube Music app (and Auris) builds a station: when YouTube's own radio for the seed
+  // gave enough songs, the queue IS that radio, in its order, with only de-duplication and per-artist caps.
+  // The radio already knows the scene, era, mood and language; re-judging it with weaker signals only adds noise.
+  // Rap seeds keep the stricter scene gates below (rap radios often carry cross-genre fillers); every other scene,
+  // Punjabi, Bollywood, pop, regional and more, takes the radio as it is.
+  const rapSeed =
+    inferGenreFamily(seedTrack) === 'hiphop' ||
+    ['modern-rap', 'classic-rap', 'throwback-pop-rap'].includes(seedScene(seedTrack.artist, seedTrack.title));
+  if (mode !== 'explore' && !rapSeed) {
+    const radioAll = dedupedTracks
+      .filter((t) => t.fromRadio && typeof t.radioRank === 'number')
+      .sort((a, b) => (a.radioRank as number) - (b.radioRank as number));
+    // One safety net only: a song from a clearly incompatible known scene (a pop hit in a rap queue) is still skipped.
+    const sceneId = seedScene(seedTrack.artist, seedTrack.title);
+    const sceneOk = sceneId
+      ? radioAll.filter((t) => scenesCompatible(sceneId, sceneOfArtist(t.artist, t.title)))
+      : radioAll;
+    const radio = sceneOk.length >= Math.min(limit, 8) ? sceneOk : radioAll;
+    if (radio.length >= Math.min(limit, 8)) {
+      const seedArtists = allArtistCreditKeys(seedTrack.artist);
+      const perArtist = new Map<string, number>();
+      const picked: Track[] = [];
+      for (const t of radio) {
+        if (picked.length >= limit) break;
+        const credits = [...allArtistCreditKeys(t.artist)];
+        const key = credits.sort()[0] ?? primaryArtistKey(t);
+        const cap = credits.some((c) => seedArtists.has(c)) ? 4 : 2;
+        const used = perArtist.get(key) ?? 0;
+        if (used >= cap) continue;
+        perArtist.set(key, used + 1);
+        picked.push(t);
+      }
+      if (picked.length >= Math.min(limit, 6)) return picked;
+    }
+  }
+
   const requestedLimit = Math.min(limit, dedupedTracks.length);
   const rawSeedLang = normalizedLanguage(seedTrack);
   const seedSceneIdRaw = seedScene(seedTrack.artist, seedTrack.title);
