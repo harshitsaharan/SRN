@@ -810,6 +810,11 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
     if (raw.length < 3 || ['single', 'worldwide', 'unknown', 'ep'].includes(raw)) return '';
     return raw;
   };
+  // When the radio mix is rich it already is a tuned list of songs that belong together (same scene, era and mood):
+  // its own order counts, so the queue reads like the radio does instead of being reshuffled by weaker signals.
+  const richRadio = pool.filter((c) => c.track.fromRadio).length >= 8;
+  const radioOrderBonus = (t: Track): number =>
+    richRadio && t.fromRadio && typeof t.radioRank === 'number' ? Math.max(0, 1 - t.radioRank / 24) * 0.2 : 0;
   const seedAlbumKey = albumKeyOf(seedTrack);
   const uniqueAlbumCount = new Set(pool.map((c) => albumKeyOf(c.track)).filter(Boolean)).size;
   const albumCounts = new Map<string, number>();
@@ -849,6 +854,7 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
         (seedSceneId && (sceneOfArtist(cand.track.artist, cand.track.title) === seedSceneId) ? 0.1 : 0) +
         eraBonus(seedTrack, cand.track) +
         popularityBonus(cand.track) +
+        radioOrderBonus(cand.track) +
         compilationAlbumPenalty(cand.track) +
         energyGapPenalty(seedTrack, cand.track);
 

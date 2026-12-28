@@ -493,6 +493,7 @@ export function App() {
   }, []);
 
   const crossfadeTriggeredForIndexRef = useRef<number>(-1);
+  const trackStartedAtRef = useRef(0);
   const lastTimeTickRef = useRef<number>(0);
   const lastUiTimeRef = useRef<number>(0);
   const lastPlaybackSaveRef = useRef<number>(0);
@@ -976,6 +977,7 @@ export function App() {
 
       // Optimistic UI update: immediately show title, artwork, reset/resume timestamp & loading state
       crossfadeTriggeredForIndexRef.current = -1;
+      trackStartedAtRef.current = Date.now();
       lastTimeTickRef.current = 0;
       scrobbledTrackRef.current = null;
       stateRef.current.currentIndex = idx;
@@ -1633,6 +1635,9 @@ export function App() {
           playing &&
           dur > cfg.automixDuration + 2 &&
           dur - time <= cfg.automixDuration &&
+          // A new song must have really played first: stale time/duration from the previous deck must not skip it.
+          time > 3 &&
+          Date.now() - trackStartedAtRef.current > 4000 &&
           crossfadeTriggeredForIndexRef.current !== idx &&
           hasImmediateNext
         ) {
@@ -1752,6 +1757,21 @@ export function App() {
       },
       onEnded: () => {
         setIsBuffering(false);
+        // 'ended' within seconds of starting a long song = broken/truncated stream, not a finished song:
+        // recover (alternate stream) instead of racing through the rest of the queue.
+        const st = stateRef.current;
+        const cur = st.currentIndex >= 0 ? st.tracksById[st.queueIds[st.currentIndex]] : undefined;
+        if (
+          cur &&
+          !cur.isBuiltIn &&
+          cur.duration > 90 &&
+          Date.now() - trackStartedAtRef.current < 8000 &&
+          st.currentTime < 20 &&
+          (st.settings.repeatMode !== 'one')
+        ) {
+          void recoveryFnRef.current?.('dsp');
+          return;
+        }
         advanceNext(false, false);
       },
       onBufferingChange: (buf) => {
