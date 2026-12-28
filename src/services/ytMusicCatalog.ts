@@ -19,7 +19,7 @@ import {
   isInstrumentalOrLofiSeed,
 } from './queueComposer';
 import { compareGenres, familySearchTerm, inferGenreFamily } from './genreFamily';
-import { parseYtNextResponse } from './ytNextParser';
+import { parseYtMusicSearchResponse, parseYtNextResponse } from './ytNextParser';
 import { hostLabel, recordStreamAttempt } from './streamHealth';
 
 export interface ArtistMatch {
@@ -944,6 +944,19 @@ function reliableYtCover(videoId: string, thumbnail: string): string {
   return classic || generateProceduralCover('', '', { label: 'GLOBAL' });
 }
 
+const loudnessDbByVideo = new Map<string, number>();
+function rememberLoudness(videoId: string, db: number): void {
+  loudnessDbByVideo.set(videoId, db);
+  if (loudnessDbByVideo.size > 300) {
+    const first = loudnessDbByVideo.keys().next().value;
+    if (first) loudnessDbByVideo.delete(first);
+  }
+}
+/** YouTube's measured loudness of a song (dB against its reference), once its player data has been fetched. */
+export function getLoudnessDbFor(videoId?: string): number | null {
+  return videoId && loudnessDbByVideo.has(videoId) ? (loudnessDbByVideo.get(videoId) as number) : null;
+}
+
 function makeYtGlobalTrack(params: {
   videoId: string;
   title: string;
@@ -1355,10 +1368,14 @@ export async function resolveTrackStreamUrl(
           readTimeout: 2500,
         });
         if (res.status < 200 || res.status >= 300) return null;
+        type PlayerPayload = {
+          streamingData?: { adaptiveFormats?: { url?: string; mimeType?: string; bitrate?: number }[] };
+          playerConfig?: { audioConfig?: { loudnessDb?: number } };
+        };
         const payload =
-          typeof res.data === 'string'
-            ? (JSON.parse(res.data) as { streamingData?: { adaptiveFormats?: { url?: string; mimeType?: string; bitrate?: number }[] } })
-            : (res.data as { streamingData?: { adaptiveFormats?: { url?: string; mimeType?: string; bitrate?: number }[] } });
+          typeof res.data === 'string' ? (JSON.parse(res.data) as PlayerPayload) : (res.data as PlayerPayload);
+        const loud = Number(payload?.playerConfig?.audioConfig?.loudnessDb);
+        if (Number.isFinite(loud)) rememberLoudness(videoId, loud);
         const formats = Array.isArray(payload?.streamingData?.adaptiveFormats)
           ? payload.streamingData.adaptiveFormats
           : [];
@@ -1701,6 +1718,57 @@ function orFallback<T>(promise: Promise<T>, fallback: T, ms: number, cutoff?: Pr
   });
 }
 
+/**
+ * YouTube Music "Songs" search (the same filtered search the YT Music app runs): official songs with the right artist,
+ * ranked by YouTube Music itself. Phone app only (no CORS there); any failure just returns an empty list.
+ */
+async function searchYtMusicSongs(query: string, limit: number): Promise<Track[]> {
+  if (!Capacitor.isNativePlatform()) return [];
+  try {
+    const res = await CapacitorHttp.post({
+      url: 'https://music.youtube.com/youtubei/v1/search?prettyPrint=false',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://music.youtube.com',
+        Referer: 'https://music.youtube.com/',
+        'X-YouTube-Client-Name': '67',
+        'X-YouTube-Client-Version': '1.20250101.01.00',
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+      },
+      data: {
+        context: { client: { clientName: 'WEB_REMIX', clientVersion: '1.20250101.01.00', hl: 'en', gl: 'US' }, user: { lockedSafetyMode: false } },
+        query,
+        params: 'EgWKAQIIAWoKEAkQChAFEAMQBA==',
+      },
+      connectTimeout: 4500,
+      readTimeout: 4500,
+    });
+    const data = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
+    const items = parseYtMusicSearchResponse(data, limit);
+    recordStreamAttempt('Search: Songs', items.length > 0);
+    const out: Track[] = [];
+    for (const item of items) {
+      if (item.duration > 0 && (item.duration < 40 || item.duration > 900)) continue;
+      if (isCompilationOrJunkVideo(item.title, item.duration, item.artist, query)) continue;
+      out.push(
+        makeYtGlobalTrack({
+          videoId: item.videoId,
+          title: item.title,
+          artist: cleanYoutubeChannelName(item.artist) || 'Unknown artist',
+          duration: item.duration || 220,
+          thumbnail: item.thumbnail,
+          sourceLabel: 'Full song',
+        })
+      );
+    }
+    return out;
+  } catch {
+    recordStreamAttempt('Search: Songs', false);
+    return [];
+  }
+}
+
 export async function searchOnlineCatalogPage(
   rawQuery: string,
   startPage = 1,
@@ -1720,14 +1788,25 @@ export async function searchOnlineCatalogPage(
     () => new Promise(() => {})
   );
   const side = <T,>(promise: Promise<T>, fb: T) => orFallback(promise, fb, 6500, grace);
-  const [p1, p2, artists, appleSongs, globalTracks, audiusTracks] = await Promise.all([
+  const [p1, p2, artists, appleSongs, globalRaw, audiusTracks, ytmSongs] = await Promise.all([
     orFallback(p1Promise, emptyPage, 7000),
     startPage === 1 ? side(fetchSaavnSongsPage(cleanQuery, startPage + 1, 25, signal), emptyPage) : Promise.resolve(emptyPage),
     startPage === 1 ? side(searchMatchingArtists(cleanQuery, 4, signal), []) : Promise.resolve([]),
     startPage === 1 ? side(searchAppleOfficialSongs(cleanQuery, 20, signal), [] as Track[]) : Promise.resolve([] as Track[]),
     startPage === 1 ? side(searchGlobalMusicProviders(cleanQuery, 18, signal), [] as Track[]) : Promise.resolve([] as Track[]),
     startPage === 1 ? side(searchAudiusCatalog(cleanQuery, 10, signal), [] as Track[]) : Promise.resolve([] as Track[]),
+    startPage === 1 ? side(searchYtMusicSongs(cleanQuery, 20), [] as Track[]) : Promise.resolve([] as Track[]),
   ]);
+  // YouTube Music's own Songs search leads the global list (official songs, right artist), the other providers follow.
+  const globalTracks = (() => {
+    const seenVideo = new Set<string>();
+    return [...ytmSongs, ...globalRaw].filter((t) => {
+      if (!t.ytVideoId) return true;
+      if (seenVideo.has(t.ytVideoId)) return false;
+      seenVideo.add(t.ytVideoId);
+      return true;
+    });
+  })();
 
   const ytByKey = new Map<string, Track>();
   for (const g of globalTracks) {

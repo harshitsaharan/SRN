@@ -664,9 +664,33 @@ export class SrnDspPipeline {
       .catch(() => {});
   }
 
+  /** The measured loudness of the playing song (YouTube's own figure, dB vs. its reference), or null when unknown. */
+  private trackLoudnessDb: number | null = null;
+
+  /**
+   * "Loud & clear" level. With a measured figure each song is levelled to the same loudness (quiet songs lifted,
+   * loud masters left alone or trimmed) plus a little makeup; without one a moderate fixed lift is used.
+   * Same idea as normalising by the stream's loudness figure, not one heavy boost for every song.
+   */
+  private boostGain(): number {
+    const db = this.trackLoudnessDb;
+    if (db === null) return 1.5;
+    return Math.max(0.7, Math.min(2.2, Math.pow(10, (3 - db) / 20)));
+  }
+
+  public setTrackLoudness(db: number | null): void {
+    const next = db !== null && Number.isFinite(db) ? Math.max(-20, Math.min(20, db)) : null;
+    if (next === this.trackLoudnessDb) return;
+    this.trackLoudnessDb = next;
+    if (this.loudBoost) {
+      this.setLoudnessNormalization(this.loudnessNormalization);
+      this.applyLiteParams();
+    }
+  }
+
   private getNormalizedDeckGain(): number {
     // Leave real digital headroom: loud masters + EQ + spatial otherwise hit the limiter and sound crushed.
-    if (this.loudBoost) return 1.9;
+    if (this.loudBoost) return this.boostGain();
     return this.loudnessNormalization ? 0.86 : 0.92;
   }
 
@@ -1280,10 +1304,10 @@ export class SrnDspPipeline {
     if (!this.liteCtx || !this.liteGain || !this.liteComp || !this.liteLimiter) return;
     const now = this.liteCtx.currentTime;
     const on = this.loudBoost;
-    this.liteGain.gain.setTargetAtTime(on ? 1.9 : 1, now, 0.05);
-    this.liteComp.threshold.setTargetAtTime(on ? -9 : 0, now, 0.05);
-    this.liteComp.knee.setTargetAtTime(on ? 8 : 0, now, 0.05);
-    this.liteComp.ratio.setTargetAtTime(on ? 4 : 1, now, 0.05);
+    this.liteGain.gain.setTargetAtTime(on ? this.boostGain() : 1, now, 0.08);
+    this.liteComp.threshold.setTargetAtTime(on ? -14 : 0, now, 0.05);
+    this.liteComp.knee.setTargetAtTime(on ? 12 : 0, now, 0.05);
+    this.liteComp.ratio.setTargetAtTime(on ? 2.5 : 1, now, 0.05);
     this.liteComp.release.setTargetAtTime(on ? 0.12 : 0.25, now, 0.05);
     this.liteLimiter.threshold.setTargetAtTime(on ? -1.5 : 0, now, 0.05);
     this.liteLimiter.ratio.setTargetAtTime(on ? 20 : 1, now, 0.05);
@@ -1294,9 +1318,9 @@ export class SrnDspPipeline {
     this.loudBoost = enabled;
     if (this.ctx && this.compressor) {
       const now = this.ctx.currentTime;
-      this.compressor.threshold.setTargetAtTime(enabled ? -9 : -1, now, 0.05);
-      this.compressor.knee.setTargetAtTime(enabled ? 8 : 2, now, 0.05);
-      this.compressor.ratio.setTargetAtTime(enabled ? 4 : 3, now, 0.05);
+      this.compressor.threshold.setTargetAtTime(enabled ? -14 : -1, now, 0.05);
+      this.compressor.knee.setTargetAtTime(enabled ? 12 : 2, now, 0.05);
+      this.compressor.ratio.setTargetAtTime(enabled ? 2.5 : 3, now, 0.05);
       this.compressor.release.setTargetAtTime(enabled ? 0.12 : 0.2, now, 0.05);
     }
     this.setLoudnessNormalization(this.loudnessNormalization);

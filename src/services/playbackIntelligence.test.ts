@@ -16,7 +16,7 @@ import {
   isGenericBeatOrCompilation,
 } from './queueComposer.ts';
 import { compareGenres, inferGenreFamilies, inferGenreFamily } from './genreFamily.ts';
-import { parseYtNextResponse } from './ytNextParser.ts';
+import { parseYtMusicSearchResponse, parseYtNextResponse } from './ytNextParser.ts';
 import { getStreamHealth, hostLabel, recordStreamAttempt, resetStreamHealth, successRate } from './streamHealth.ts';
 import { formatTime, parseLrc } from '../utils/lrcParser.ts';
 import { decryptSaavnMediaUrl } from '../utils/saavnCrypto.ts';
@@ -1886,4 +1886,22 @@ test('personal shelves: extra mixes (On Repeat, Liked Mix) appear only with dist
   const ids = buildPersonalShelves({ tracks, flowStats, favoriteIds, bannedIds: [], now }).blends.map((m) => m.id);
   assert.ok(ids.includes('blend-liked'));
   assert.ok(new Set(ids).size === ids.length);
+});
+
+test('YT Music songs search parser reads title, artist, duration and video id', () => {
+  const row = {
+    musicResponsiveListItemRenderer: {
+      playlistItemData: { videoId: 'abcdefghijk' },
+      flexColumns: [
+        { musicResponsiveListItemFlexColumnRenderer: { text: { runs: [{ text: 'Maula Jaane' }] } } },
+        { musicResponsiveListItemFlexColumnRenderer: { text: { runs: [{ text: 'Song' }, { text: ' • ' }, { text: 'Amrinder Gill' }, { text: ' • ' }, { text: 'Judaa' }, { text: ' • ' }, { text: '4:12' }] } } },
+      ],
+      thumbnail: { musicThumbnailRenderer: { thumbnail: { thumbnails: [{ url: 'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg' }] } } },
+    },
+  };
+  const out = parseYtMusicSearchResponse({ contents: { a: [row, row] } });
+  assert.equal(out.length, 1);
+  assert.equal(out[0].title, 'Maula Jaane');
+  assert.equal(out[0].artist, 'Amrinder Gill');
+  assert.equal(out[0].duration, 252);
 });

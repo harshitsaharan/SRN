@@ -109,3 +109,63 @@ export function parseYtNextResponse(data: unknown, seedVideoId: string, limit = 
   }
   return [...songs, ...videos].slice(0, limit);
 }
+
+type MusicRow = {
+  playlistItemData?: { videoId?: string };
+  overlay?: {
+    musicItemThumbnailOverlayRenderer?: {
+      content?: { musicPlayButtonRenderer?: { playNavigationEndpoint?: { watchEndpoint?: { videoId?: string } } } };
+    };
+  };
+  flexColumns?: { musicResponsiveListItemFlexColumnRenderer?: { text?: TextRuns } }[];
+  thumbnail?: { musicThumbnailRenderer?: { thumbnail?: { thumbnails?: { url?: string }[] } } };
+};
+
+function collectRows(node: unknown, out: MusicRow[], depth = 0): void {
+  if (!node || typeof node !== 'object' || depth > 14) return;
+  if (Array.isArray(node)) {
+    for (const n of node) collectRows(n, out, depth + 1);
+    return;
+  }
+  const rec = node as Record<string, unknown>;
+  if (rec.musicResponsiveListItemRenderer) out.push(rec.musicResponsiveListItemRenderer as MusicRow);
+  for (const key of Object.keys(rec)) {
+    if (key === 'musicResponsiveListItemRenderer') continue;
+    collectRows(rec[key], out, depth + 1);
+  }
+}
+
+/** Reads the song rows out of a YouTube Music search response made with the "Songs" filter. */
+export function parseYtMusicSearchResponse(data: unknown, limit = 25): YtNextItem[] {
+  const rows: MusicRow[] = [];
+  collectRows(data, rows);
+  const out: YtNextItem[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const videoId =
+      row.playlistItemData?.videoId ||
+      row.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint
+        ?.watchEndpoint?.videoId;
+    if (!videoId || seen.has(videoId)) continue;
+    const cols = row.flexColumns ?? [];
+    const title = joinRuns(cols[0]?.musicResponsiveListItemFlexColumnRenderer?.text).trim();
+    const sub = cols[1]?.musicResponsiveListItemFlexColumnRenderer?.text;
+    if (!title || !sub) continue;
+    const subText = joinRuns(sub);
+    const parts = subText.split(' • ').map((x) => x.trim()).filter(Boolean);
+    const durationText = parts.find((x) => /^\d{1,2}:\d{2}(?::\d{2})?$/.test(x));
+    const artist = parts.find((x) => !/^\d{1,2}:\d{2}(?::\d{2})?$/.test(x) && !/^(song|video)$/i.test(x));
+    if (!artist) continue;
+    const thumbs = row.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ?? [];
+    seen.add(videoId);
+    out.push({
+      videoId,
+      title,
+      artist,
+      duration: parseLength(durationText),
+      thumbnail: thumbs[thumbs.length - 1]?.url || '',
+    });
+    if (out.length >= limit) break;
+  }
+  return out;
+}

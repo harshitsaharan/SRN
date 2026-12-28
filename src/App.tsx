@@ -52,6 +52,7 @@ import { smartShuffle } from './services/recommendationAlgorithms';
 import {
   fetchArtistProfileQuick,
   fetchStationMixFast,
+  getLoudnessDbFor,
   prefetchTrackStream,
   resolveAlternateTrackSource,
   resolveAlternateTrackStream,
@@ -978,6 +979,7 @@ export function App() {
       // Optimistic UI update: immediately show title, artwork, reset/resume timestamp & loading state
       crossfadeTriggeredForIndexRef.current = -1;
       trackStartedAtRef.current = Date.now();
+      dspPipeline.setTrackLoudness(getLoudnessDbFor(track.ytVideoId));
       lastTimeTickRef.current = 0;
       scrobbledTrackRef.current = null;
       stateRef.current.currentIndex = idx;
@@ -1495,6 +1497,11 @@ export function App() {
             shortStreamGuardRef.current = gt.id;
             void recoveryFnRef.current?.('dsp');
           }
+        }
+        {
+          const { queueIds: lq, currentIndex: li, tracksById: lm } = stateRef.current;
+          const lt = li >= 0 && lq[li] ? lm[lq[li]] : undefined;
+          dspPipeline.setTrackLoudness(getLoudnessDbFor(lt?.ytVideoId));
         }
         const isPageHidden = typeof document !== 'undefined' && document.hidden;
         if (!isPageHidden && (Math.abs(time - lastUiTimeRef.current) >= 0.45 || time === 0)) {
