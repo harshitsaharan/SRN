@@ -939,6 +939,11 @@ function reliableYtCover(videoId: string, thumbnail: string): string {
   const t = (thumbnail || '').trim();
   const classic = /^[\w-]{6,15}$/.test(videoId) ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : '';
   if (/^https?:\/\/(?:i\d?\.ytimg\.com|lh\d\.googleusercontent\.com|yt\d\.ggpht\.com|yt\d\.googleusercontent\.com|is\d-ssl\.mzstatic\.com|[\w.-]+\.mzstatic\.com)\//i.test(t)) {
+    // YouTube Music hands out 60-226 px thumbnails: ask for the 544 px square of the same image so lists are sharp.
+    if (/googleusercontent\.com|ggpht\.com/i.test(t)) {
+      return t.replace(/=[wsh]\d[\w-]*$|-[wsh]\d[\w-]*-c[\w-]*$/i, '') + '=w544-h544-l90-rj';
+    }
+    if (/mzstatic\.com/i.test(t)) return t.replace(/\/\d+x\d+(?:bb|cc|sr)?(\.(?:jpg|png|webp))/i, '/600x600bb$1');
     return wideYoutubeThumb(t);
   }
   return classic || generateProceduralCover('', '', { label: 'GLOBAL' });
