@@ -17,6 +17,7 @@ import {
   dedupeCanonicalTracks,
   isGenericBeatOrCompilation,
   isInstrumentalOrLofiSeed,
+  isRapSeed,
 } from './queueComposer';
 import { compareGenres, familySearchTerm, inferGenreFamily } from './genreFamily';
 import { parseYtMusicSearchResponse, parseYtNextResponse } from './ytNextParser';
@@ -2893,7 +2894,7 @@ export async function fetchSmartShuffleRecommendations(
     id ? fetchYtNextMix(id, 30, signal) : ([] as Track[])
   );
 
-  const [artistCtxInitial, exactSeedSearch, appleArtistRes, radioTracks] = await Promise.all([
+  const sidePromise = Promise.all([
     hasValidArtist && !skipRegionalSaavnForSeed
       ? orFallback(fetchArtistRadioContext(primaryArtist, signal), null, 6000)
       : Promise.resolve(null),
@@ -2908,8 +2909,25 @@ export async function fetchSmartShuffleRecommendations(
         )
       : Promise.resolve({ tracks: [] as Track[], total: 0 }),
     hasValidArtist ? searchAppleOfficialSongs(primaryArtist, 25, signal) : Promise.resolve([] as Track[]),
-    radioPromise,
   ]);
+  const radioTracks = await radioPromise;
+  if (signal?.aborted) return [];
+  // Fast path: for a non-rap seed a rich YouTube radio IS the queue, so there is no need to wait for the artist,
+  // Apple and keyword lookups (the slowest part of loading the queue).
+  if (radioTracks.length >= 10 && !isRapSeed(seedTrack)) {
+    const early = radioTracks.filter(
+      (t) =>
+        !excludeIds.has(t.id) &&
+        !excludeTitles.has(t.title.toLocaleLowerCase()) &&
+        !isLowQualityVariant(t, seedTrack) &&
+        !isCompilationOrJunkVideo(t.title, t.duration, t.artist, seedTrack.title)
+    );
+    if (early.length >= 8) {
+      void sidePromise.catch(() => undefined);
+      return early;
+    }
+  }
+  const [artistCtxInitial, exactSeedSearch, appleArtistRes] = await sidePromise;
   if (signal?.aborted) return [];
 
   // Real genre of the playing song: its own tag, else the official catalog's tag for this exact song,

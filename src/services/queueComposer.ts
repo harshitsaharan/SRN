@@ -508,6 +508,14 @@ function popularityBonus(cand: Track): number {
   return Math.max(0, Math.min(1, (Math.log10(plays + 1) - 4.5) / 4)) * 0.12;
 }
 
+/** Rap seeds keep the stricter queue gates; every other scene takes the YouTube radio as it is. */
+export function isRapSeed(seed: Track): boolean {
+  return (
+    inferGenreFamily(seed) === 'hiphop' ||
+    ['modern-rap', 'classic-rap', 'throwback-pop-rap'].includes(seedScene(seed.artist, seed.title))
+  );
+}
+
 export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
   const {
     seedTrack: givenSeedTrack,
@@ -600,9 +608,7 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
   // The radio already knows the scene, era, mood and language; re-judging it with weaker signals only adds noise.
   // Rap seeds keep the stricter scene gates below (rap radios often carry cross-genre fillers); every other scene,
   // Punjabi, Bollywood, pop, regional and more, takes the radio as it is.
-  const rapSeed =
-    inferGenreFamily(seedTrack) === 'hiphop' ||
-    ['modern-rap', 'classic-rap', 'throwback-pop-rap'].includes(seedScene(seedTrack.artist, seedTrack.title));
+  const rapSeed = isRapSeed(seedTrack);
   if (mode !== 'explore' && !rapSeed) {
     const radioAll = dedupedTracks
       .filter((t) => t.fromRadio && typeof t.radioRank === 'number')

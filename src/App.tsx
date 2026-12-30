@@ -1984,6 +1984,12 @@ export function App() {
       const anchored =
         anchorTrack && seedTrack.isSmartPick && anchorTrack.id !== seedTrack.id ? anchorTrack : null;
       let recs = anchored ? await fetchFor(anchored) : [];
+      // The chosen song's radio runs dry after a while; then follow the playing song's own radio (like the YouTube
+      // Music app) instead of filling from keyword searches, which is what made the queue feel different.
+      if (anchored && recs.filter((t) => t.fromRadio).length < 6) {
+        const own = await fetchFor(seedTrack);
+        if (own.filter((t) => t.fromRadio).length > recs.filter((t) => t.fromRadio).length) recs = own;
+      }
       if (recs.length === 0) recs = await fetchFor(seedTrack);
       if (recs.length === 0) return;
 
