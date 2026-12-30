@@ -1949,3 +1949,15 @@ test('radio queue leaves out remixes, live takes and tiny clips unless the playi
   const out2 = recommendCandidates(remixSeed, [remix, ...radio], [], [], 12, 5000, [], [], remixSeed).map((t) => t.id);
   assert.ok(out2.includes('rv-remix'), 'a remix seed keeps remixes');
 });
+
+test('replaying a song: songs suggested recently sink in the radio queue so fresh ones surface', () => {
+  const seed = track('seed-f', 'Sidhu Moose Wala', { title: 'Aroma', genre: 'Punjabi', language: 'punjabi' });
+  const titles = ['Dhoop', 'Chaand', 'Sitare', 'Hawa', 'Paani', 'Raat', 'Subah', 'Baarish', 'Mausam', 'Tara', 'Zameen', 'Aasman', 'Badal', 'Phool', 'Nadi', 'Pahaad'];
+  const radio = titles.map((t, i) =>
+    track(`rf-${i}`, `Artist ${i}`, { title: t, genre: 'Punjabi', language: 'punjabi', radioRank: i, fromRadio: true })
+  );
+  const counts = new Map<string, number>([['rf-0', 3], ['rf-1', 3], ['rf-2', 3]]);
+  const out = recommendCandidates(seed, radio, [], [], 10, 5000, [], [], seed, counts).map((t) => t.id);
+  assert.ok(!out.slice(0, 5).some((id) => ['rf-0', 'rf-1', 'rf-2'].includes(id)), 'recently suggested songs sink');
+  assert.ok(out.includes('rf-3') && out.indexOf('rf-3') < 3, 'fresh songs from the radio come first');
+});

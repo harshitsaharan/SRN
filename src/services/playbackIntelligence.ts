@@ -19,8 +19,20 @@ const recentEventWrites = new Map<string, number>();
 
 // Songs suggested in earlier queue builds are ranked lower next time, so playing several songs
 // by one artist does not produce the same follow-up songs every time.
-const SUGGESTION_MEMORY_MS = 2 * 60 * 60 * 1000;
-const recentSuggestionLog = new Map<string, { count: number; at: number }>();
+const SUGGESTION_MEMORY_MS = 6 * 60 * 60 * 1000;
+const SUGGESTION_STORE_KEY = 'srn_suggestion_log_v1';
+const recentSuggestionLog = new Map<string, { count: number; at: number }>(
+  (() => {
+    // Kept across app restarts: the same song played tomorrow morning should not open with the same twelve songs.
+    try {
+      if (typeof localStorage === 'undefined') return [];
+      const raw = JSON.parse(localStorage.getItem(SUGGESTION_STORE_KEY) || '[]') as [string, { count: number; at: number }][];
+      return Array.isArray(raw) ? raw.filter((e) => e && typeof e[0] === 'string' && e[1] && typeof e[1].at === 'number') : [];
+    } catch {
+      return [];
+    }
+  })()
+);
 
 function currentSuggestionCounts(now: number): Map<string, number> {
   const counts = new Map<string, number>();
@@ -39,6 +51,13 @@ function rememberSuggestions(tracks: Track[], now: number): void {
   if (recentSuggestionLog.size > 600) {
     const oldest = [...recentSuggestionLog.entries()].sort((a, b) => a[1].at - b[1].at).slice(0, 200);
     for (const [id] of oldest) recentSuggestionLog.delete(id);
+  }
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(SUGGESTION_STORE_KEY, JSON.stringify([...recentSuggestionLog.entries()]));
+    }
+  } catch {
+    /* storage full or unavailable */
   }
 }
 

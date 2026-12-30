@@ -627,7 +627,13 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
   if (mode !== 'explore' && !rapSeed) {
     const radioAll = dedupedTracks
       .filter((t) => t.fromRadio && typeof t.radioRank === 'number' && !isUnwantedVariant(seedTrack, t))
-      .sort((a, b) => (a.radioRank as number) - (b.radioRank as number));
+      // Radio order, except that songs already suggested recently sink (each earlier suggestion costs ~8 places),
+      // so replaying a song shows fresh ones from deeper in the radio instead of the same twelve.
+      .sort(
+        (a, b) =>
+          (a.radioRank as number) + (entryById.get(a.id)?.repeatPenalty ?? 0) * 40 -
+          ((b.radioRank as number) + (entryById.get(b.id)?.repeatPenalty ?? 0) * 40)
+      );
     // One safety net only: a song from a clearly incompatible known scene (a pop hit in a rap queue) is still skipped.
     const sceneId = seedScene(seedTrack.artist, seedTrack.title);
     const sceneOk = sceneId
