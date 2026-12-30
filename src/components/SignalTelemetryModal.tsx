@@ -3,6 +3,7 @@ import { Activity, Cpu, Disc3, Headphones, Radio, ShieldCheck, Sliders, X } from
 import { dspPipeline } from '../audio/dspPipeline';
 import { SignalTelemetry, Track } from '../types/music';
 import { getStreamHealth, successRate } from '../services/streamHealth';
+import { getCoverFailures } from '../services/artwork';
 
 interface SignalTelemetryModalProps {
   isOpen: boolean;
@@ -249,7 +250,11 @@ export const SignalTelemetryModal: React.FC<SignalTelemetryModalProps> = ({
                   ['Video id', currentTrack.ytVideoId ? 'yes' : 'no'],
                 ]
               : [];
-            const report = [...rows, ...getStreamHealth().map((e): [string, string] => [e.source, `${e.ok} ok / ${e.fail} failed`])]
+            const coverFails = getCoverFailures();
+            const coverByHost = new Map<string, number>();
+            for (const f of coverFails) coverByHost.set(f.host, (coverByHost.get(f.host) ?? 0) + 1);
+            const coverLine = [...coverByHost.entries()].map(([h, n]) => `${h} x${n}`).join(', ') || 'none';
+            const report = [...rows, ['Cover failures', coverLine] as [string, string], ...getStreamHealth().map((e): [string, string] => [e.source, `${e.ok} ok / ${e.fail} failed`])]
               .map(([k, v]) => `${k}: ${v}`)
               .join('\n');
             return (
@@ -267,6 +272,10 @@ export const SignalTelemetryModal: React.FC<SignalTelemetryModalProps> = ({
                   <div className="text-xs text-zinc-500">Play a song to see where it comes from.</div>
                 ) : (
                   <dl className="space-y-1 text-xs">
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-zinc-400 shrink-0">Cover failures</dt>
+                      <dd className="text-zinc-100 text-right truncate">{coverLine}</dd>
+                    </div>
                     {rows.map(([k, v]) => (
                       <div key={k} className="flex justify-between gap-3">
                         <dt className="text-zinc-400 shrink-0">{k}</dt>

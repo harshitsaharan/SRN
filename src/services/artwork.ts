@@ -53,6 +53,15 @@ export function installCoverFallback(): void {
       if (!(img instanceof HTMLImageElement)) return;
       const failedSrc = img.currentSrc || img.src;
       if (!failedSrc || failedSrc.startsWith('data:')) return;
+      recordCoverFailure(failedSrc);
+      // First chance: some image hosts refuse requests that carry the app's referrer. Ask again without one.
+      if (img.dataset.coverRetry !== failedSrc && /^https?:/i.test(failedSrc)) {
+        img.dataset.coverRetry = failedSrc;
+        img.referrerPolicy = 'no-referrer';
+        img.removeAttribute('src');
+        img.src = failedSrc;
+        return;
+      }
       // React reuses the same <img> for the next song: a new src that we did not set starts the chain again.
       if (img.dataset.coverSet !== failedSrc) delete img.dataset.coverFallback;
       const next = img.dataset.coverFallback === '1' ? null : fallbackCoverUrl(failedSrc);
@@ -104,4 +113,21 @@ export function coverIdentityKey(url: string | undefined | null): string {
     .replace(/=[wsh]\d.*$/i, '')
     .replace(/-(?:150x150|350x350|500x500)\./i, '.')
     .replace(/\/\d+x\d+(?:bb|cc|sr)?\./i, '/S.');
+}
+
+const coverFailures: { host: string; path: string; at: number }[] = [];
+
+function recordCoverFailure(url: string): void {
+  try {
+    const u = new URL(url);
+    coverFailures.unshift({ host: u.host, path: u.pathname.slice(0, 40), at: Date.now() });
+    if (coverFailures.length > 30) coverFailures.pop();
+  } catch {
+    /* not a URL */
+  }
+}
+
+/** Recent cover load failures (newest first), for the Signal Path report. */
+export function getCoverFailures(): { host: string; path: string; at: number }[] {
+  return coverFailures.slice();
 }
