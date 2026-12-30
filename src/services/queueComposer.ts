@@ -516,6 +516,21 @@ export function isRapSeed(seed: Track): boolean {
   );
 }
 
+const VARIANT_MARK_RE =
+  /\b(remix|re-?mix|slowed|reverb|sped up|nightcore|8d|lo-?fi|mash-?up|instrumental|karaoke|cover|live|acoustic|unplugged|bass boosted|version|edit|flip|bootleg|reprise|intro|outro|skit|jukebox)\b/i;
+
+/**
+ * An alternate take (remix, slowed, live, cover, instrumental...) or a too-short clip is not a "song like this one":
+ * it is left out of a radio queue unless the playing song is itself that kind of version.
+ */
+export function isUnwantedVariant(seed: Track, cand: Track): boolean {
+  if (cand.duration > 0 && cand.duration < 100) return true;
+  const candMark = VARIANT_MARK_RE.exec(`${cand.title} ${cand.album ?? ''}`)?.[1]?.toLowerCase();
+  if (!candMark) return false;
+  const seedMarks = `${seed.title} ${seed.album ?? ''}`.toLowerCase();
+  return !seedMarks.includes(candMark);
+}
+
 export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
   const {
     seedTrack: givenSeedTrack,
@@ -611,7 +626,7 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
   const rapSeed = isRapSeed(seedTrack);
   if (mode !== 'explore' && !rapSeed) {
     const radioAll = dedupedTracks
-      .filter((t) => t.fromRadio && typeof t.radioRank === 'number')
+      .filter((t) => t.fromRadio && typeof t.radioRank === 'number' && !isUnwantedVariant(seedTrack, t))
       .sort((a, b) => (a.radioRank as number) - (b.radioRank as number));
     // One safety net only: a song from a clearly incompatible known scene (a pop hit in a rap queue) is still skipped.
     const sceneId = seedScene(seedTrack.artist, seedTrack.title);

@@ -1935,3 +1935,17 @@ test('cover identity key is the same across size and quality variants of one cov
     coverIdentityKey('https://i.ytimg.com/vi/zzzzzzzzzzz/hqdefault.jpg')
   );
 });
+
+test('radio queue leaves out remixes, live takes and tiny clips unless the playing song is one', () => {
+  const seed = track('seed-v', 'Sidhu Moose Wala', { title: 'Aroma', genre: 'Punjabi', language: 'punjabi' });
+  const radio = ['Dhoop', 'Chaand', 'Sitare', 'Hawa', 'Paani', 'Raat', 'Subah', 'Baarish', 'Mausam', 'Tara', 'Zameen', 'Aasman'].map((t, i) =>
+    track(`rv-${i}`, `Artist ${i}`, { title: t, genre: 'Punjabi', language: 'punjabi', radioRank: i, fromRadio: true })
+  );
+  const remix = track('rv-remix', 'Artist X', { title: 'Hawa (Slowed + Reverb)', genre: 'Punjabi', language: 'punjabi', radioRank: 1, fromRadio: true });
+  const live = track('rv-live', 'Artist Y', { title: 'Dhoop (Live)', genre: 'Punjabi', language: 'punjabi', radioRank: 2, fromRadio: true });
+  const out = recommendCandidates(seed, [remix, live, ...radio], [], [], 12, 5000, [], [], seed).map((t) => t.id);
+  assert.ok(!out.includes('rv-remix') && !out.includes('rv-live'));
+  const remixSeed = { ...seed, id: 'seed-r', title: 'Aroma (Slowed + Reverb)' };
+  const out2 = recommendCandidates(remixSeed, [remix, ...radio], [], [], 12, 5000, [], [], remixSeed).map((t) => t.id);
+  assert.ok(out2.includes('rv-remix'), 'a remix seed keeps remixes');
+});

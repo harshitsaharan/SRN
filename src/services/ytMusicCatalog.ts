@@ -18,6 +18,7 @@ import {
   isGenericBeatOrCompilation,
   isInstrumentalOrLofiSeed,
   isRapSeed,
+  isUnwantedVariant,
 } from './queueComposer';
 import { compareGenres, familySearchTerm, inferGenreFamily } from './genreFamily';
 import { parseYtMusicSearchResponse, parseYtNextResponse } from './ytNextParser';
@@ -2920,6 +2921,7 @@ export async function fetchSmartShuffleRecommendations(
         !excludeIds.has(t.id) &&
         !excludeTitles.has(t.title.toLocaleLowerCase()) &&
         !isLowQualityVariant(t, seedTrack) &&
+        !isUnwantedVariant(seedTrack, t) &&
         !isCompilationOrJunkVideo(t.title, t.duration, t.artist, seedTrack.title)
     );
     if (early.length >= 8) {
