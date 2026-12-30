@@ -516,8 +516,11 @@ export function isRapSeed(seed: Track): boolean {
   );
 }
 
-const VARIANT_MARK_RE =
-  /\b(remix|re-?mix|slowed|reverb|sped up|nightcore|8d|lo-?fi|mash-?up|instrumental|karaoke|cover|live|acoustic|unplugged|bass boosted|version|edit|flip|bootleg|reprise|intro|outro|skit|jukebox)\b/i;
+// Marks that always mean an altered version, anywhere in the title.
+const ALWAYS_VARIANT_RE = /\b(remix|re-?mix|slowed|reverb|sped up|nightcore|8d|lo-?fi|mash-?up|bass boosted|karaoke|jukebox)\b/i;
+// Words that are also ordinary title words ("Live Forever", "Cover Me"): only a version mark when bracketed or after a dash.
+const BRACKET_VARIANT_RE =
+  /(?:\([^)]*|\[[^\]]*|\s[-–—]\s[^(\[]*)\b(live|acoustic|unplugged|cover|instrumental|version|edit|flip|bootleg|reprise|intro|outro|skit)\b/i;
 
 /**
  * An alternate take (remix, slowed, live, cover, instrumental...) or a too-short clip is not a "song like this one":
@@ -525,7 +528,8 @@ const VARIANT_MARK_RE =
  */
 export function isUnwantedVariant(seed: Track, cand: Track): boolean {
   if (cand.duration > 0 && cand.duration < 100) return true;
-  const candMark = VARIANT_MARK_RE.exec(`${cand.title} ${cand.album ?? ''}`)?.[1]?.toLowerCase();
+  const text = `${cand.title} ${cand.album ?? ''}`;
+  const candMark = (ALWAYS_VARIANT_RE.exec(text) ?? BRACKET_VARIANT_RE.exec(text))?.[1]?.toLowerCase();
   if (!candMark) return false;
   const seedMarks = `${seed.title} ${seed.album ?? ''}`.toLowerCase();
   return !seedMarks.includes(candMark);

@@ -1961,3 +1961,15 @@ test('replaying a song: songs suggested recently sink in the radio queue so fres
   assert.ok(!out.slice(0, 5).some((id) => ['rf-0', 'rf-1', 'rf-2'].includes(id)), 'recently suggested songs sink');
   assert.ok(out.includes('rf-3') && out.indexOf('rf-3') < 3, 'fresh songs from the radio come first');
 });
+
+test('variant filter keeps ordinary titles that contain words like Live or Cover', async () => {
+  const { isUnwantedVariant } = await import('./queueComposer.ts');
+  const seed = track('seed-w', 'Artist', { title: 'Aroma', genre: 'Punjabi' });
+  const mk = (title: string, album = '') => track(`w-${title}`, 'Other', { title, album, genre: 'Punjabi', duration: 200 });
+  assert.equal(isUnwantedVariant(seed, mk('Live Forever')), false);
+  assert.equal(isUnwantedVariant(seed, mk('Cover Me Up')), false);
+  assert.equal(isUnwantedVariant(seed, mk('Just Edit My Heart')), false);
+  assert.equal(isUnwantedVariant(seed, mk('Dhoop (Live)')), true);
+  assert.equal(isUnwantedVariant(seed, mk('Dhoop - Acoustic Version')), true);
+  assert.equal(isUnwantedVariant(seed, mk('Dhoop (Slowed + Reverb)')), true);
+});
