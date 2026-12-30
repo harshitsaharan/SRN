@@ -1337,18 +1337,32 @@ export function App() {
           const controller = new AbortController();
           advanceAbortRef.current = controller;
           setSmartShuffleLoading(true);
-          void getRecommendedTracks({
-            userId: stateRef.current.telemetryUserId,
-            currentTrackId: seed.id,
-            currentTrack: seed,
-            previousTrack: seed,
-            excludeTrackIds: [...excludeIds],
-            excludeTrackTitles: [...excludeTitles],
-            limit: 10,
-            historyTracks: Object.values(stateRef.current.tracksById),
-            queueMode: stateRef.current.settings.queueMode,
-            signal: controller.signal,
-          })
+          const fetchEndFor = (from: Track) =>
+            getRecommendedTracks({
+              userId: stateRef.current.telemetryUserId,
+              currentTrackId: from.id,
+              currentTrack: from,
+              previousTrack: seed,
+              excludeTrackIds: [...excludeIds],
+              excludeTrackTitles: [...excludeTitles],
+              limit: 10,
+              historyTracks: Object.values(stateRef.current.tracksById),
+              queueMode: stateRef.current.settings.queueMode,
+              signal: controller.signal,
+            });
+          // Same rule as the background extension: stay with the song the user chose; only when its radio has run dry
+          // follow the playing song's own radio. (Seeding from the last song alone made the queue drift into a new one.)
+          const chosen = radioSeedTrackRef.current;
+          const anchoredEnd = chosen && seed.isSmartPick && chosen.id !== seed.id ? chosen : null;
+          void (async () => {
+            let found = anchoredEnd ? await fetchEndFor(anchoredEnd) : [];
+            if (anchoredEnd && found.filter((t) => t.fromRadio).length < 6) {
+              const own = await fetchEndFor(seed);
+              if (own.filter((t) => t.fromRadio).length > found.filter((t) => t.fromRadio).length) found = own;
+            }
+            if (found.length === 0) found = await fetchEndFor(seed);
+            return found;
+          })()
             .then(async (recs) => {
               if (seq !== advanceSeqRef.current || controller.signal.aborted) return;
               let resolvedRecs = recs;
