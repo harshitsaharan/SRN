@@ -1,4 +1,5 @@
-import { hdCoverUrl } from '../services/artwork';
+import { Capacitor, CapacitorHttp } from '@capacitor/core';
+import { fallbackCoverUrl, hdCoverUrl } from '../services/artwork';
 import { Track } from '../types/music';
 
 export type LyricCardTheme = 'vibrant' | 'obsidian' | 'sunset' | 'minimal';
@@ -97,33 +98,131 @@ function wrapTextLines(
   return out;
 }
 
+const PLACEHOLDER_ALBUM_LABELS = new Set([
+  'srn studio',
+  'global music catalog',
+  'online stream',
+  'worldwide',
+  'unknown',
+  'single',
+]);
+
+function inferImageMime(url: string, header?: string): string {
+  const cleanHeader = (header ?? '').split(';')[0].trim().toLowerCase();
+  if (cleanHeader.startsWith('image/')) return cleanHeader;
+  const cleanUrl = url.split('?')[0].toLowerCase();
+  if (cleanUrl.endsWith('.png')) return 'image/png';
+  if (cleanUrl.endsWith('.webp')) return 'image/webp';
+  return 'image/jpeg';
+}
+
+function decodeImageElement(src: string, useCrossOrigin = false): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const el = new Image();
+    if (useCrossOrigin) {
+      el.crossOrigin = 'anonymous';
+      el.referrerPolicy = 'no-referrer';
+    }
+    el.onload = () => {
+      const w = el.naturalWidth || el.width;
+      const h = el.naturalHeight || el.height;
+      // Reject YouTube's tiny 120x90 grey placeholder returned for missing maxresdefault thumbnails
+      if (w <= 0 || h <= 0 || (w === 120 && h === 90 && /ytimg\.com/i.test(src))) {
+        resolve(null);
+        return;
+      }
+      resolve(el);
+    };
+    el.onerror = () => resolve(null);
+    el.src = src;
+  });
+}
+
 async function loadSafeCoverImage(coverUrl: string): Promise<HTMLImageElement | null> {
   if (!coverUrl) return null;
-  // Data URL SVG can taint older browsers or fail decode; handle blob fetch with CORS safely
-  try {
-    let srcUrl = coverUrl;
-    let revokeAfter = false;
-    if (coverUrl.startsWith('http')) {
-      const resp = await fetch(coverUrl, { mode: 'cors' });
-      if (!resp.ok) return null;
-      const blob = await resp.blob();
-      srcUrl = URL.createObjectURL(blob);
-      revokeAfter = true;
-    }
-    const img = await new Promise<HTMLImageElement | null>((resolve) => {
-      const el = new Image();
-      el.crossOrigin = 'anonymous';
-      el.onload = () => resolve(el);
-      el.onerror = () => resolve(null);
-      el.src = srcUrl;
-    });
-    if (revokeAfter) {
-      URL.revokeObjectURL(srcUrl);
-    }
-    return img;
-  } catch {
-    return null;
+
+  // On local data:/blob: URLs, decode directly
+  if (coverUrl.startsWith('data:') || coverUrl.startsWith('blob:')) {
+    return decodeImageElement(coverUrl, false);
   }
+
+  // On Android APK / Capacitor native runtime, use CapacitorHttp first to bypass WebView CORS
+  if (Capacitor.isNativePlatform() && coverUrl.startsWith('http')) {
+    try {
+      const res = await CapacitorHttp.get({
+        url: coverUrl,
+        responseType: 'blob',
+        connectTimeout: 6000,
+        readTimeout: 8000,
+      });
+      if (res.status >= 200 && res.status < 300 && res.data) {
+        if (res.data instanceof Blob) {
+          const objUrl = URL.createObjectURL(res.data);
+          try {
+            const img = await decodeImageElement(objUrl, false);
+            if (img && !(img.naturalWidth === 120 && img.naturalHeight === 90 && /ytimg\.com/i.test(coverUrl))) {
+              return img;
+            }
+          } finally {
+            URL.revokeObjectURL(objUrl);
+          }
+        } else if (typeof res.data === 'string' && res.data.length > 64) {
+          const mime = inferImageMime(
+            coverUrl,
+            res.headers?.['Content-Type'] ?? res.headers?.['content-type']
+          );
+          const clean = res.data.startsWith('data:')
+            ? res.data
+            : `data:${mime};base64,${res.data.replace(/\s+/g, '')}`;
+          const img = await decodeImageElement(clean, false);
+          if (img && !(img.naturalWidth === 120 && img.naturalHeight === 90 && /ytimg\.com/i.test(coverUrl))) {
+            return img;
+          }
+        }
+      }
+    } catch {
+      // Fall through to CORS fetch below
+    }
+  }
+
+  // Web browser CORS fetch -> blob URL keeps canvas untainted
+  try {
+    const resp = await fetch(coverUrl, { mode: 'cors' });
+    if (resp.ok) {
+      const blob = await resp.blob();
+      if (blob.size > 0) {
+        const objUrl = URL.createObjectURL(blob);
+        try {
+          const img = await decodeImageElement(objUrl, false);
+          if (img && !(img.naturalWidth === 120 && img.naturalHeight === 90 && /ytimg\.com/i.test(coverUrl))) {
+            return img;
+          }
+        } finally {
+          URL.revokeObjectURL(objUrl);
+        }
+      }
+    }
+  } catch {
+    // Fall through to direct crossOrigin image load
+  }
+
+  return decodeImageElement(coverUrl, true);
+}
+
+async function resolveBestCoverImage(coverUrl: string | undefined): Promise<HTMLImageElement | null> {
+  if (!coverUrl) return null;
+  const hdUrl = hdCoverUrl(coverUrl);
+  const candidates = [
+    hdUrl,
+    fallbackCoverUrl(hdUrl),
+    coverUrl,
+    fallbackCoverUrl(coverUrl),
+  ].filter((url, idx, arr): url is string => Boolean(url) && arr.indexOf(url) === idx);
+  for (const url of candidates) {
+    const img = await loadSafeCoverImage(url);
+    if (img) return img;
+  }
+  return null;
 }
 
 export async function generateLyricCardImage(options: {
@@ -172,10 +271,8 @@ export async function generateLyricCardImage(options: {
   const coverSize = 232;
   const coverX = 112;
   const coverY = 120;
-  // Ask for the big version of the cover; if it does not exist, use the normal one.
-  const hdUrl = hdCoverUrl(track.coverUrl);
-  const coverImg =
-    (await loadSafeCoverImage(hdUrl)) ?? (hdUrl !== track.coverUrl ? await loadSafeCoverImage(track.coverUrl) : null);
+  // Ask for the big version of the cover, falling back cleanly (including CORS bypass on Android).
+  const coverImg = await resolveBestCoverImage(track.coverUrl);
 
   ctx.save();
   drawRoundedRect(ctx, coverX, coverY, coverSize, coverSize, 28);
@@ -277,7 +374,7 @@ export async function generateLyricCardImage(options: {
   ctx.fillText('SRN MUSIC', 172, footerY + 29);
   ctx.restore();
 
-  if (track.album && track.album !== 'SRN Studio') {
+  if (track.album && !PLACEHOLDER_ALBUM_LABELS.has(track.album.trim().toLowerCase())) {
     ctx.fillStyle = palette.muted;
     ctx.font = '600 22px Inter, system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'right';
