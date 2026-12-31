@@ -535,6 +535,22 @@ export function isUnwantedVariant(seed: Track, cand: Track): boolean {
   return !seedMarks.includes(candMark);
 }
 
+/**
+ * Checks whether a fallback track stays compatible with the user's original radio seed
+ * (same or non-conflicting genre family and compatible scene).
+ */
+export function isTrackCompatibleWithAnchor(anchor: Track, candidate: Track): boolean {
+  if (compareGenres(anchor, candidate) === 'conflict') return false;
+  const anchorScene =
+    seedScene(anchor.artist, anchor.title) ||
+    (inferGenreFamily(anchor) === 'hiphop'
+      ? (anchor.releaseYear ?? 2020) <= 2005
+        ? 'classic-rap'
+        : 'modern-rap'
+      : '');
+  return !anchorScene || scenesCompatible(anchorScene, sceneOfArtist(candidate.artist, candidate.title));
+}
+
 export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
   const {
     seedTrack: givenSeedTrack,

@@ -38,7 +38,12 @@ import { hashSecret } from './services/accountAuth';
 import { fetchRealLyricsForTrack } from './services/lyricsService';
 import { submitListenBrainz } from './services/listenBrainz';
 import { getRecommendedTracks, recordPlaybackEvent } from './services/playbackIntelligence';
-import { canonicalTrackTitle, dedupeCanonicalTracks, primaryArtistKey } from './services/queueComposer';
+import {
+  canonicalTrackTitle,
+  dedupeCanonicalTracks,
+  isTrackCompatibleWithAnchor,
+  primaryArtistKey,
+} from './services/queueComposer';
 import {
   clearUpcomingState,
   playNextInQueueState,
@@ -534,6 +539,10 @@ export function App() {
         queueTracks[id] = t;
       }
     }
+    const radioSeed = radioSeedTrackRef.current;
+    if (radioSeed && !radioSeed.isBuiltIn && !queueTracks[radioSeed.id]) {
+      queueTracks[radioSeed.id] = radioSeed;
+    }
     const livePos = usingHiddenYtRef.current
       ? hiddenYtRef.current?.getCurrentTime() ?? curTime
       : dspPipeline.hasActiveSource()
@@ -552,6 +561,7 @@ export function App() {
       currentTime: savedPos,
       flowActive: isFlow,
       playlistMode: playlistModeRef.current,
+      radioSeedTrackId: radioSeed?.id ?? null,
       savedAt: Date.now(),
     });
   }, []);
@@ -723,6 +733,17 @@ export function App() {
               : 0;
 
           playlistModeRef.current = savedPlayback.playlistMode;
+          const restoredSeed = savedPlayback.radioSeedTrackId
+            ? fullMap[savedPlayback.radioSeedTrackId] ??
+              savedPlayback.queueTracks[savedPlayback.radioSeedTrackId] ??
+              null
+            : null;
+          radioSeedTrackRef.current = restoredSeed;
+          const hasUpcomingSmartPicks = validQueue
+            .slice(restoredIdx + 1)
+            .some((id) => Boolean(fullMap[id]?.isSmartPick));
+          smartSeedRef.current =
+            restoredSeed?.id ?? (hasUpcomingSmartPicks ? restoredTrack?.id ?? null : null);
           setFlowActive(savedPlayback.flowActive);
           setQueueIds(validQueue);
           stateRef.current.queueIds = validQueue;
@@ -1354,13 +1375,26 @@ export function App() {
           // follow the playing song's own radio. (Seeding from the last song alone made the queue drift into a new one.)
           const chosen = radioSeedTrackRef.current;
           const anchoredEnd = chosen && seed.isSmartPick && chosen.id !== seed.id ? chosen : null;
+          const isEndCompatibleWithAnchor = (candidate: Track): boolean =>
+            !anchoredEnd ||
+            stateRef.current.settings.queueMode === 'explore' ||
+            isTrackCompatibleWithAnchor(anchoredEnd, candidate);
           void (async () => {
             let found = anchoredEnd ? await fetchEndFor(anchoredEnd) : [];
-            if (anchoredEnd && found.filter((t) => t.fromRadio).length < 6) {
-              const own = await fetchEndFor(seed);
-              if (own.filter((t) => t.fromRadio).length > found.filter((t) => t.fromRadio).length) found = own;
+            let fetchedEndOwn = false;
+            if (anchoredEnd && !controller.signal.aborted && found.filter((t) => t.fromRadio).length < 3) {
+              fetchedEndOwn = true;
+              const ownAll = await fetchEndFor(seed);
+              const ownCompat = ownAll.filter(isEndCompatibleWithAnchor);
+              if (ownCompat.filter((t) => t.fromRadio).length > found.filter((t) => t.fromRadio).length) {
+                found = ownCompat;
+              } else if (found.length === 0) {
+                found = ownCompat.length > 0 ? ownCompat : ownAll;
+              }
             }
-            if (found.length === 0) found = await fetchEndFor(seed);
+            if (found.length === 0 && !fetchedEndOwn && !controller.signal.aborted) {
+              found = await fetchEndFor(seed);
+            }
             return found;
           })()
             .then(async (recs) => {
@@ -1384,7 +1418,13 @@ export function App() {
               if (seq !== advanceSeqRef.current || controller.signal.aborted) return;
               if (resolvedRecs.length > 0) {
                 const newMap: Record<string, Track> = {};
-                for (const r of resolvedRecs) newMap[r.id] = r;
+                const seedLabel = (chosen ?? seed).title;
+                for (const r of resolvedRecs) {
+                  newMap[r.id] =
+                    r.isBuiltIn || r.isSmartPick
+                      ? r
+                      : { ...r, isSmartPick: true, smartSeedTitle: seedLabel };
+                }
                 setOnlineTracksMap((prev) => ({ ...prev, ...newMap }));
                 mergeOnlineIntoStateRef(newMap);
                 const newIds = resolvedRecs
@@ -1997,18 +2037,34 @@ export function App() {
       const anchorTrack = radioSeedTrackRef.current;
       const anchored =
         anchorTrack && seedTrack.isSmartPick && anchorTrack.id !== seedTrack.id ? anchorTrack : null;
+      const isCompatibleWithAnchor = (candidate: Track): boolean =>
+        !anchored ||
+        stateRef.current.settings.queueMode === 'explore' ||
+        isTrackCompatibleWithAnchor(anchored, candidate);
       let recs = anchored ? await fetchFor(anchored) : [];
-      // The chosen song's radio runs dry after a while; then follow the playing song's own radio (like the YouTube
-      // Music app) instead of filling from keyword searches, which is what made the queue feel different.
-      if (anchored && recs.filter((t) => t.fromRadio).length < 6) {
-        const own = await fetchFor(seedTrack);
-        if (own.filter((t) => t.fromRadio).length > recs.filter((t) => t.fromRadio).length) recs = own;
+      // Stay anchored to the chosen song unless its radio has nearly run dry (< 3 radio tracks left).
+      // Any fallback picks from the current or tail song must stay compatible with the original anchor.
+      let fetchedOwn = false;
+      if (anchored && recs.filter((t) => t.fromRadio).length < 3) {
+        fetchedOwn = true;
+        const ownAll = await fetchFor(seedTrack);
+        const ownCompat = ownAll.filter(isCompatibleWithAnchor);
+        if (ownCompat.filter((t) => t.fromRadio).length > recs.filter((t) => t.fromRadio).length) {
+          recs = ownCompat;
+        } else if (recs.length === 0) {
+          recs = ownCompat.length > 0 ? ownCompat : ownAll;
+        }
       }
-      if (recs.length === 0) recs = await fetchFor(seedTrack);
-      // An album or playlist already in the queue uses up most of its own radio (the radio of "whoa" is mostly the same
-      // album). When too little is left, also take the radio of the last queued song, never pop-chart fillers.
-      if (recs.filter((t) => t.fromRadio).length < 8 && tailTrack && tailTrack.id !== seedTrack.id && !tailTrack.isBuiltIn) {
-        const more = await fetchFor(tailTrack).catch(() => [] as Track[]);
+      if (recs.length === 0 && !fetchedOwn) recs = await fetchFor(seedTrack);
+      // Only merge the last queued song's radio when very few radio picks remain (< 3), filtered to match the anchor.
+      if (
+        recs.filter((t) => t.fromRadio).length < 3 &&
+        tailTrack &&
+        tailTrack.id !== seedTrack.id &&
+        tailTrack.id !== anchored?.id &&
+        !tailTrack.isBuiltIn
+      ) {
+        const more = (await fetchFor(tailTrack).catch(() => [] as Track[])).filter(isCompatibleWithAnchor);
         const seen = new Set(recs.map((t) => t.id));
         recs = [...recs.filter((t) => t.fromRadio), ...more.filter((t) => t.fromRadio && !seen.has(t.id)), ...recs.filter((t) => !t.fromRadio)];
       }
@@ -2040,7 +2096,8 @@ export function App() {
         excludeTrackTitles: existingTitles,
         suppressChannelStemSpam: true,
       });
-      // Enforce max 2 tracks per artist across existing queue + extension batch so one artist never appears 4+ times
+      // Match composeSmartQueue: allow up to 4 tracks from the seed artist and 2 per other artist across queue + extension.
+      const seedArtistKey = primaryArtistKey(anchorTrack ?? seedTrack);
       const existingArtistCounts = new Map<string, number>();
       for (const id of latest.queueIds) {
         const tr = latest.tracksById[id];
@@ -2051,8 +2108,9 @@ export function App() {
       const cappedRecs: Track[] = [];
       for (const r of dedupedRaw) {
         const ak = primaryArtistKey(r);
+        const cap = ak && seedArtistKey && ak === seedArtistKey ? 4 : 2;
         const count = ak ? existingArtistCounts.get(ak) ?? 0 : 0;
-        if (ak && count >= 2) continue;
+        if (ak && count >= cap) continue;
         if (ak) existingArtistCounts.set(ak, count + 1);
         cappedRecs.push(r);
       }
@@ -2060,7 +2118,13 @@ export function App() {
       if (dedupedRecs.length === 0) return;
 
       const newMap: Record<string, Track> = {};
-      for (const r of dedupedRecs) newMap[r.id] = r;
+      const seedLabel = (anchorTrack ?? seedTrack).title;
+      for (const r of dedupedRecs) {
+        newMap[r.id] =
+          r.isBuiltIn || (r.isSmartPick && r.smartSeedTitle)
+            ? r
+            : { ...r, isSmartPick: true, smartSeedTitle: r.smartSeedTitle ?? seedLabel };
+      }
       setOnlineTracksMap((prev) => ({ ...prev, ...newMap }));
       mergeOnlineIntoStateRef(newMap);
 

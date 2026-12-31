@@ -60,7 +60,11 @@ export function injectFavouriteTwist(options: {
     const next = favourites.find(({ track }) => !used.has(firstArtist(track)));
     if (!next) break;
     used.add(firstArtist(next.track));
-    out.splice(pos + inserted, 0, next.track);
+    out.splice(pos + inserted, 0, {
+      ...next.track,
+      isSmartPick: true,
+      smartSeedTitle: seed.title,
+    });
     inserted++;
   }
   return out.slice(0, picked.length);

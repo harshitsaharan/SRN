@@ -14,6 +14,7 @@ import {
 } from './artistTrackFilter';
 import {
   canonicalChannelKey,
+  canonicalTrackTitle,
   dedupeCanonicalTracks,
   isGenericBeatOrCompilation,
   isInstrumentalOrLofiSeed,
@@ -3000,14 +3001,23 @@ export async function fetchSmartShuffleRecommendations(
   // Fast path: for a non-rap seed a rich YouTube radio IS the queue, so there is no need to wait for the artist,
   // Apple and keyword lookups (the slowest part of loading the queue).
   if (radioTracks.length >= 10) {
-    const early = radioTracks.filter(
-      (t) =>
-        !excludeIds.has(t.id) &&
-        !excludeTitles.has(t.title.toLocaleLowerCase()) &&
-        !isLowQualityVariant(t, seedTrack) &&
-        !isUnwantedVariant(seedTrack, t) &&
-        !isCompilationOrJunkVideo(t.title, t.duration, t.artist, seedTrack.title)
-    );
+    const early = radioTracks
+      .filter(
+        (t) =>
+          !excludeIds.has(t.id) &&
+          !excludeTitles.has(t.title.toLocaleLowerCase()) &&
+          !excludeTitles.has(canonicalTrackTitle(t.title, t.artist)) &&
+          !excludeTitles.has(canonicalTrackTitle(t.title)) &&
+          !isLowQualityVariant(t, seedTrack) &&
+          !isUnwantedVariant(seedTrack, t) &&
+          !isCompilationOrJunkVideo(t.title, t.duration, t.artist, seedTrack.title)
+      )
+      .map((t) => ({
+        ...t,
+        smartReason: 'Radio mix',
+        isSmartPick: true,
+        smartSeedTitle: seedTrack.title,
+      }));
     if (early.length >= 5) {
       void sidePromise.catch(() => undefined);
       return early;

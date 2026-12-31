@@ -1480,6 +1480,10 @@ test('favourite twist: loved same-scene song lands at positions 4 and 10, wrong 
   assert.equal(out.length, 10);
   assert.equal(out[3].id, 'fav1');
   assert.equal(out[9].id, 'fav2');
+  assert.equal(out[3].isSmartPick, true);
+  assert.equal(out[3].smartSeedTitle, seed.title);
+  assert.equal(out[9].isSmartPick, true);
+  assert.equal(library.fav1.isSmartPick, undefined, 'library track is not mutated');
   for (const bad of ['recent', 'skipped', 'punjabi', 'pop']) assert.ok(!out.some((t) => t.id === bad), bad);
   assert.deepEqual(injectFavouriteTwist({ picked: picked.slice(0, 3), seed, library, stats, now }).length, 3);
 });
@@ -2000,4 +2004,81 @@ test('a short radio (album already queued) still leads the queue; chart pop fill
   );
   const out = recommendCandidates(seed, [...pop, ...radio], [], [], 10, 5000, [], [], seed).map((t) => t.id);
   assert.deepEqual(out.slice(0, 5), ['sr-0', 'sr-1', 'sr-2', 'sr-3', 'sr-4']);
+});
+
+test('anchor compatibility guard blocks genre/scene drift while allowing untagged niche songs', async () => {
+  const { isTrackCompatibleWithAnchor } = await import('./queueComposer.ts');
+  const rapAnchor = track('a-rap', 'Lil Baby', { title: 'Freestyle', genre: 'Hip-Hop/Rap', releaseYear: 2020 });
+  assert.equal(isTrackCompatibleWithAnchor(rapAnchor, track('c-rap', 'Gunna', { title: 'Drip', genre: 'Hip-Hop/Rap' })), true);
+  assert.equal(isTrackCompatibleWithAnchor(rapAnchor, track('c-pop', 'Dua Lipa', { title: 'Levitating', genre: 'Pop' })), false);
+  assert.equal(isTrackCompatibleWithAnchor(rapAnchor, track('c-pun', 'Sidhu Moose Wala', { title: '295', genre: 'Punjabi' })), false);
+
+  const untaggedAnchor = track('a-unk', 'Obscure Indie Duo', { title: 'Midnight Echo', genre: 'Worldwide', genres: [] });
+  assert.equal(
+    isTrackCompatibleWithAnchor(untaggedAnchor, track('c-unk', 'Another Indie Act', { title: 'Dawn', genre: 'Worldwide', genres: [] })),
+    true
+  );
+});
+
+test('loadPlaybackState keeps radioSeedTrackId optional for legacy saved sessions and restores it when present', async () => {
+  const { loadPlaybackState, savePlaybackState } = await import('../storage/localSettings.ts');
+  const originalStorage = (globalThis as { localStorage?: Storage }).localStorage;
+  const store = new Map<string, string>();
+  const mockStorage: Storage = {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(key: string) {
+      return store.get(key) ?? null;
+    },
+    key(index: number) {
+      return [...store.keys()][index] ?? null;
+    },
+    removeItem(key: string) {
+      store.delete(key);
+    },
+    setItem(key: string, value: string) {
+      store.set(key, value);
+    },
+  };
+  (globalThis as { localStorage?: Storage }).localStorage = mockStorage;
+  try {
+    store.set('srn_lyrics_fix_v2', '1');
+    store.set(
+      'srn_playback_state_v1',
+      JSON.stringify({
+        queueIds: ['t-1', 't-2'],
+        queueTracks: {},
+        currentIndex: 1,
+        currentTrackId: 't-2',
+        currentTime: 12,
+        flowActive: false,
+        playlistMode: false,
+        savedAt: 100,
+      })
+    );
+    assert.equal(loadPlaybackState()?.radioSeedTrackId, null);
+
+    savePlaybackState({
+      queueIds: ['t-1', 't-2'],
+      queueTracks: {},
+      currentIndex: 1,
+      currentTrackId: 't-2',
+      currentTime: 12,
+      flowActive: false,
+      playlistMode: false,
+      radioSeedTrackId: 't-1',
+      savedAt: 200,
+    });
+    assert.equal(loadPlaybackState()?.radioSeedTrackId, 't-1');
+  } finally {
+    if (originalStorage === undefined) {
+      delete (globalThis as { localStorage?: Storage }).localStorage;
+    } else {
+      (globalThis as { localStorage?: Storage }).localStorage = originalStorage;
+    }
+  }
 });

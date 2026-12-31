@@ -28,6 +28,7 @@ export interface PersistedPlaybackState {
   currentTime: number;
   flowActive: boolean;
   playlistMode: boolean;
+  radioSeedTrackId?: string | null;
   savedAt: number;
 }
 
@@ -275,6 +276,8 @@ export function loadPlaybackState(): PersistedPlaybackState | null {
       : 0,
     flowActive: Boolean(parsed.flowActive),
     playlistMode: Boolean(parsed.playlistMode),
+    radioSeedTrackId:
+      typeof parsed.radioSeedTrackId === 'string' ? parsed.radioSeedTrackId : null,
     savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
   };
 }
