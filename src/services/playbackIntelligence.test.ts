@@ -2269,3 +2269,50 @@ test('ytNextParser extracts album, releaseYear, and detects video rows by views 
   assert.equal(parsed[1].title, 'Star Shopping Video');
   assert.equal(parsed[1].isVideo, true);
 });
+
+test('ytNextParser drops 1-min mix and trending/wedding/reels versions while keeping official editions', () => {
+  const mkRow = (id: string, title: string, artist: string, album: string) => ({
+    playlistPanelVideoRenderer: {
+      videoId: id,
+      title: { runs: [{ text: title }] },
+      longBylineText: {
+        runs: [{ text: artist }, { text: ' • ' }, { text: album }, { text: ' • ' }, { text: '2024' }],
+      },
+      lengthText: { simpleText: '3:15' },
+      navigationEndpoint: {
+        watchEndpoint: {
+          watchEndpointMusicSupportedConfigs: {
+            watchEndpointMusicConfig: { musicVideoType: 'MUSIC_VIDEO_TYPE_ATV' },
+          },
+        },
+      },
+    },
+  });
+  const parsed = parseYtNextResponse(
+    {
+      contents: {
+        twoColumnWatchNextResults: {
+          playlist: {
+            playlist: {
+              contents: [
+                mkRow('spam-1', 'Tu Mera Koi Na Hoke Bhi Kuch Laage', 'Sachin-Jigar & Arijit Singh', 'Trending Bollywood 1 Min Mix'),
+                mkRow('spam-2', 'Tere Sang Yaara - Wedding Trending Version', 'Arko', 'Tere Sang Yaara - Wedding Trending Version'),
+                mkRow('spam-3', 'Kabhi Usey Noor Noor Kehta Hoon (Trending Version)', 'Diljit Dosanjh', 'Kabhi Usey Noor Noor Kehta Hoon'),
+                mkRow('spam-4', 'Saibo (Reels Version)', 'Sachin-Jigar', 'Saibo'),
+                mkRow('ok-1', 'Apna Bana Le (From "Bhediya")', 'Arijit Singh & Sachin-Jigar', 'Apna Bana Le'),
+                mkRow('ok-2', "Love Story (Taylor's Version)", 'Taylor Swift', "Fearless (Taylor's Version)"),
+                mkRow('ok-3', 'Dancin (Krono Remix)', 'Aaron Smith', 'Ibiza 2019'),
+              ],
+            },
+          },
+        },
+      },
+    },
+    'seed0000000',
+    20
+  );
+  assert.deepEqual(
+    parsed.map((x) => x.videoId),
+    ['ok-1', 'ok-2', 'ok-3']
+  );
+});

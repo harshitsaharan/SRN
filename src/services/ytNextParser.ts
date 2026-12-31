@@ -147,6 +147,15 @@ function parseMusicByline(t?: TextRuns): {
   return { artist, album, releaseYear, isVideo };
 }
 
+const RADIO_SPAM_MIX_RX =
+  /\b(?:\d+\s*[-\s]?\s*min(?:ute)?s?\s*[-\s]?\s*mix|trending\s+(?:version|remix|mix|edit|mash[\s-]?up)|(?:wedding|status|reels?|shorts?|instagram)\s+(?:trending\s+)?version)\b/i;
+
+function isRadioSpamMixOrVersion(title: string, album?: string): boolean {
+  if (RADIO_SPAM_MIX_RX.test(title)) return true;
+  if (album && RADIO_SPAM_MIX_RX.test(album)) return true;
+  return false;
+}
+
 /**
  * Reads the song list out of a YouTube / YouTube Music "watch next" response (the radio mix for one video).
  * The playing video itself, very short or very long videos, and compilations/junk uploads are skipped.
@@ -178,6 +187,7 @@ export function parseYtNextResponse(data: unknown, seedVideoId: string, limit = 
     const duration = parseLength(pvr.lengthText?.simpleText || joinRuns(pvr.lengthText));
     if (duration < 45 || duration > 540) continue;
     if (isCompilationOrJunkVideo(title, duration, artist, '')) continue;
+    if (isRadioSpamMixOrVersion(title, bylineMeta.album)) continue;
     const thumbs = pvr.thumbnail?.thumbnails ?? [];
     const rawThumb = thumbs[thumbs.length - 1]?.url || '';
     const thumbnail = rawThumb.startsWith('//')
