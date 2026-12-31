@@ -30,6 +30,7 @@ import {
   fetchArtistStationMix,
   fetchOfficialAlbumTracks,
   fetchStationMixFast,
+  fetchQuickPicks,
   searchOnlineCatalogPage,
 } from '../services/ytMusicCatalog';
 import { extractPrimaryArtistName, FollowedArtist, isArtistFollowed } from '../storage/followedArtists';
@@ -456,6 +457,17 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
     [followedArtists, favoriteArtists]
   );
   const freshReleases = useFreshReleases(freshArtists, !radioMode && isOnline);
+  const [quickPicks, setQuickPicks] = useState<Track[]>([]);
+  useEffect(() => {
+    if (radioMode || !isOnline) return;
+    let cancelled = false;
+    void fetchQuickPicks().then((list) => {
+      if (!cancelled) setQuickPicks(list);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [radioMode, isOnline]);
 
   const isLight = settings.theme === 'light';
   const muted = isLight ? 'text-zinc-500' : 'text-zinc-400';
@@ -2269,6 +2281,19 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           })
         }
       />
+
+      {isOnline && (
+        <SongShelf
+          title="Quick picks"
+          subtitle="Fresh songs picked for you"
+          tracks={quickPicks}
+          currentTrackId={currentTrackId}
+          mutedClass={muted}
+          actionLabel="Play"
+          onPlayList={playList}
+          onShuffleList={shuffleList}
+        />
+      )}
 
       {isOnline && (
         <SongShelf

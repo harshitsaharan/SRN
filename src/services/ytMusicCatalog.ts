@@ -1790,6 +1790,57 @@ async function searchYtMusicSongs(query: string, limit: number): Promise<Track[]
   }
 }
 
+let quickPicksCache: { at: number; tracks: Track[] } | null = null;
+
+/**
+ * YouTube Music's own Home feed songs ("Quick picks" and the song rows of its other shelves), the same source the
+ * YouTube Music app and Auris use for recommendations. Phone app only; cached for 20 minutes.
+ */
+export async function fetchQuickPicks(excludeIds: Set<string> = new Set(), limit = 20): Promise<Track[]> {
+  if (!Capacitor.isNativePlatform()) return [];
+  if (!quickPicksCache || Date.now() - quickPicksCache.at > 20 * 60 * 1000) {
+    try {
+      const res = await CapacitorHttp.post({
+        url: 'https://music.youtube.com/youtubei/v1/browse?prettyPrint=false',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://music.youtube.com',
+          Referer: 'https://music.youtube.com/',
+          'X-YouTube-Client-Name': '67',
+          'X-YouTube-Client-Version': '1.20250101.01.00',
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        },
+        data: {
+          context: { client: { clientName: 'WEB_REMIX', clientVersion: '1.20250101.01.00', hl: 'en', gl: 'IN' }, user: { lockedSafetyMode: false } },
+          browseId: 'FEmusic_home',
+        },
+        connectTimeout: 6000,
+        readTimeout: 6000,
+      });
+      const data = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
+      const items = parseYtMusicSearchResponse(data, 60);
+      const tracks = items
+        .filter((i) => i.duration === 0 || (i.duration >= 60 && i.duration <= 600))
+        .map((i) =>
+          makeYtGlobalTrack({
+            videoId: i.videoId,
+            title: i.title,
+            artist: cleanYoutubeChannelName(i.artist) || 'Unknown artist',
+            duration: i.duration || 220,
+            thumbnail: i.thumbnail,
+            sourceLabel: 'Quick pick',
+          })
+        );
+      recordStreamAttempt('Home: Quick picks', tracks.length > 0);
+      if (tracks.length > 0) quickPicksCache = { at: Date.now(), tracks };
+    } catch {
+      recordStreamAttempt('Home: Quick picks', false);
+    }
+  }
+  return (quickPicksCache?.tracks ?? []).filter((t) => !excludeIds.has(t.id)).slice(0, limit);
+}
+
 export async function searchOnlineCatalogPage(
   rawQuery: string,
   startPage = 1,

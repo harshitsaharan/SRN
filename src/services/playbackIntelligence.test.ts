@@ -1973,3 +1973,19 @@ test('variant filter keeps ordinary titles that contain words like Live or Cover
   assert.equal(isUnwantedVariant(seed, mk('Dhoop - Acoustic Version')), true);
   assert.equal(isUnwantedVariant(seed, mk('Dhoop (Slowed + Reverb)')), true);
 });
+
+test('YT Music home rows without a duration are still read as songs', () => {
+  const row = (id: string, title: string, artist: string) => ({
+    musicResponsiveListItemRenderer: {
+      playlistItemData: { videoId: id },
+      flexColumns: [
+        { musicResponsiveListItemFlexColumnRenderer: { text: { runs: [{ text: title }] } } },
+        { musicResponsiveListItemFlexColumnRenderer: { text: { runs: [{ text: artist }, { text: ' • ' }, { text: '1.2M plays' }] } } },
+      ],
+    },
+  });
+  const out = parseYtMusicSearchResponse({ contents: [{ musicCarouselShelfRenderer: { contents: [row('aaaaaaaaaaa', 'Tera Ghata', 'Gajendra Verma'), row('bbbbbbbbbbb', 'Aroma', 'Sidhu Moose Wala')] } }] });
+  assert.equal(out.length, 2);
+  assert.equal(out[1].artist, 'Sidhu Moose Wala');
+  assert.equal(out[0].duration, 0);
+});
