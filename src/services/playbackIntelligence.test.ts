@@ -2154,3 +2154,35 @@ test('pop-lead collab (Noah Cyrus feat. XXXTENTACION) cannot pass as a compatibl
   });
   assert.equal(isTrackCompatibleWithAnchor(anchor, popCollab), false);
 });
+
+test('strict official artist ID filtering rejects namesake artist IDs and unofficial fan/lyrics channels', async () => {
+  const { isOfficialArtistTrack } = await import('./artistTrackFilter.ts');
+  const realSaavn = track('saavn-1', 'XXXTENTACION', {
+    title: 'King Of The Dead',
+    officialArtistIds: ['saavn:3032508'],
+  });
+  const fakeSaavn = track('saavn-2', 'XXXTENTACION', {
+    title: 'Fake Upload',
+    officialArtistIds: ['saavn:9999999'],
+  });
+  assert.equal(isOfficialArtistTrack(realSaavn, 'XXXTENTACION', '3032508'), true);
+  assert.equal(isOfficialArtistTrack(fakeSaavn, 'XXXTENTACION', '3032508'), false);
+
+  const realApple = track('apple-song-1', 'Noah Cyrus', {
+    title: 'July',
+    officialArtistIds: ['apple:114567'],
+  });
+  const fakeApple = track('apple-song-2', 'Noah Cyrus', {
+    title: 'Impostor Single',
+    officialArtistIds: ['apple:888888'],
+  });
+  assert.equal(isOfficialArtistTrack(realApple, 'Noah Cyrus', 'apple-artist-114567'), true);
+  assert.equal(isOfficialArtistTrack(fakeApple, 'Noah Cyrus', 'apple-artist-114567'), false);
+
+  const fanYt = track('yt-abc123', 'XXXTENTACION Lyrics', { title: 'Look At Me!' });
+  const fanYt2 = track('yt-def456', 'Sidhu Moose Wala Fan Page', { title: '295' });
+  const officialYt = track('yt-ghi789', 'XXXTENTACION', { title: 'Look At Me!' });
+  assert.equal(isOfficialArtistTrack(fanYt, 'XXXTENTACION'), false);
+  assert.equal(isOfficialArtistTrack(fanYt2, 'Sidhu Moose Wala'), false);
+  assert.equal(isOfficialArtistTrack(officialYt, 'XXXTENTACION'), true);
+});

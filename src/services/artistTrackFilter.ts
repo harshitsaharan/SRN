@@ -129,16 +129,84 @@ export function isCompilationOrJunkVideo(
   return false;
 }
 
-export function isOfficialArtistTrack(track: Track, queriedArtist: string): boolean {
+const unofficialUploadChannelPatterns = [
+  /\bfan\s*(?:page|channel|club|made)?\b/i,
+  /\blyrics?(?:\s+video|\s+channel|\s+world|\s+hub)?\b/i,
+  /\bstatus\b/i,
+  /\bedits?\b/i,
+  /\bbass\s*boosted\b/i,
+  /\bclips?\b/i,
+  /\bslowed\b/i,
+  /\breverb\b/i,
+  /\bnightcore\b/i,
+  /\bcover(?:s)?\b/i,
+  /\btribute\b/i,
+];
+
+function canonicalExpectedArtistId(expectedArtistId?: string): { provider: string; raw: string } | null {
+  const clean = (expectedArtistId ?? '').trim();
+  if (!clean) return null;
+  if (clean.startsWith('saavn:') || clean.startsWith('apple:')) {
+    const idx = clean.indexOf(':');
+    const provider = clean.slice(0, idx);
+    const raw = clean.slice(idx + 1).trim();
+    return raw ? { provider, raw } : null;
+  }
+  if (clean.startsWith('apple-artist-')) {
+    const raw = clean.slice('apple-artist-'.length).trim();
+    return /^\d+$/.test(raw) ? { provider: 'apple', raw } : null;
+  }
+  if (/^\d+$/.test(clean)) {
+    return { provider: 'saavn', raw: clean };
+  }
+  return null;
+}
+
+export function isOfficialArtistTrack(
+  track: Track,
+  queriedArtist: string,
+  expectedArtistId?: string
+): boolean {
   if (!hasPrimaryArtistCredit(track.artist, queriedArtist)) return false;
   if (!Number.isFinite(track.duration) || track.duration < 0 || track.duration > 600) return false;
   if (blockedTitlePatterns.some((pattern) => pattern.test(track.title))) return false;
   if (compilationTitlePatterns.some((pattern) => pattern.test(track.title))) return false;
   if (altEditPatterns.test(track.title)) return false;
   if (genericBeatTitlePatterns.some((pattern) => pattern.test(track.title))) return false;
+  if (track.id.startsWith('yt-')) {
+    const artistNorm = normalizeArtist(track.artist);
+    const queryNorm = normalizeArtist(queriedArtist);
+    if (
+      unofficialUploadChannelPatterns.some((p) => p.test(track.artist)) &&
+      (!queryNorm || artistNorm !== queryNorm)
+    ) {
+      return false;
+    }
+  }
+  const expected = canonicalExpectedArtistId(expectedArtistId);
+  if (expected) {
+    const trackProvider = track.id.startsWith('saavn-')
+      ? 'saavn'
+      : track.id.startsWith('apple-song-')
+        ? 'apple'
+        : '';
+    if (trackProvider && trackProvider === expected.provider) {
+      const targetTag = `${expected.provider}:${expected.raw}`;
+      const ids = track.officialArtistIds ?? [];
+      if (ids.length > 0 && !ids.includes(targetTag)) {
+        return false;
+      }
+      // On JioSaavn/Apple catalog IDs, if expected provider matches and track has no officialArtistIds,
+      // reject only when it's explicitly from a different provider ID? Keep name check for legacy saved tracks.
+    }
+  }
   return true;
 }
 
-export function filterOfficialArtistTracks(tracks: Track[], queriedArtist: string): Track[] {
-  return tracks.filter((track) => isOfficialArtistTrack(track, queriedArtist));
+export function filterOfficialArtistTracks(
+  tracks: Track[],
+  queriedArtist: string,
+  expectedArtistId?: string
+): Track[] {
+  return tracks.filter((track) => isOfficialArtistTrack(track, queriedArtist, expectedArtistId));
 }

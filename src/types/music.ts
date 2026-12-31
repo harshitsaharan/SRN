@@ -38,6 +38,8 @@ export interface Track {
   /** Short reason shown in the queue: why this song was picked. */
   smartReason?: string;
   artistId?: string;
+  /** Provider-qualified official artist IDs (e.g. "saavn:3032508", "apple:12345") for strict artist-ID matching. */
+  officialArtistIds?: string[];
   albumId?: string;
   genres?: string[];
   moodTags?: string[];

@@ -365,7 +365,7 @@ function mapDirectSaavnSongToTrack(
   const title = decodeHtmlEntities(String(song.song || song.title || song.name || 'Unknown Title'));
 
   const artistMapObj = more?.artistMap as
-    | { primary_artists?: { name: string }[]; artists?: { name: string }[] }
+    | { primary_artists?: { id?: string; name: string }[]; artists?: { id?: string; name: string }[] }
     | undefined;
   const mappedArtists =
     artistMapObj?.primary_artists?.map((a) => a.name).filter(Boolean) ||
@@ -375,6 +375,26 @@ function mapDirectSaavnSongToTrack(
     mappedArtists.join(', ') ||
       String(song.primary_artists || song.singers || more?.music || 'Artist')
   );
+  const officialArtistIdSet = new Set<string>();
+  const rawPrimaryIds = String(song.primary_artists_id || '').split(',');
+  for (const rawId of rawPrimaryIds) {
+    const cleanId = rawId.trim();
+    if (/^\d+$/.test(cleanId)) officialArtistIdSet.add(`saavn:${cleanId}`);
+  }
+  for (const a of artistMapObj?.primary_artists ?? []) {
+    const cleanId = String(a?.id ?? '').trim();
+    if (/^\d+$/.test(cleanId)) officialArtistIdSet.add(`saavn:${cleanId}`);
+  }
+  if (officialArtistIdSet.size === 0 && song.artistMap && typeof song.artistMap === 'object') {
+    const creditNames = new Set(splitArtistCredits(artist).map((c) => normalizeTitleKey(c)));
+    for (const [name, rawId] of Object.entries(song.artistMap as Record<string, unknown>)) {
+      const cleanId = String(rawId ?? '').trim();
+      if (/^\d+$/.test(cleanId) && creditNames.has(normalizeTitleKey(decodeHtmlEntities(name)))) {
+        officialArtistIdSet.add(`saavn:${cleanId}`);
+      }
+    }
+  }
+  const officialArtistIds = officialArtistIdSet.size > 0 ? [...officialArtistIdSet] : undefined;
 
   const album = decodeHtmlEntities(String(song.album || more?.album || 'Single'));
   const rawLang = String(song.language || more?.language || '').trim().toLowerCase();
@@ -423,6 +443,7 @@ function mapDirectSaavnSongToTrack(
     sourceTier: 'ytmusic',
     sourceLabel: decrypted ? `Full-Length ${actualKbps}kbps` : 'Online Stream',
     artistId: normalizeTitleKey(artist),
+    officialArtistIds,
     albumId: normalizeTitleKey(album),
     genres,
     moodTags,
@@ -446,11 +467,15 @@ function mapLegacySaavnSongToTrack(
   const audioUrl = upgradeLegacySaavnUrl(rawAudioUrl, targetBitrate);
 
   const title = decodeHtmlEntities(String(song.name || song.title || 'Unknown Title'));
-  const artistsObj = song.artists as { primary?: { name: string }[] } | undefined;
+  const artistsObj = song.artists as { primary?: { id?: string; name: string }[] } | undefined;
   const artist = decodeHtmlEntities(
     artistsObj?.primary?.map((a) => a.name).join(', ') ||
       String(song.primaryArtists || 'Artist')
   );
+  const officialArtistIds = (artistsObj?.primary ?? [])
+    .map((a) => String(a?.id ?? '').trim())
+    .filter((id) => /^\d+$/.test(id))
+    .map((id) => `saavn:${id}`);
   const albumObj = song.album as { name?: string } | string | undefined;
   const album = decodeHtmlEntities(
     typeof albumObj === 'string' ? albumObj : albumObj?.name || 'Single'
@@ -498,6 +523,7 @@ function mapLegacySaavnSongToTrack(
     sourceTier: 'ytmusic',
     sourceLabel: `Full-Length ${actualKbps}kbps`,
     artistId: normalizeTitleKey(artist),
+    officialArtistIds: officialArtistIds.length > 0 ? officialArtistIds : undefined,
     albumId: normalizeTitleKey(album),
     genres,
     moodTags,
@@ -775,42 +801,45 @@ export async function fetchArtistDiscographyBatch(
 
     const topSongs = Array.isArray(direct?.topSongs)
       ? (direct.topSongs as Record<string, unknown>[])
-      : [];
-    for (let idx = 0; idx < topSongs.length; idx++) {
-      const t = mapDirectSaavnSongToTrack(topSongs[idx], idx, `art-${artistId}-p${startPage}`);
-      if (t && isOfficialArtistTrack(t, artistName) && !seen.has(t.id)) {
-        seen.add(t.id);
-        tracks.push(t);
+      : null;
+    if (topSongs !== null) {
+      for (let idx = 0; idx < topSongs.length; idx++) {
+        const t = mapDirectSaavnSongToTrack(topSongs[idx], idx, `art-${artistId}-p${startPage}`);
+        if (t && isOfficialArtistTrack(t, artistName, artistId) && !seen.has(t.id)) {
+          seen.add(t.id);
+          tracks.push(t);
+        }
       }
-    }
 
-    if (tracks.length >= 8) {
-      const hasMore = topSongs.length >= 25;
-      return {
-        tracks,
-        totalAvailable: tracks.length,
-        nextPage: startPage + 1,
-        hasMore,
-      };
+      // When the official artist ID returns its own catalog payload, NEVER mix in keyword-search or other channels.
+      if (tracks.length > 0 || startPage > 0) {
+        return {
+          tracks,
+          totalAvailable: tracks.length,
+          nextPage: startPage + 1,
+          hasMore: topSongs.length >= 25,
+        };
+      }
     }
   }
 
   const searchPage = Math.floor(startPage / Math.max(1, batchPages)) * 2 + 1;
-  const [s1, s2, appleSongs, audius, ytGlobal] = await Promise.all([
+  const [s1, s2, appleSongs, ytGlobal] = await Promise.all([
     fetchSaavnSongsPage(artistName, searchPage, 40, signal),
     fetchSaavnSongsPage(artistName, searchPage + 1, 40, signal),
-    searchPage === 1 ? searchAppleOfficialSongs(artistName, 25, signal) : Promise.resolve([]),
-    searchPage === 1 ? searchAudiusCatalog(artistName, 12, signal) : Promise.resolve([]),
+    searchPage === 1 ? searchAppleOfficialSongs(artistName, 50, signal) : Promise.resolve([]),
     searchPage === 1 ? searchGlobalMusicProviders(artistName, 18, signal) : Promise.resolve([]),
   ]);
 
+  // Only link YouTube video IDs onto official Apple catalog songs when the video's artist matches the official artist.
   const ytByKey = new Map<string, Track>();
   for (const yt of ytGlobal) {
+    if (!isOfficialArtistTrack(yt, artistName)) continue;
     const key = stripTrackVariantKey(yt.title) || normalizeTitleKey(yt.title);
     if (key && !ytByKey.has(key)) ytByKey.set(key, yt);
   }
   const enrichedApple = appleSongs
-    .filter((t) => isOfficialArtistTrack(t, artistName))
+    .filter((t) => isOfficialArtistTrack(t, artistName, artistId))
     .map((t) => {
       const key = stripTrackVariantKey(t.title) || normalizeTitleKey(t.title);
       const matchedYt = ytByKey.get(key);
@@ -820,10 +849,10 @@ export async function fetchArtistDiscographyBatch(
       return t;
     });
 
+  // Strictly official catalog songs matching this artist ID (no Audius reuploads, no random YouTube channels).
   const combinedOfficial = [
-    ...filterOfficialArtistTracks([...s1.tracks, ...s2.tracks, ...audius], artistName),
+    ...filterOfficialArtistTracks([...s1.tracks, ...s2.tracks], artistName, artistId),
     ...enrichedApple,
-    ...filterOfficialArtistTracks(ytGlobal, artistName),
   ];
 
   const seenTitleKeys = new Set<string>();
@@ -1557,6 +1586,7 @@ async function searchAppleOfficialSongs(
       sourceTier: 'ytmusic',
       sourceLabel: 'Official Global Catalog',
       artistId: normalizeTitleKey(artist),
+      officialArtistIds: item.artistId ? [`apple:${item.artistId}`] : undefined,
       albumId: item.collectionId ? String(item.collectionId) : normalizeTitleKey(item.collectionName || ''),
       genres: genre ? [genre] : [],
       releaseYear: Number.isFinite(releaseYear) ? releaseYear : undefined,
@@ -1972,7 +2002,9 @@ export async function searchOnlineCatalogPage(
     });
     if (matchingAppleTrack) {
       mergedArtists.unshift({
-        id: `apple-artist-${normalizeTitleKey(matchingAppleTrack.artist)}`,
+        id: matchingAppleTrack.officialArtistIds?.[0]?.startsWith('apple:')
+          ? `apple-artist-${matchingAppleTrack.officialArtistIds[0].slice('apple:'.length)}`
+          : `apple-artist-${normalizeTitleKey(matchingAppleTrack.artist)}`,
         name: matchingAppleTrack.artist,
         imageUrl: matchingAppleTrack.coverUrl,
         verified: true,
@@ -1985,10 +2017,19 @@ export async function searchOnlineCatalogPage(
       normalizeTitleKey(artist.name) === queryNorm ||
       (cleanArtistQuery.length >= 3 && normalizeTitleKey(artist.name) === cleanArtistQuery)
   );
-  const filteredArtistTracks = exactArtist
-    ? filterOfficialArtistTracks(combined, exactArtist.name)
-    : combined;
-  const queryTracks = filteredArtistTracks.length >= 3 ? filteredArtistTracks : combined;
+  let queryTracks = combined;
+  if (exactArtist) {
+    const strictOfficial = filterOfficialArtistTracks(combined, exactArtist.name, exactArtist.id).filter(
+      (t) => !t.id.startsWith('audius-')
+    );
+    const catalogOnly = strictOfficial.filter((t) => t.id.startsWith('saavn-') || t.id.startsWith('apple-song-'));
+    queryTracks =
+      catalogOnly.length > 0
+        ? catalogOnly
+        : strictOfficial.length > 0
+          ? strictOfficial
+          : combined;
+  }
   queryTracks.sort(
     (a, b) =>
       scoreTrackRelevance(b, queryLower) + (popularityBonus.get(b.id) ?? 0) -
