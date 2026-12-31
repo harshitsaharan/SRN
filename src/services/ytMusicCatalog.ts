@@ -2622,6 +2622,34 @@ async function fetchArtistRadioContext(
   return context;
 }
 
+/**
+ * The best of several credible candidates for the seed song, not just the first: Auris's matcher scores them, because a
+ * search routinely answers with the single, an edit and a lyric video in whatever order the backend likes.
+ * Exact title, the same kind of version (no remix for a normal song), a runtime close to the seed's and the same
+ * lead artist all count; ties keep the search order.
+ */
+export function pickBestSeedMatch(candidates: Track[], seed: Track, cleanTitle: string): Track | undefined {
+  const wantTitle = normalizeTitleKey(cleanSongTitle(cleanTitle || seed.title));
+  const wantArtist = normalizeTitleKey(splitArtistCredits(seed.artist || '')[0] ?? '');
+  let best: Track | undefined;
+  let bestScore = -Infinity;
+  candidates.forEach((t, index) => {
+    let score = -index * 0.01;
+    if (normalizeTitleKey(cleanSongTitle(t.title)) === wantTitle) score += 3;
+    score += isUnwantedVariant(seed, t) ? -3 : 1;
+    if (seed.duration > 0 && t.duration > 0) {
+      const gap = Math.abs(seed.duration - t.duration);
+      score += gap <= 3 ? 2 : gap <= 8 ? 1 : gap > 25 ? -2 : 0;
+    }
+    if (wantArtist && normalizeTitleKey(splitArtistCredits(t.artist || '')[0] ?? '') === wantArtist) score += 1;
+    if (score > bestScore) {
+      bestScore = score;
+      best = t;
+    }
+  });
+  return best;
+}
+
 function isCredibleSeedMatch(cand: Track, seedTitleKey: string, seedArtistKey: string): boolean {
   const candTitle = stripTrackVariantKey(cand.title) || normalizeTitleKey(cand.title);
   if (!candTitle || !seedTitleKey) return false;
@@ -2925,19 +2953,25 @@ export async function fetchSmartShuffleRecommendations(
         (async () => {
           const q = `${primaryArtist} ${cleanTitleQuery || seedTrack.title}`.trim();
           const official = await orFallback(searchYtMusicSongs(q, 6), [] as Track[], 4500).catch(() => [] as Track[]);
-          const hit = official.find(
-            (t) => t.ytVideoId && isCredibleSeedMatch(t, cleanTitleQuery, seedArtistKey)
+          const hit = pickBestSeedMatch(
+            official.filter((t) => t.ytVideoId && isCredibleSeedMatch(t, cleanTitleQuery, seedArtistKey)),
+            seedTrack,
+            cleanTitleQuery
           );
           if (hit?.ytVideoId) return [hit];
           return searchGlobalMusicProviders(q, 8, signal);
         })()
           .then(
             (found) =>
-              found.find(
-                (t) =>
-                  t.ytVideoId &&
-                  !isLowQualityVariant(t, seedTrack) &&
-                  isCredibleSeedMatch(t, cleanTitleQuery, seedArtistKey)
+              pickBestSeedMatch(
+                found.filter(
+                  (t) =>
+                    t.ytVideoId &&
+                    !isLowQualityVariant(t, seedTrack) &&
+                    isCredibleSeedMatch(t, cleanTitleQuery, seedArtistKey)
+                ),
+                seedTrack,
+                cleanTitleQuery
               )?.ytVideoId ?? ''
           )
           .catch(() => '')
