@@ -2026,7 +2026,10 @@ export function App() {
   const extendSmartQueueForTrack = useCallback(async (seedTrack: Track) => {
     if (extendingQueueRef.current) return;
     extendingQueueRef.current = true;
-    const expectedSeedId = radioSeedTrackRef.current?.id ?? seedTrack.id;
+    const anchorTrack = radioSeedTrackRef.current;
+    const anchored =
+      anchorTrack && seedTrack.isSmartPick && anchorTrack.id !== seedTrack.id ? anchorTrack : null;
+    const expectedSeedId = anchored?.id ?? seedTrack.id;
     try {
       const { queueIds: curQ, tracksById: map, bannedIds: banned } = stateRef.current;
       const tailTrack = curQ.length > 0 ? map[curQ[curQ.length - 1]] : undefined;
@@ -2053,9 +2056,6 @@ export function App() {
         });
       // Stay anchored to the song the user actually chose: when the playing song is itself a smart pick,
       // extend from the chosen song first, so a long autoplay does not drift away song by song.
-      const anchorTrack = radioSeedTrackRef.current;
-      const anchored =
-        anchorTrack && seedTrack.isSmartPick && anchorTrack.id !== seedTrack.id ? anchorTrack : null;
       const isCompatibleWithAnchor = (candidate: Track): boolean =>
         !anchored ||
         stateRef.current.settings.queueMode === 'explore' ||
@@ -2102,7 +2102,10 @@ export function App() {
         !playlistModeRef.current &&
         latest.settings.repeatMode !== 'one';
       if (suppressAutoExtendRef.current || (!smartShuffleActive && !autoplayActive)) return;
-      const latestSeedId = radioSeedTrackRef.current?.id ?? latest.queueIds[latest.currentIndex];
+      const latestCur = latest.tracksById[latest.queueIds[latest.currentIndex]];
+      const latestAnchor = radioSeedTrackRef.current;
+      const latestSeedId =
+        latestCur?.isSmartPick && latestAnchor ? latestAnchor.id : latestCur?.id;
       if (latestSeedId && latestSeedId !== expectedSeedId) return;
 
       const existingTitles = latest.queueIds

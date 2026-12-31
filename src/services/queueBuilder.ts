@@ -12,7 +12,7 @@ export const PER_ARTIST_LIMIT = 2;
 export const SEED_ARTIST_LIMIT = 4;
 
 const NOISE_RX =
-  /\((?:official|lyric|lyrics|lyrical|audio|video|visuali[sz]er|full song|hd|4k)[^)]*\)|\(from[^)]*\)|\[[^\]]*]|\b(?:official (?:video|audio|music video)|lyrical video|full video|4k video)\b/gi;
+  /\((?:official|lyric|lyrics|lyrical|audio|video|visuali[sz]er|full song|hd|4k|feat\.?|ft\.?|featuring)[^)]*\)|\(from[^)]*\)|\[[^\]]*]|\b(?:official (?:video|audio|music video)|lyrical video|full video|4k video)\b/gi;
 const TOPIC_RX = /\s*-\s*topic\b/gi;
 const PUNCTUATION_RX = /[^\p{L}\p{N}]+/gu;
 const SPACES_RX = /\s+/g;
@@ -56,7 +56,8 @@ export function isSameRecording(
   if (!title || title !== normalisedQueueTitle(b.title)) return false;
   const left = queueArtistSet(a.artist);
   const right = queueArtistSet(b.artist);
-  if (left.size === 0 || right.size === 0) return true;
+  if (left.size === 0 && right.size === 0) return true;
+  if (left.size === 0 || right.size === 0) return false;
   for (const name of left) {
     if (right.has(name)) return true;
   }
@@ -83,31 +84,37 @@ export function extendQueueBatch(
   const seedArtists = seedRef ? queueArtistSet(seedRef.artist) : new Set<string>();
   const out: Track[] = [];
 
-  const songsOnly = candidates.filter((t) => !t.isVideo);
-  const ordered = songsOnly.length > 0 ? songsOnly : candidates;
+  const runPass = (list: readonly Track[]) => {
+    for (const candidate of list) {
+      if (out.length >= limit) break;
+      if (taken.some((item) => isSameRecording(item, candidate))) continue;
 
-  for (const candidate of ordered) {
-    if (out.length >= limit) break;
-    if (taken.some((item) => isSameRecording(item, candidate))) continue;
-
-    const artists = queueArtistSet(candidate.artist);
-    const key = [...artists].sort()[0];
-    if (key) {
-      let sharesSeed = false;
+      const artists = queueArtistSet(candidate.artist);
+      let blocked = false;
       for (const name of artists) {
-        if (seedArtists.has(name)) {
-          sharesSeed = true;
+        const cap = seedArtists.has(name) ? SEED_ARTIST_LIMIT : PER_ARTIST_LIMIT;
+        if ((perArtist.get(name) ?? 0) >= cap) {
+          blocked = true;
           break;
         }
       }
-      const cap = sharesSeed ? SEED_ARTIST_LIMIT : PER_ARTIST_LIMIT;
-      const used = perArtist.get(key) ?? 0;
-      if (used >= cap) continue;
-      perArtist.set(key, used + 1);
-    }
+      if (blocked) continue;
+      for (const name of artists) {
+        perArtist.set(name, (perArtist.get(name) ?? 0) + 1);
+      }
 
-    taken.push(candidate);
-    out.push(candidate);
+      taken.push(candidate);
+      out.push(candidate);
+    }
+  };
+
+  const songsOnly = candidates.filter((t) => !t.isVideo);
+  if (songsOnly.length > 0) {
+    runPass(songsOnly);
+  }
+  // Only fall back to video candidates (still deduped & capped) when no audio cut could be added.
+  if (out.length === 0 && songsOnly.length < candidates.length) {
+    runPass(candidates);
   }
   return out;
 }

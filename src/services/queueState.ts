@@ -84,21 +84,18 @@ export function addToUserQueueState(
   isAutoplay: (id: string) => boolean
 ): QueueMutationResult {
   const safeIdx = currentIndex >= 0 && currentIndex < queueIds.length ? currentIndex : -1;
-  const start = safeIdx + 1;
-  let insertAt = queueIds.length;
-  for (let i = start; i < queueIds.length; i++) {
-    if (isAutoplay(queueIds[i])) {
+  const prefix = safeIdx >= 0 ? queueIds.slice(0, safeIdx + 1) : [];
+  // Remove any existing copy in upcoming so promoting an AutoPlay track never duplicates it.
+  const upcoming = queueIds.slice(safeIdx + 1).filter((id) => id !== trackId);
+  let insertAt = upcoming.length;
+  for (let i = 0; i < upcoming.length; i++) {
+    if (isAutoplay(upcoming[i])) {
       insertAt = i;
       break;
     }
   }
-  const nextQueue = [
-    ...queueIds.slice(0, insertAt),
-    trackId,
-    ...queueIds.slice(insertAt),
-  ];
   return {
-    queueIds: nextQueue,
+    queueIds: [...prefix, ...upcoming.slice(0, insertAt), trackId, ...upcoming.slice(insertAt)],
     currentIndex: safeIdx,
   };
 }

@@ -2316,3 +2316,53 @@ test('ytNextParser drops 1-min mix and trending/wedding/reels versions while kee
     ['ok-1', 'ok-2', 'ok-3']
   );
 });
+
+test('queueBuilder & addToUserQueueState handle promotion dedupe, video fallback, multi-credit caps, and feat/blank edges', async () => {
+  const { extendQueueBatch, isSameRecording } = await import('./queueBuilder.ts');
+  const { addToUserQueueState } = await import('./queueState.ts');
+
+  // 1. Promoting an existing AutoPlay track removes the old upcoming copy instead of duplicating it.
+  const promoted = addToUserQueueState(['cur', 'u1', 'auto1', 'auto2'], 0, 'auto2', (id) => id.startsWith('auto'));
+  assert.deepEqual(promoted.queueIds, ['cur', 'u1', 'auto2', 'auto1']);
+
+  // 2. When all audio tracks are already in existing, fall back to deduped+capped videos rather than [].
+  const playedAudio = track('pa1', 'Artist A', { title: 'Played Audio' });
+  const vidA1 = track('va1', 'Artist B', { title: 'Clip 1', isVideo: true });
+  const vidA2 = track('va2', 'Artist B', { title: 'Clip 2', isVideo: true });
+  const vidA3 = track('va3', 'Artist B', { title: 'Clip 3', isVideo: true });
+  const vidDup = track('va4', 'Artist B', { title: 'Clip 1 (Official Video)', isVideo: true });
+  const fallbackOut = extendQueueBatch([playedAudio], [playedAudio, vidA1, vidA2, vidA3, vidDup], 10, playedAudio);
+  assert.deepEqual(
+    fallbackOut.map((t) => t.id),
+    ['va1', 'va2']
+  );
+
+  // 3. Seed artist cap (4) cannot be bypassed via alphabetically earlier collaborators.
+  const seed = track('seed', 'Arijit Singh', { title: 'Seed' });
+  const collabs = [
+    track('c1', 'A.R. Rahman & Arijit Singh', { title: 'Song 1' }),
+    track('c2', 'Amit Trivedi & Arijit Singh', { title: 'Song 2' }),
+    track('c3', 'Arijit Singh & Pritam', { title: 'Song 3' }),
+    track('c4', 'Arijit Singh & Shilpa Rao', { title: 'Song 4' }),
+    track('c5', 'Arijit Singh', { title: 'Song 5' }),
+  ];
+  const capped = extendQueueBatch([seed], collabs, 10, seed);
+  assert.equal(capped.length, 4);
+  assert.ok(!capped.some((t) => t.id === 'c5'));
+
+  // 4. feat. titles collapse while one-sided blank artist metadata does not falsely merge unrelated songs.
+  assert.equal(
+    isSameRecording(
+      track('f1', 'Ski Mask The Slump God', { title: 'Take A Step Back (feat. XXXTENTACION)' }),
+      track('f2', 'Ski Mask The Slump God', { title: 'Take A Step Back' })
+    ),
+    true
+  );
+  assert.equal(
+    isSameRecording(
+      track('b1', 'Artist A', { title: 'Intro' }),
+      track('b2', '', { title: 'Intro' })
+    ),
+    false
+  );
+});
