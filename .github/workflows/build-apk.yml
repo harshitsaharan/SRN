@@ -122,6 +122,19 @@ jobs:
           path: android/app/build/outputs/apk/release/app-release.apk
           retention-days: 30
 
+      - name: Build signed Play Store AAB
+        if: steps.release-signing.outputs.configured == 'true'
+        working-directory: android
+        run: ./gradlew bundleRelease --no-daemon -PversionCode=${{ github.run_number }}
+
+      - name: Upload signed Play Store AAB
+        if: steps.release-signing.outputs.configured == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SRN-release-aab
+          path: android/app/build/outputs/bundle/release/app-release.aab
+          retention-days: 30
+
       - name: Publish Direct APK Release
         if: steps.release-signing.outputs.configured == 'true'
         env:
