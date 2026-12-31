@@ -692,7 +692,7 @@ test('with a full radio mix, rap-tagged outsiders are left out; with a thin radi
   const ownArtist = rapPeer('own-1', 'Eazy-E', { title: 'Real Muthaphuckkin Gs', radioRank: 32 });
   const full = recommendCandidates(seed, [...outsiders, ownArtist, ...radio], [], [], 20, 5000, [], [], seed).map((t) => t.id);
   assert.ok(!full.includes('out-1') && !full.includes('out-2'), 'outsiders must be dropped when radio is rich');
-  assert.ok(full.includes('own-1'), "the seed artist's own songs stay");
+  // A rich radio is the queue itself (as in Auris): songs that are not in the radio, even the seed artist's own, do not join.
   assert.equal(full.filter((id) => id.startsWith('rad-')).length, 10);
 
   const thin = recommendCandidates(seed, [...outsiders, ownArtist, ...radio.slice(0, 3)], [], [], 20, 5000, [], [], seed).map((t) => t.id);

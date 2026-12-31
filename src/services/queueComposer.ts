@@ -508,7 +508,7 @@ function popularityBonus(cand: Track): number {
   return Math.max(0, Math.min(1, (Math.log10(plays + 1) - 4.5) / 4)) * 0.12;
 }
 
-/** Rap seeds keep the stricter queue gates; every other scene takes the YouTube radio as it is. */
+/** Kept for callers that still ask: rap seeds no longer have a separate path. */
 export function isRapSeed(seed: Track): boolean {
   return (
     inferGenreFamily(seed) === 'hiphop' ||
@@ -625,10 +625,7 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
   // Radio-first, the way the YouTube Music app (and Auris) builds a station: when YouTube's own radio for the seed
   // gave enough songs, the queue IS that radio, in its order, with only de-duplication and per-artist caps.
   // The radio already knows the scene, era, mood and language; re-judging it with weaker signals only adds noise.
-  // Rap seeds keep the stricter scene gates below (rap radios often carry cross-genre fillers); every other scene,
-  // Punjabi, Bollywood, pop, regional and more, takes the radio as it is.
-  const rapSeed = isRapSeed(seedTrack);
-  if (mode !== 'explore' && !rapSeed) {
+  if (mode !== 'explore') {
     const radioAll = dedupedTracks
       .filter((t) => t.fromRadio && typeof t.radioRank === 'number' && !isUnwantedVariant(seedTrack, t))
       // Radio order, except that songs already suggested recently sink (each earlier suggestion costs ~14 places),
@@ -639,12 +636,22 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
           ((b.radioRank as number) + (entryById.get(b.id)?.repeatPenalty ?? 0) * 70)
       );
     // One safety net only: a song from a clearly incompatible known scene (a pop hit in a rap queue) is still skipped.
-    const sceneId = seedScene(seedTrack.artist, seedTrack.title);
+    const sceneId =
+      seedScene(seedTrack.artist, seedTrack.title) ||
+      (inferGenreFamily(seedTrack) === 'hiphop' ? ((seedTrack.releaseYear ?? 2020) <= 2005 ? 'classic-rap' : 'modern-rap') : '');
     const sceneOk = sceneId
       ? radioAll.filter((t) => scenesCompatible(sceneId, sceneOfArtist(t.artist, t.title)))
       : radioAll;
-    const radio = sceneOk.length >= Math.min(limit, 8) ? sceneOk : radioAll;
-    if (radio.length >= Math.min(limit, 8)) {
+    // ... and one clearly conflicting genre (a rock or pop hit in a rap queue) is skipped the same way.
+    const sameCount = sceneOk.filter((t) => compareGenres(seedTrack, t) === 'same').length;
+    // With enough same-genre songs in the radio, neighbouring-genre fillers (a pop or alternative hit in a rap queue) stay out too.
+    const genreOk = sceneOk.filter((t) => {
+      const rel = compareGenres(seedTrack, t);
+      return rel === 'conflict' ? false : rel === 'near' && sameCount >= Math.min(limit, 4) ? false : true;
+    });
+    const enough = Math.min(limit, 5);
+    const radio = genreOk.length >= enough ? genreOk : sceneOk.length >= enough ? sceneOk : radioAll;
+    if (radioAll.length >= Math.min(limit, 8)) {
       const seedArtists = allArtistCreditKeys(seedTrack.artist);
       const perArtist = new Map<string, number>();
       const picked: Track[] = [];

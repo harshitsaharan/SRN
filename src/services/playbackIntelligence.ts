@@ -12,7 +12,6 @@ import { loadFlowStats, loadSavedOnlineTracks } from '../storage/localSettings';
 import { fetchSmartShuffleRecommendations, findPreviewClipFor, getResolvedSeedGenre } from './ytMusicCatalog';
 import { inferGenreFamily } from './genreFamily';
 import { recommendCandidates } from './recommendationAlgorithms';
-import { isRapSeed } from './queueComposer';
 
 const EVENT_DEBOUNCE_MS = 500;
 const recentEventWrites = new Map<string, number>();
@@ -95,9 +94,7 @@ export async function getRecommendedTracks({
   const excluded = new Set([currentTrackId, ...excludeTrackIds]);
   const since = Date.now() - 7 * 86400000;
   const knownFeatures = loadAudioFeatures();
-  const rapSeed = isRapSeed(currentTrack);
   const seedNeedsClip =
-    rapSeed &&
     typeof currentTrack.energy !== 'number' && !knownFeatures[currentTrack.id] && !knownFeatures[featureKeyFor(currentTrack)];
   const [events, candidates, seedClip] = await Promise.all([
     loadPlaybackEvents(userId, since),
@@ -113,8 +110,8 @@ export async function getRecommendedTracks({
   if (signal?.aborted) return [];
   // Measure energy and tempo of not-yet-heard songs from their short preview clips (time-boxed).
   // The playing song is measured first (its own clip is looked up when it has none), then as many candidates as time allows.
-  // A rich radio for a non-rap seed is used as it is (see composeSmartQueue): measuring clips would only delay the queue.
-  const radioFirst = !rapSeed && queueMode !== 'explore' && candidates.filter((t) => t.fromRadio).length >= Math.min(limit, 8);
+  // A rich radio is used as it is (see composeSmartQueue): measuring clips would only delay the queue.
+  const radioFirst = queueMode !== 'explore' && candidates.filter((t) => t.fromRadio).length >= Math.min(limit, 8);
   if (!radioFirst) {
     await warmPreviewFeatures([seedClip ? { ...currentTrack, previewUrl: seedClip } : currentTrack, ...candidates], 4500, 18);
   }

@@ -17,7 +17,6 @@ import {
   dedupeCanonicalTracks,
   isGenericBeatOrCompilation,
   isInstrumentalOrLofiSeed,
-  isRapSeed,
   isUnwantedVariant,
 } from './queueComposer';
 import { compareGenres, familySearchTerm, inferGenreFamily } from './genreFamily';
@@ -3000,7 +2999,7 @@ export async function fetchSmartShuffleRecommendations(
   if (signal?.aborted) return [];
   // Fast path: for a non-rap seed a rich YouTube radio IS the queue, so there is no need to wait for the artist,
   // Apple and keyword lookups (the slowest part of loading the queue).
-  if (radioTracks.length >= 10 && !isRapSeed(seedTrack)) {
+  if (radioTracks.length >= 10) {
     const early = radioTracks.filter(
       (t) =>
         !excludeIds.has(t.id) &&
