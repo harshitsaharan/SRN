@@ -59,6 +59,7 @@ import {
   fetchStationMixFast,
   findCoverFor,
   getLoudnessDbFor,
+  invalidateCachedStreamUrl,
   prefetchTrackStream,
   resolveAlternateTrackSource,
   resolveAlternateTrackStream,
@@ -1041,7 +1042,7 @@ export function App() {
       // Clean hidden background YT audio fallback if direct audio extractors are unavailable on this network
       if (!resolvedUrl && track.ytVideoId) {
         if (isStale()) return;
-        setIsBuffering(false);
+        setIsBuffering(true);
         dspPipeline.stopAll();
         usingHiddenYtRef.current = true;
         hiddenYtRef.current?.setVolume(cfg.volume, cfg.muted);
@@ -1060,7 +1061,7 @@ export function App() {
           setOnlineTracksMap((prev) => ({ ...prev, [track.id]: updatedTrack }));
           stateRef.current.tracksById[track.id] = updatedTrack;
         } else if (alt?.ytVideoId) {
-          setIsBuffering(false);
+          setIsBuffering(true);
           dspPipeline.stopAll();
           usingHiddenYtRef.current = true;
           const updatedTrack = { ...track, ytVideoId: alt.ytVideoId };
@@ -1126,7 +1127,7 @@ export function App() {
           }
         }
         if (track.ytVideoId) {
-          setIsBuffering(false);
+          setIsBuffering(true);
           dspPipeline.stopAll();
           usingHiddenYtRef.current = true;
           hiddenYtRef.current?.setVolume(cfg.volume, cfg.muted);
@@ -1158,7 +1159,7 @@ export function App() {
             if (isStale()) return;
           }
         } else if (recovered?.ytVideoId) {
-          setIsBuffering(false);
+          setIsBuffering(true);
           dspPipeline.stopAll();
           usingHiddenYtRef.current = true;
           const recoveredTrack = { ...track, ytVideoId: recovered.ytVideoId };
@@ -1735,6 +1736,7 @@ export function App() {
         playbackAbortRef.current = controller;
 
         if (source === 'dsp') {
+          invalidateCachedStreamUrl(track.ytVideoId);
           const altUrl = await resolveAlternateTrackStream(track, controller.signal).catch(() => null);
           if (isStale()) return;
           if (altUrl && altUrl !== track.audioUrl) {
@@ -1753,7 +1755,7 @@ export function App() {
             }
           }
           if (track.ytVideoId) {
-            setIsBuffering(false);
+            setIsBuffering(true);
             dspPipeline.stopAll();
             usingHiddenYtRef.current = true;
             hiddenYtRef.current?.setVolume(cfg.volume, cfg.muted);
@@ -1785,8 +1787,8 @@ export function App() {
           } catch {
             if (isStale()) return;
           }
-        } else if (source === 'dsp' && recovered?.ytVideoId) {
-          setIsBuffering(false);
+        } else if (recovered?.ytVideoId && recovered.ytVideoId !== track.ytVideoId) {
+          setIsBuffering(true);
           dspPipeline.stopAll();
           usingHiddenYtRef.current = true;
           const updatedTrack = { ...track, ytVideoId: recovered.ytVideoId };

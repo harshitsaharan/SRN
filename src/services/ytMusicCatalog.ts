@@ -1229,6 +1229,10 @@ async function searchGlobalMusicProviders(
  * Resolves a playable direct audio URL for any track across multi-provider fallback endpoints
  * (cached direct CDN -> Piped audioStreams -> Invidious adaptiveFormats), supporting AbortSignal.
  */
+export function invalidateCachedStreamUrl(videoId?: string): void {
+  if (videoId) resolvedStreamCache.delete(videoId);
+}
+
 export async function resolveTrackStreamUrl(
   track: Track,
   signal?: AbortSignal
@@ -1327,25 +1331,26 @@ export async function resolveTrackStreamUrl(
     const directCatalogPromise = (async (): Promise<string | null> => {
       // Symbol-only or very short titles ('!') cannot be matched safely by name; the exact video is used instead.
       if (!cleanTitle || cleanTitle.length < 2 || cleanTitle.startsWith('sym:')) return null;
-      const q = `${cleanTitle} ${primaryArtist}`.trim();
+      const artistQuery = primaryArtist.replace(/\$/g, 's').trim();
+      const q = `${cleanTitle} ${artistQuery}`.trim();
       const [saavn, audius] = await Promise.all([
-        fetchSaavnSongsPage(q, 1, 5).catch(() => ({ tracks: [] as Track[], total: 0 })),
-        searchAudiusCatalog(q, 5).catch(() => [] as Track[]),
+        fetchSaavnSongsPage(q, 1, 8).catch(() => ({ tracks: [] as Track[], total: 0 })),
+        searchAudiusCatalog(q, 6).catch(() => [] as Track[]),
       ]);
       for (const cand of [...saavn.tracks, ...audius]) {
         if (!cand.audioUrl) continue;
         if (isLowQualityVariant(cand, track.title)) continue;
-        if (track.duration > 40 && cand.duration > 40 && Math.abs(cand.duration - track.duration) > 50) {
+        const rawCandTitle = cand.title.replace(/^\d{1,2}\s*[-.)]\s*/, '');
+        const candKey = stripTrackVariantKey(rawCandTitle) || normalizeTitleKey(rawCandTitle);
+        if (!candKey || candKey !== cleanTitle) continue;
+        const artistOk = !primaryArtist || primaryArtist === 'Artist' || isOfficialArtistTrack(cand, primaryArtist);
+        if (!artistOk) continue;
+        // Official exact title + exact artist copies (e.g. album version vs shortened YouTube upload) allow wider length difference.
+        const maxDurDiff = 120;
+        if (track.duration > 40 && cand.duration > 40 && Math.abs(cand.duration - track.duration) > maxDurDiff) {
           continue;
         }
-        const candKey = stripTrackVariantKey(cand.title) || normalizeTitleKey(cand.title);
-        if (!candKey) continue;
-        // The exact video is already known, so the catalog copy must be the same song: same title, never just "contains".
-        const titleMatch = candKey === cleanTitle;
-        if (!titleMatch) continue;
-        if (!primaryArtist || primaryArtist === 'Artist' || isOfficialArtistTrack(cand, primaryArtist)) {
-          return cand.audioUrl;
-        }
+        return cand.audioUrl;
       }
       return null;
     })();
@@ -1590,7 +1595,11 @@ export async function resolveAlternateTrackSource(
       candTitle === cleanTitle ||
       (!exactOnly && (candTitle.includes(cleanTitle) || cleanTitle.includes(candTitle)));
     if (!titleMatches) return false;
-    if (track.duration > 40 && cand.duration > 40 && Math.abs(cand.duration - track.duration) > 50) {
+    const exactTitleAndArtist =
+      candTitle === cleanTitle &&
+      Boolean(primaryArtist && primaryArtist !== 'Artist' && isOfficialArtistTrack(cand, primaryArtist));
+    const maxDurDiff = exactTitleAndArtist ? 120 : 50;
+    if (track.duration > 40 && cand.duration > 40 && Math.abs(cand.duration - track.duration) > maxDurDiff) {
       return false;
     }
     const artistNorm = normalizeTitleKey(primaryArtist);

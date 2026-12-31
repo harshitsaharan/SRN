@@ -76,11 +76,28 @@ export const HiddenYtAudioEngine = React.forwardRef<HiddenYtHandle, HiddenYtAudi
     const readyRef = useRef(false);
     const activeVideoRef = useRef<string | null>(null);
     const pendingVideoRef = useRef<{ videoId: string; startSeconds: number } | null>(null);
+    const stallTimerRef = useRef<number | null>(null);
     const volumeStateRef = useRef<{ vol: number; muted: boolean; rate: number }>({
       vol: 0.85,
       muted: false,
       rate: 1,
     });
+
+    const clearStallTimer = () => {
+      if (stallTimerRef.current !== null) {
+        window.clearTimeout(stallTimerRef.current);
+        stallTimerRef.current = null;
+      }
+    };
+
+    const armStallTimer = (videoId: string) => {
+      clearStallTimer();
+      stallTimerRef.current = window.setTimeout(() => {
+        stallTimerRef.current = null;
+        if (activeVideoRef.current !== videoId) return;
+        callbacksRef.current.onError('Stream timed out');
+      }, 12_000);
+    };
 
     const callbacksRef = useRef({ onTimeUpdate, onStateChange, onEnded, onError });
     callbacksRef.current = { onTimeUpdate, onStateChange, onEnded, onError };
@@ -130,6 +147,7 @@ export const HiddenYtAudioEngine = React.forwardRef<HiddenYtHandle, HiddenYtAudi
                 if (destroyed || !activeVideoRef.current) return;
                 const st = ev.data;
                 if (st === 1) {
+                  clearStallTimer();
                   try {
                     if (volumeStateRef.current.rate !== 1) {
                       ev.target.setPlaybackRate(volumeStateRef.current.rate);
@@ -137,16 +155,24 @@ export const HiddenYtAudioEngine = React.forwardRef<HiddenYtHandle, HiddenYtAudi
                   } catch {}
                   callbacksRef.current.onStateChange('playing');
                 } else if (st === 2) {
+                  clearStallTimer();
                   callbacksRef.current.onStateChange('paused');
                 } else if (st === 3) {
+                  armStallTimer(activeVideoRef.current);
                   callbacksRef.current.onStateChange('buffering');
                 } else if (st === 0) {
+                  clearStallTimer();
                   callbacksRef.current.onEnded();
                 }
               },
-              onError: () => {
+              onError: (ev) => {
+                clearStallTimer();
                 if (destroyed || !activeVideoRef.current) return;
-                callbacksRef.current.onError('Stream unavailable');
+                callbacksRef.current.onError(
+                  typeof ev?.data === 'number'
+                    ? `Stream unavailable (${ev.data})`
+                    : 'Stream unavailable'
+                );
               },
             },
           });
@@ -168,6 +194,12 @@ export const HiddenYtAudioEngine = React.forwardRef<HiddenYtHandle, HiddenYtAudi
           script.src = 'https://www.youtube.com/iframe_api';
           script.async = true;
           script.dataset.srnYtApi = '1';
+          script.onerror = () => {
+            if (!destroyed && activeVideoRef.current) {
+              clearStallTimer();
+              callbacksRef.current.onError('YouTube player unavailable');
+            }
+          };
           document.head.appendChild(script);
         }
       }
@@ -189,6 +221,7 @@ export const HiddenYtAudioEngine = React.forwardRef<HiddenYtHandle, HiddenYtAudi
 
       return () => {
         destroyed = true;
+        clearStallTimer();
         window.clearInterval(tickTimer);
         try {
           playerRef.current?.destroy();
@@ -203,6 +236,7 @@ export const HiddenYtAudioEngine = React.forwardRef<HiddenYtHandle, HiddenYtAudi
       () => ({
         loadVideo: (videoId: string, startSeconds = 0) => {
           activeVideoRef.current = videoId;
+          armStallTimer(videoId);
           if (readyRef.current && playerRef.current) {
             try {
               playerRef.current.loadVideoById({ videoId, startSeconds });
@@ -214,12 +248,14 @@ export const HiddenYtAudioEngine = React.forwardRef<HiddenYtHandle, HiddenYtAudi
         },
         play: () => {
           if (readyRef.current && playerRef.current && activeVideoRef.current) {
+            armStallTimer(activeVideoRef.current);
             try {
               playerRef.current.playVideo();
             } catch {}
           }
         },
         pause: () => {
+          clearStallTimer();
           if (readyRef.current && playerRef.current) {
             try {
               playerRef.current.pauseVideo();
@@ -238,6 +274,7 @@ export const HiddenYtAudioEngine = React.forwardRef<HiddenYtHandle, HiddenYtAudi
           }
         },
         stop: () => {
+          clearStallTimer();
           activeVideoRef.current = null;
           pendingVideoRef.current = null;
           if (readyRef.current && playerRef.current) {
