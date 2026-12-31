@@ -3008,7 +3008,7 @@ export async function fetchSmartShuffleRecommendations(
         !isUnwantedVariant(seedTrack, t) &&
         !isCompilationOrJunkVideo(t.title, t.duration, t.artist, seedTrack.title)
     );
-    if (early.length >= 8) {
+    if (early.length >= 5) {
       void sidePromise.catch(() => undefined);
       return early;
     }

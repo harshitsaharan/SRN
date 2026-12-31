@@ -111,7 +111,7 @@ export async function getRecommendedTracks({
   // Measure energy and tempo of not-yet-heard songs from their short preview clips (time-boxed).
   // The playing song is measured first (its own clip is looked up when it has none), then as many candidates as time allows.
   // A rich radio is used as it is (see composeSmartQueue): measuring clips would only delay the queue.
-  const radioFirst = queueMode !== 'explore' && candidates.filter((t) => t.fromRadio).length >= Math.min(limit, 8);
+  const radioFirst = queueMode !== 'explore' && candidates.filter((t) => t.fromRadio).length >= Math.min(limit, 4);
   if (!radioFirst) {
     await warmPreviewFeatures([seedClip ? { ...currentTrack, previewUrl: seedClip } : currentTrack, ...candidates], 4500, 18);
   }

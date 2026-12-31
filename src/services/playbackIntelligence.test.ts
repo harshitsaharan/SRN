@@ -1989,3 +1989,15 @@ test('YT Music home rows without a duration are still read as songs', () => {
   assert.equal(out[1].artist, 'Sidhu Moose Wala');
   assert.equal(out[0].duration, 0);
 });
+
+test('a short radio (album already queued) still leads the queue; chart pop fillers do not take over', () => {
+  const seed = track('seed-s', 'XXXTENTACION', { title: 'whoa (mind in awe)', genre: 'Hip-Hop/Rap', language: 'english', releaseYear: 2018 });
+  const radio = ['Look At Me!', 'Jocelyn Flores', 'Moonlight', 'Changes', 'SAD!'].map((t, i) =>
+    track(`sr-${i}`, ['Artist A', 'Artist B', 'Artist C', 'Artist D', 'Artist E'][i], { title: t, genre: 'Hip-Hop/Rap', language: 'english', radioRank: i, fromRadio: true, releaseYear: 2018 })
+  );
+  const pop = ['Sunflower', 'One Of The Girls', 'Call Me a Cab', 'Talk To Me Nice'].map((t, i) =>
+    track(`sp-${i}`, `Pop ${i}`, { title: t, genre: 'Pop', language: 'english', releaseYear: 2019 })
+  );
+  const out = recommendCandidates(seed, [...pop, ...radio], [], [], 10, 5000, [], [], seed).map((t) => t.id);
+  assert.deepEqual(out.slice(0, 5), ['sr-0', 'sr-1', 'sr-2', 'sr-3', 'sr-4']);
+});

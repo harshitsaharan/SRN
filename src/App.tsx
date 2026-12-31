@@ -2005,6 +2005,13 @@ export function App() {
         if (own.filter((t) => t.fromRadio).length > recs.filter((t) => t.fromRadio).length) recs = own;
       }
       if (recs.length === 0) recs = await fetchFor(seedTrack);
+      // An album or playlist already in the queue uses up most of its own radio (the radio of "whoa" is mostly the same
+      // album). When too little is left, also take the radio of the last queued song, never pop-chart fillers.
+      if (recs.filter((t) => t.fromRadio).length < 8 && tailTrack && tailTrack.id !== seedTrack.id && !tailTrack.isBuiltIn) {
+        const more = await fetchFor(tailTrack).catch(() => [] as Track[]);
+        const seen = new Set(recs.map((t) => t.id));
+        recs = [...recs.filter((t) => t.fromRadio), ...more.filter((t) => t.fromRadio && !seen.has(t.id)), ...recs.filter((t) => !t.fromRadio)];
+      }
       if (recs.length === 0) return;
 
       const latest = stateRef.current;

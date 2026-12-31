@@ -651,7 +651,7 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
     });
     const enough = Math.min(limit, 5);
     const radio = genreOk.length >= enough ? genreOk : sceneOk.length >= enough ? sceneOk : radioAll;
-    if (radioAll.length >= Math.min(limit, 8)) {
+    if (radioAll.length >= Math.min(limit, 4)) {
       const seedArtists = allArtistCreditKeys(seedTrack.artist);
       const perArtist = new Map<string, number>();
       const picked: Track[] = [];
@@ -665,7 +665,7 @@ export function composeSmartQueue(options: ComposeSmartQueueOptions): Track[] {
         perArtist.set(key, used + 1);
         picked.push(t);
       }
-      if (picked.length >= Math.min(limit, 6)) return picked;
+      if (picked.length >= Math.min(limit, 4)) return picked;
     }
   }
 
