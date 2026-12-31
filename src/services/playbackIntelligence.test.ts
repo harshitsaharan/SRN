@@ -16,7 +16,7 @@ import {
   isGenericBeatOrCompilation,
 } from './queueComposer.ts';
 import { compareGenres, inferGenreFamilies, inferGenreFamily } from './genreFamily.ts';
-import { parseYtMusicSearchResponse, parseYtNextResponse } from './ytNextParser.ts';
+import { extractYtNextContinuation, parseYtMusicSearchResponse, parseYtNextResponse } from './ytNextParser.ts';
 import { getStreamHealth, hostLabel, recordStreamAttempt, resetStreamHealth, successRate } from './streamHealth.ts';
 import { formatTime, parseLrc } from '../utils/lrcParser.ts';
 import { decryptSaavnMediaUrl } from '../utils/saavnCrypto.ts';
@@ -2081,4 +2081,76 @@ test('loadPlaybackState keeps radioSeedTrackId optional for legacy saved session
       (globalThis as { localStorage?: Storage }).localStorage = originalStorage;
     }
   }
+});
+
+test('ytNextParser reads continuation pages and extracts nextRadioContinuationData tokens', () => {
+  const mkItem = (id: string, title: string, artist: string) => ({
+    playlistPanelVideoRenderer: {
+      videoId: id,
+      title: { runs: [{ text: title }] },
+      longBylineText: { runs: [{ text: artist }, { text: ' • ' }, { text: 'Album' }] },
+      lengthText: { simpleText: '3:10' },
+      navigationEndpoint: {
+        watchEndpoint: {
+          watchEndpointMusicSupportedConfigs: {
+            watchEndpointMusicConfig: { musicVideoType: 'MUSIC_VIDEO_TYPE_ATV' },
+          },
+        },
+      },
+    },
+  });
+  const page1 = {
+    contents: {
+      singleColumnMusicWatchNextResultsRenderer: {
+        tabbedRenderer: {
+          watchNextTabbedResultsRenderer: {
+            tabs: [{
+              tabRenderer: {
+                content: {
+                  musicQueueRenderer: {
+                    content: {
+                      playlistPanelRenderer: {
+                        contents: [mkItem('vid11111111', 'Look At Me!', 'XXXTENTACION')],
+                        continuations: [{ nextRadioContinuationData: { continuation: 'TOK_PAGE_2' } }],
+                      },
+                    },
+                  },
+                },
+              },
+            }],
+          },
+        },
+      },
+    },
+  };
+  assert.equal(extractYtNextContinuation(page1), 'TOK_PAGE_2');
+
+  const page2 = {
+    continuationContents: {
+      playlistPanelContinuation: {
+        contents: [mkItem('vid22222222', 'Save That Shit', 'Lil Peep')],
+        continuations: [{ nextRadioContinuationData: { continuation: 'TOK_PAGE_3' } }],
+      },
+    },
+  };
+  const parsed2 = parseYtNextResponse(page2, 'seed0000000', 50);
+  assert.equal(parsed2.length, 1);
+  assert.equal(parsed2[0].videoId, 'vid22222222');
+  assert.equal(parsed2[0].artist, 'Lil Peep');
+  assert.equal(extractYtNextContinuation(page2), 'TOK_PAGE_3');
+});
+
+test('pop-lead collab (Noah Cyrus feat. XXXTENTACION) cannot pass as a compatible fallback seed for a rap anchor', async () => {
+  const { isTrackCompatibleWithAnchor } = await import('./queueComposer.ts');
+  const anchor = track('yt-O1DabeMRz5I', 'XXXTENTACION', {
+    title: 'King Of The Dead',
+    genre: 'Worldwide',
+    genres: [],
+  });
+  const popCollab = track('yt-3ryXMzPxtCc', 'Noah Cyrus', {
+    title: 'Again (feat. XXXTENTACION)',
+    genre: 'Worldwide',
+    genres: [],
+  });
+  assert.equal(isTrackCompatibleWithAnchor(anchor, popCollab), false);
 });

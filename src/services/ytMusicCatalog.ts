@@ -21,7 +21,7 @@ import {
   isUnwantedVariant,
 } from './queueComposer';
 import { compareGenres, familySearchTerm, inferGenreFamily } from './genreFamily';
-import { parseYtMusicSearchResponse, parseYtNextResponse } from './ytNextParser';
+import { extractYtNextContinuation, parseYtMusicSearchResponse, parseYtNextResponse } from './ytNextParser';
 import { hostLabel, recordStreamAttempt } from './streamHealth';
 
 export interface ArtistMatch {
@@ -2674,14 +2674,13 @@ function isCredibleSeedMatch(cand: Track, seedTitleKey: string, seedArtistKey: s
  * YouTube Music radio for one video: the songs YouTube plays after it. This is a hint about what sounds
  * alike; it is unofficial, so any failure just returns an empty list.
  */
-const YT_MUSIC_NEXT_BODY = (videoId: string) => ({
+const YT_MUSIC_NEXT_BODY = (videoId: string, continuation?: string) => ({
   context: { client: { clientName: 'WEB_REMIX', clientVersion: '1.20250101.01.00', hl: 'en', gl: 'US' }, user: { lockedSafetyMode: false } },
-  videoId,
-  playlistId: `RDAMVM${videoId}`,
+  ...(continuation ? { continuation } : { videoId, playlistId: `RDAMVM${videoId}` }),
   isAudioOnly: true,
 });
 
-async function requestYtNext(videoId: string, signal?: AbortSignal): Promise<unknown> {
+async function requestYtNext(videoId: string, signal?: AbortSignal, continuation?: string): Promise<unknown> {
   if (Capacitor.isNativePlatform()) {
     const res = await CapacitorHttp.post({
       url: 'https://music.youtube.com/youtubei/v1/next?prettyPrint=false',
@@ -2694,13 +2693,54 @@ async function requestYtNext(videoId: string, signal?: AbortSignal): Promise<unk
         'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
       },
-      data: YT_MUSIC_NEXT_BODY(videoId),
+      data: YT_MUSIC_NEXT_BODY(videoId, continuation),
       connectTimeout: 4500,
       readTimeout: 4500,
     });
     return typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
   }
-  return httpGetJson<unknown>(`/api/yt-next?v=${encodeURIComponent(videoId)}`, 4500, signal);
+  const qs = continuation
+    ? `v=${encodeURIComponent(videoId)}&continuation=${encodeURIComponent(continuation)}`
+    : `v=${encodeURIComponent(videoId)}`;
+  return httpGetJson<unknown>(`/api/yt-next?${qs}`, 4500, signal);
+}
+
+// Keep each seed song's YouTube radio session (tracks + next-page continuation token) so extending past
+// 10/20/30 songs reads deeper into the exact same continuous radio instead of drifting onto another song's mix.
+const RADIO_SESSION_TTL_MS = 6 * 60 * 60 * 1000;
+const RADIO_SESSION_MAX_ENTRIES = 15;
+interface RadioSession {
+  tracks: Track[];
+  seenIds: Set<string>;
+  continuation: string;
+  updatedAt: number;
+}
+const radioSessionCache = new Map<string, RadioSession>();
+
+function trimRadioSessionCache(): void {
+  if (radioSessionCache.size <= RADIO_SESSION_MAX_ENTRIES) return;
+  const oldest = [...radioSessionCache.entries()]
+    .sort((a, b) => a[1].updatedAt - b[1].updatedAt)
+    .slice(0, radioSessionCache.size - RADIO_SESSION_MAX_ENTRIES);
+  for (const [key] of oldest) radioSessionCache.delete(key);
+}
+
+function itemsToRadioTracks(
+  items: ReturnType<typeof parseYtNextResponse>,
+  startRank: number
+): Track[] {
+  return items.map((item, idx) => ({
+    ...makeYtGlobalTrack({
+      videoId: item.videoId,
+      title: item.title,
+      artist: item.artist,
+      duration: item.duration,
+      thumbnail: item.thumbnail,
+      sourceLabel: 'Radio',
+    }),
+    radioRank: startRank + idx,
+    fromRadio: true,
+  }));
 }
 
 function relatedToTracks(
@@ -2775,8 +2815,46 @@ async function fetchRelatedFallback(videoId: string, limit: number, signal?: Abo
   return winner ?? [];
 }
 
-export async function fetchYtNextMix(videoId: string, limit = 30, signal?: AbortSignal): Promise<Track[]> {
+export async function fetchYtNextMix(
+  videoId: string,
+  limit = 50,
+  signal?: AbortSignal,
+  excludeIds?: ReadonlySet<string>
+): Promise<Track[]> {
   if (!videoId || signal?.aborted) return [];
+
+  const now = Date.now();
+  let session = radioSessionCache.get(videoId);
+  if (session && now - session.updatedAt > RADIO_SESSION_TTL_MS) {
+    radioSessionCache.delete(videoId);
+    session = undefined;
+  }
+
+  // Reuse the seed's continuous radio session when available, loading the next continuation page
+  // whenever fewer than 15 unplayed/unexcluded songs remain in memory.
+  if (session && session.tracks.length > 0) {
+    const countUnused = () =>
+      excludeIds ? session!.tracks.filter((t) => !excludeIds.has(t.id)).length : session!.tracks.length;
+    if (countUnused() < 15 && session.continuation && !signal?.aborted) {
+      try {
+        const contData = await requestYtNext(videoId, signal, session.continuation);
+        if (signal?.aborted) return session.tracks;
+        const parsed = parseYtNextResponse(contData, videoId, 60);
+        const fresh = parsed.filter((it) => !session!.seenIds.has(it.videoId));
+        if (fresh.length > 0) {
+          for (const it of fresh) session.seenIds.add(it.videoId);
+          session.tracks.push(...itemsToRadioTracks(fresh, session.tracks.length));
+        }
+        const nextToken = extractYtNextContinuation(contData);
+        session.continuation = nextToken && nextToken !== session.continuation ? nextToken : '';
+      } catch {
+        // Keep previously fetched radio tracks and stop retrying a dead token
+        session.continuation = '';
+      }
+    }
+    session.updatedAt = Date.now();
+    return excludeIds ? session.tracks.filter((t) => !excludeIds.has(t.id)) : session.tracks;
+  }
 
   // 1. YouTube's own radio, one retry because a first request on a cold mobile connection often times out.
   const radioStart = Date.now();
@@ -2786,21 +2864,16 @@ export async function fetchYtNextMix(videoId: string, limit = 30, signal?: Abort
     try {
       const data = await requestYtNext(videoId, signal);
       if (signal?.aborted) return [];
-      const parsed = parseYtNextResponse(data, videoId, limit);
+      const parsed = parseYtNextResponse(data, videoId, Math.max(limit, 50));
       if (parsed.length > 0) {
         recordStreamAttempt('Queue radio', true);
-        return parsed.map((item, radioRank) => ({
-          ...makeYtGlobalTrack({
-            videoId: item.videoId,
-            title: item.title,
-            artist: item.artist,
-            duration: item.duration,
-            thumbnail: item.thumbnail,
-            sourceLabel: 'Radio',
-          }),
-          radioRank,
-          fromRadio: true,
-        }));
+        const built = itemsToRadioTracks(parsed, 0);
+        const seenIds = new Set<string>([videoId, ...parsed.map((it) => it.videoId)]);
+        const continuation = extractYtNextContinuation(data);
+        session = { tracks: built, seenIds, continuation, updatedAt: Date.now() };
+        radioSessionCache.set(videoId, session);
+        trimRadioSessionCache();
+        return excludeIds ? built.filter((t) => !excludeIds.has(t.id)) : built;
       }
     } catch {
       // Fall through to the retry / backup below.
@@ -2977,7 +3050,7 @@ export async function fetchSmartShuffleRecommendations(
           .catch(() => '')
       : Promise.resolve('');
   const radioPromise = seedVideoIdPromise.then((id) =>
-    id ? fetchYtNextMix(id, 30, signal) : ([] as Track[])
+    id ? fetchYtNextMix(id, 50, signal, excludeIds) : ([] as Track[])
   );
 
   const sidePromise = Promise.all([

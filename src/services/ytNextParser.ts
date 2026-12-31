@@ -49,12 +49,61 @@ function panelContents(data: unknown): Record<string, unknown>[] {
       };
       twoColumnWatchNextResults?: { playlist?: { playlist?: { contents?: Record<string, unknown>[] } } };
     };
+    continuationContents?: {
+      playlistPanelContinuation?: {
+        contents?: Record<string, unknown>[];
+      };
+    };
   };
   const music =
     d?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer?.watchNextTabbedResultsRenderer?.tabs?.[0]?.tabRenderer
       ?.content?.musicQueueRenderer?.content?.playlistPanelRenderer?.contents;
   if (music && music.length > 0) return music;
+  const cont = d?.continuationContents?.playlistPanelContinuation?.contents;
+  if (cont && cont.length > 0) return cont;
   return d?.contents?.twoColumnWatchNextResults?.playlist?.playlist?.contents ?? [];
+}
+
+type ContinuationEntry = {
+  nextRadioContinuationData?: { continuation?: string };
+  nextContinuationData?: { continuation?: string };
+};
+
+/** Reads the next-page radio continuation token from a YouTube Music `/next` response (page 1 or continuation page). */
+export function extractYtNextContinuation(data: unknown): string {
+  const d = data as {
+    contents?: {
+      singleColumnMusicWatchNextResultsRenderer?: {
+        tabbedRenderer?: {
+          watchNextTabbedResultsRenderer?: {
+            tabs?: {
+              tabRenderer?: {
+                content?: {
+                  musicQueueRenderer?: {
+                    content?: { playlistPanelRenderer?: { continuations?: ContinuationEntry[] } };
+                  };
+                };
+              };
+            }[];
+          };
+        };
+      };
+    };
+    continuationContents?: {
+      playlistPanelContinuation?: {
+        continuations?: ContinuationEntry[];
+      };
+    };
+  };
+  const firstCont =
+    d?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer?.watchNextTabbedResultsRenderer?.tabs?.[0]?.tabRenderer
+      ?.content?.musicQueueRenderer?.content?.playlistPanelRenderer?.continuations?.[0] ??
+    d?.continuationContents?.playlistPanelContinuation?.continuations?.[0];
+  return (
+    firstCont?.nextRadioContinuationData?.continuation ||
+    firstCont?.nextContinuationData?.continuation ||
+    ''
+  );
 }
 
 /** Artist part of a YouTube Music byline ("Artist • Album • 2019" is split by runs separated with " • "). */

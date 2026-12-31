@@ -60,10 +60,18 @@ function attachSrnMiddlewares(middlewares: Connect.Server) {
     try {
       const urlObj = new URL(req.url || '/', 'http://localhost');
       const videoId = (urlObj.searchParams.get('v') || '').replace(/[^a-zA-Z0-9_-]/g, '');
-      if (!videoId) {
+      const continuation = (urlObj.searchParams.get('continuation') || '').trim();
+      if (!videoId && !continuation) {
         res.end('{}');
         return;
       }
+      const context = {
+        client: { clientName: 'WEB_REMIX', clientVersion: '1.20250101.01.00', hl: 'en', gl: 'US' },
+        user: { lockedSafetyMode: false },
+      };
+      const payload = continuation
+        ? { context, continuation, isAudioOnly: true }
+        : { context, videoId, playlistId: `RDAMVM${videoId}`, isAudioOnly: true };
       const upstream = await fetch('https://music.youtube.com/youtubei/v1/next?prettyPrint=false', {
         method: 'POST',
         headers: {
@@ -75,12 +83,7 @@ function attachSrnMiddlewares(middlewares: Connect.Server) {
           'User-Agent':
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
         },
-        body: JSON.stringify({
-          context: { client: { clientName: 'WEB_REMIX', clientVersion: '1.20250101.01.00', hl: 'en', gl: 'US' }, user: { lockedSafetyMode: false } },
-          videoId,
-          playlistId: `RDAMVM${videoId}`,
-          isAudioOnly: true,
-        }),
+        body: JSON.stringify(payload),
         signal: AbortSignal.timeout(5000),
       });
       if (!upstream.ok) {

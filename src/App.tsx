@@ -1382,7 +1382,13 @@ export function App() {
           void (async () => {
             let found = anchoredEnd ? await fetchEndFor(anchoredEnd) : [];
             let fetchedEndOwn = false;
-            if (anchoredEnd && !controller.signal.aborted && found.filter((t) => t.fromRadio).length < 3) {
+            const endSeedCompatible = !anchoredEnd || isEndCompatibleWithAnchor(seed);
+            if (
+              anchoredEnd &&
+              endSeedCompatible &&
+              !controller.signal.aborted &&
+              found.filter((t) => t.fromRadio).length < 3
+            ) {
               fetchedEndOwn = true;
               const ownAll = await fetchEndFor(seed);
               const ownCompat = ownAll.filter(isEndCompatibleWithAnchor);
@@ -2043,9 +2049,10 @@ export function App() {
         isTrackCompatibleWithAnchor(anchored, candidate);
       let recs = anchored ? await fetchFor(anchored) : [];
       // Stay anchored to the chosen song unless its radio has nearly run dry (< 3 radio tracks left).
-      // Any fallback picks from the current or tail song must stay compatible with the original anchor.
+      // Never fall back to an incompatible-scene collab song (e.g. a pop singer feat. a rapper).
       let fetchedOwn = false;
-      if (anchored && recs.filter((t) => t.fromRadio).length < 3) {
+      const seedTrackCompatible = !anchored || isCompatibleWithAnchor(seedTrack);
+      if (anchored && seedTrackCompatible && recs.filter((t) => t.fromRadio).length < 3) {
         fetchedOwn = true;
         const ownAll = await fetchFor(seedTrack);
         const ownCompat = ownAll.filter(isCompatibleWithAnchor);
@@ -2056,13 +2063,14 @@ export function App() {
         }
       }
       if (recs.length === 0 && !fetchedOwn) recs = await fetchFor(seedTrack);
-      // Only merge the last queued song's radio when very few radio picks remain (< 3), filtered to match the anchor.
+      // Only merge the last queued song's radio when very few radio picks remain (< 3) and it matches the anchor.
       if (
         recs.filter((t) => t.fromRadio).length < 3 &&
         tailTrack &&
         tailTrack.id !== seedTrack.id &&
         tailTrack.id !== anchored?.id &&
-        !tailTrack.isBuiltIn
+        !tailTrack.isBuiltIn &&
+        (!anchored || isCompatibleWithAnchor(tailTrack))
       ) {
         const more = (await fetchFor(tailTrack).catch(() => [] as Track[])).filter(isCompatibleWithAnchor);
         const seen = new Set(recs.map((t) => t.id));
