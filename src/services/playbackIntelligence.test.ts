@@ -2186,3 +2186,86 @@ test('strict official artist ID filtering rejects namesake artist IDs and unoffi
   assert.equal(isOfficialArtistTrack(fanYt2, 'Sidhu Moose Wala'), false);
   assert.equal(isOfficialArtistTrack(officialYt, 'XXXTENTACION'), true);
 });
+
+test('Auris QueueBuilder: dedupes reordered credits/video cuts, keeps remixes, prefers audio, and caps per batch', async () => {
+  const { extendQueueBatch, isSameRecording, avoidIdentityShuffle } = await import('./queueBuilder.ts');
+  const { addToUserQueueState } = await import('./queueState.ts');
+
+  assert.equal(
+    isSameRecording(
+      track('a', 'Pritam, Arijit Singh & Shilpa Rao', { title: 'Kalank (Duet)' }),
+      track('b', 'Shilpa Rao, Arijit Singh, & Pritam', { title: 'Kalank (Duet) | Official Video' })
+    ),
+    true
+  );
+  assert.equal(
+    isSameRecording(
+      track('a', 'Arijit Singh', { title: 'Kesariya' }),
+      track('b', 'Arijit Singh', { title: 'Kesariya (Remix)' })
+    ),
+    false
+  );
+
+  const seed = track('seed', 'Diljit Dosanjh', { title: 'Seed' });
+  const videoCut = track('vid1', 'Shafqat Amanat Ali', { title: 'Lyrical Video: Dildara Song', isVideo: true });
+  const audio1 = track('au1', 'Pritam, Arijit Singh', { title: 'One' });
+  const audio2 = track('au2', 'Arijit Singh, Pritam', { title: 'Two' });
+  const audio3 = track('au3', 'Pritam & Arijit Singh', { title: 'Three' });
+  const seedOwn = [1, 2, 3, 4, 5].map((n) => track(`s${n}`, 'Diljit Dosanjh', { title: `Own ${n}` }));
+  const out = extendQueueBatch([seed], [videoCut, audio1, audio2, audio3, ...seedOwn], 10, seed);
+  assert.ok(!out.some((t) => t.id === 'vid1'), 'videos dropped when catalogue audio cuts exist');
+  assert.deepEqual(out.filter((t) => ['au1', 'au2', 'au3'].includes(t.id)).map((t) => t.id), ['au1', 'au2'], 'reordered credit capped at 2');
+  assert.equal(out.filter((t) => t.id.startsWith('s')).length, 4, 'seed artist allowed up to 4 per batch');
+
+  assert.deepEqual(avoidIdentityShuffle(['x', 'y'], ['x', 'y']), ['y', 'x']);
+
+  const added = addToUserQueueState(['cur', 'u1', 'auto1', 'auto2'], 0, 'u2', (id) => id.startsWith('auto'));
+  assert.deepEqual(added.queueIds, ['cur', 'u1', 'u2', 'auto1', 'auto2']);
+});
+
+test('ytNextParser extracts album, releaseYear, and detects video rows by views in byline', () => {
+  const mkRow = (id: string, title: string, runs: { text: string }[], type = 'MUSIC_VIDEO_TYPE_ATV') => ({
+    playlistPanelVideoRenderer: {
+      videoId: id,
+      title: { runs: [{ text: title }] },
+      longBylineText: { runs },
+      lengthText: { simpleText: '3:20' },
+      navigationEndpoint: {
+        watchEndpoint: {
+          watchEndpointMusicSupportedConfigs: {
+            watchEndpointMusicConfig: { musicVideoType: type },
+          },
+        },
+      },
+    },
+  });
+  const parsed = parseYtNextResponse(
+    {
+      contents: {
+        twoColumnWatchNextResults: {
+          playlist: {
+            playlist: {
+              contents: [
+                mkRow('vid-song-01', 'Star Shopping', [
+                  { text: 'Lil Peep' }, { text: ' • ' }, { text: 'Star Shopping' }, { text: ' • ' }, { text: '2015' },
+                ]),
+                mkRow('vid-clip-02', 'Star Shopping Video', [
+                  { text: 'Lil Peep' }, { text: ' • ' }, { text: '120M views' }, { text: ' • ' }, { text: '1.2M likes' },
+                ]),
+              ],
+            },
+          },
+        },
+      },
+    },
+    'seed0000000',
+    20
+  );
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].title, 'Star Shopping');
+  assert.equal(parsed[0].album, 'Star Shopping');
+  assert.equal(parsed[0].releaseYear, 2015);
+  assert.equal(parsed[0].isVideo, false);
+  assert.equal(parsed[1].title, 'Star Shopping Video');
+  assert.equal(parsed[1].isVideo, true);
+});

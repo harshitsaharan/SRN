@@ -35,6 +35,8 @@ export interface Track {
   radioRank?: number;
   /** Picked by the YouTube Music radio mix for the playing song. */
   fromRadio?: boolean;
+  /** True when the entry is a music-video cut rather than a catalogue audio track. */
+  isVideo?: boolean;
   /** Short reason shown in the queue: why this song was picked. */
   smartReason?: string;
   artistId?: string;

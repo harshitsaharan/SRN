@@ -38,13 +38,14 @@ import { hashSecret } from './services/accountAuth';
 import { fetchRealLyricsForTrack } from './services/lyricsService';
 import { submitListenBrainz } from './services/listenBrainz';
 import { getRecommendedTracks, recordPlaybackEvent } from './services/playbackIntelligence';
+import { avoidIdentityShuffle, extendQueueBatch } from './services/queueBuilder';
 import {
   canonicalTrackTitle,
   dedupeCanonicalTracks,
   isTrackCompatibleWithAnchor,
-  primaryArtistKey,
 } from './services/queueComposer';
 import {
+  addToUserQueueState,
   clearUpcomingState,
   playNextInQueueState,
   removeQueueIndexState,
@@ -1424,9 +1425,19 @@ export function App() {
               }
               if (seq !== advanceSeqRef.current || controller.signal.aborted) return;
               if (resolvedRecs.length > 0) {
+                const existingTracks = stateRef.current.queueIds
+                  .map((id) => stateRef.current.tracksById[id])
+                  .filter((t): t is Track => Boolean(t));
+                const aurisFiltered = extendQueueBatch(
+                  existingTracks,
+                  resolvedRecs,
+                  10,
+                  chosen ?? seed
+                );
+                const finalRecs = aurisFiltered.length > 0 ? aurisFiltered : resolvedRecs;
                 const newMap: Record<string, Track> = {};
                 const seedLabel = (chosen ?? seed).title;
-                for (const r of resolvedRecs) {
+                for (const r of finalRecs) {
                   newMap[r.id] =
                     r.isBuiltIn || r.isSmartPick
                       ? r
@@ -1434,7 +1445,7 @@ export function App() {
                 }
                 setOnlineTracksMap((prev) => ({ ...prev, ...newMap }));
                 mergeOnlineIntoStateRef(newMap);
-                const newIds = resolvedRecs
+                const newIds = finalRecs
                   .map((r) => r.id)
                   .filter((id) => !stateRef.current.queueIds.includes(id));
                 if (newIds.length > 0) {
@@ -2106,25 +2117,13 @@ export function App() {
         excludeTrackTitles: existingTitles,
         suppressChannelStemSpam: true,
       });
-      // Match composeSmartQueue: allow up to 4 tracks from the seed artist and 2 per other artist across queue + extension.
-      const seedArtistKey = primaryArtistKey(anchorTrack ?? seedTrack);
-      const existingArtistCounts = new Map<string, number>();
-      for (const id of latest.queueIds) {
-        const tr = latest.tracksById[id];
-        if (!tr) continue;
-        const ak = primaryArtistKey(tr);
-        if (ak) existingArtistCounts.set(ak, (existingArtistCounts.get(ak) ?? 0) + 1);
-      }
-      const cappedRecs: Track[] = [];
-      for (const r of dedupedRaw) {
-        const ak = primaryArtistKey(r);
-        const cap = ak && seedArtistKey && ak === seedArtistKey ? 4 : 2;
-        const count = ak ? existingArtistCounts.get(ak) ?? 0 : 0;
-        if (ak && count >= cap) continue;
-        if (ak) existingArtistCounts.set(ak, count + 1);
-        cappedRecs.push(r);
-      }
-      const dedupedRecs = cappedRecs.length > 0 ? cappedRecs : dedupedRaw.slice(0, 3);
+      // Auris-style QueueBuilder.extend: de-dupe across audio/video cuts and reordered credits,
+      // prefer catalogue audio over music videos, and enforce per-batch artist caps (4 seed, 2 peers).
+      const existingTracks = latest.queueIds
+        .map((id) => latest.tracksById[id])
+        .filter((t): t is Track => Boolean(t));
+      const aurisPicked = extendQueueBatch(existingTracks, dedupedRaw, 10, anchorTrack ?? seedTrack);
+      const dedupedRecs = aurisPicked.length > 0 ? aurisPicked : dedupedRaw.slice(0, 3);
       if (dedupedRecs.length === 0) return;
 
       const newMap: Record<string, Track> = {};
@@ -2377,9 +2376,14 @@ export function App() {
         : track;
       setOnlineTracksMap((prev) => ({ ...prev, [manualTrack.id]: manualTrack }));
       mergeOnlineIntoStateRef({ [manualTrack.id]: manualTrack });
-      const next = [...stateRef.current.queueIds, manualTrack.id];
-      stateRef.current.queueIds = next;
-      setQueueIds(next);
+      const res = addToUserQueueState(
+        stateRef.current.queueIds,
+        stateRef.current.currentIndex,
+        manualTrack.id,
+        (id) => Boolean(stateRef.current.tracksById[id]?.isSmartPick)
+      );
+      stateRef.current.queueIds = res.queueIds;
+      setQueueIds(res.queueIds);
       showToast(`Added "${manualTrack.title}" to Up Next`);
     },
     [mergeOnlineIntoStateRef, showToast]
@@ -2630,9 +2634,14 @@ export function App() {
         setOnlineTracksMap((prev) => (prev[trackId] ? { ...prev, [trackId]: manualTrack } : prev));
         stateRef.current.tracksById[trackId] = manualTrack;
       }
-      const next = [...stateRef.current.queueIds, trackId];
-      stateRef.current.queueIds = next;
-      setQueueIds(next);
+      const res = addToUserQueueState(
+        stateRef.current.queueIds,
+        stateRef.current.currentIndex,
+        trackId,
+        (id) => Boolean(stateRef.current.tracksById[id]?.isSmartPick)
+      );
+      stateRef.current.queueIds = res.queueIds;
+      setQueueIds(res.queueIds);
       const t = stateRef.current.tracksById[trackId];
       if (t) showToast(`Added "${t.title}" to Up Next`);
     },
@@ -2674,11 +2683,10 @@ export function App() {
     if (curIdx < 0 || curIdx >= prevQ.length - 1) return;
     suppressAutoExtendRef.current = false;
     const head = prevQ.slice(0, curIdx + 1);
-    const tail = smartShuffleIds(
-      prevQ.slice(curIdx + 1),
-      stateRef.current.tracksById,
-      stateRef.current.recentIds,
-      prevQ[curIdx]
+    const rawTail = prevQ.slice(curIdx + 1);
+    const tail = avoidIdentityShuffle(
+      rawTail,
+      smartShuffleIds(rawTail, stateRef.current.tracksById, stateRef.current.recentIds, prevQ[curIdx])
     );
     const updated = [...head, ...tail];
     stateRef.current.queueIds = updated;

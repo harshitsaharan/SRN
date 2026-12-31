@@ -73,6 +73,37 @@ export function playNextInQueueState(
 }
 
 /**
+ * Inserts `trackId` into the user's manual queue section (Auris-style three-tier rule):
+ * - ahead of AutoPlay picks when `isAutoplay(id)` identifies suggested tracks,
+ * - right after any previously manually queued tracks.
+ */
+export function addToUserQueueState(
+  queueIds: readonly string[],
+  currentIndex: number,
+  trackId: string,
+  isAutoplay: (id: string) => boolean
+): QueueMutationResult {
+  const safeIdx = currentIndex >= 0 && currentIndex < queueIds.length ? currentIndex : -1;
+  const start = safeIdx + 1;
+  let insertAt = queueIds.length;
+  for (let i = start; i < queueIds.length; i++) {
+    if (isAutoplay(queueIds[i])) {
+      insertAt = i;
+      break;
+    }
+  }
+  const nextQueue = [
+    ...queueIds.slice(0, insertAt),
+    trackId,
+    ...queueIds.slice(insertAt),
+  ];
+  return {
+    queueIds: nextQueue,
+    currentIndex: safeIdx,
+  };
+}
+
+/**
  * Clears all upcoming tracks after `currentIndex` (or clears all if nothing is active).
  */
 export function clearUpcomingState(

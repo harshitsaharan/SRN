@@ -2779,18 +2779,24 @@ function itemsToRadioTracks(
   items: ReturnType<typeof parseYtNextResponse>,
   startRank: number
 ): Track[] {
-  return items.map((item, idx) => ({
-    ...makeYtGlobalTrack({
+  return items.map((item, idx) => {
+    const base = makeYtGlobalTrack({
       videoId: item.videoId,
       title: item.title,
       artist: item.artist,
       duration: item.duration,
       thumbnail: item.thumbnail,
       sourceLabel: 'Radio',
-    }),
-    radioRank: startRank + idx,
-    fromRadio: true,
-  }));
+    });
+    return {
+      ...base,
+      album: item.album || base.album,
+      releaseYear: item.releaseYear ?? base.releaseYear,
+      isVideo: item.isVideo,
+      radioRank: startRank + idx,
+      fromRadio: true,
+    };
+  });
 }
 
 function relatedToTracks(

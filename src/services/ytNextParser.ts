@@ -6,6 +6,9 @@ export interface YtNextItem {
   artist: string;
   duration: number;
   thumbnail: string;
+  album?: string;
+  releaseYear?: number;
+  isVideo?: boolean;
 }
 
 function parseLength(text?: string): number {
@@ -106,17 +109,42 @@ export function extractYtNextContinuation(data: unknown): string {
   );
 }
 
-/** Artist part of a YouTube Music byline ("Artist • Album • 2019" is split by runs separated with " • "). */
-function musicArtist(t?: TextRuns): string {
+/** Splits a YouTube Music byline ("Artist • Album • 2019" or "Artist • 417M views • 2.4M likes"). */
+function parseMusicByline(t?: TextRuns): {
+  artist: string;
+  album?: string;
+  releaseYear?: number;
+  isVideo: boolean;
+} {
   const runs = t?.runs;
-  if (!runs || runs.length === 0) return joinRuns(t);
-  const parts: string[] = [];
+  if (!runs || runs.length === 0) return { artist: joinRuns(t), isVideo: false };
+  const segments: string[] = [];
+  let current = '';
   for (const r of runs) {
-    const text = (r.text || '').trim();
-    if (text === '•' || text === '·') break;
-    parts.push(r.text || '');
+    const raw = r.text || '';
+    const trimmed = raw.trim();
+    if (trimmed === '•' || trimmed === '·') {
+      if (current.trim()) segments.push(current.trim());
+      current = '';
+    } else {
+      current += raw;
+    }
   }
-  return parts.join('').trim() || joinRuns(t);
+  if (current.trim()) segments.push(current.trim());
+
+  const fullText = segments.join(' • ');
+  const isVideo = /\bviews\b/i.test(fullText) || /\blikes\b/i.test(fullText);
+  const artist = segments[0] || joinRuns(t);
+  let album: string | undefined;
+  let releaseYear: number | undefined;
+  for (const seg of segments.slice(1)) {
+    if (/^(?:19|20)\d{2}$/.test(seg)) {
+      releaseYear = parseInt(seg, 10);
+    } else if (!isVideo && !album && !/\b(?:views|likes|plays)\b/i.test(seg)) {
+      album = seg;
+    }
+  }
+  return { artist, album, releaseYear, isVideo };
 }
 
 /**
@@ -139,7 +167,11 @@ export function parseYtNextResponse(data: unknown, seedVideoId: string, limit = 
     const kind = pvr.navigationEndpoint?.watchEndpoint?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType;
     if (kind && kind !== 'MUSIC_VIDEO_TYPE_ATV' && kind !== 'MUSIC_VIDEO_TYPE_OMV') continue;
     const title = joinRuns(pvr.title);
-    const rawArtist = kind ? musicArtist(pvr.longBylineText) || musicArtist(pvr.shortBylineText) : joinRuns(pvr.shortBylineText) || joinRuns(pvr.longBylineText);
+    const bylineMeta = kind
+      ? parseMusicByline(pvr.longBylineText)
+      : { artist: joinRuns(pvr.shortBylineText) || joinRuns(pvr.longBylineText), isVideo: false };
+    const fallbackShortArtist = kind ? parseMusicByline(pvr.shortBylineText).artist : '';
+    const rawArtist = bylineMeta.artist || fallbackShortArtist;
     if (!title || !rawArtist) continue;
     if (/[°•●★☆✦✧]/.test(rawArtist)) continue;
     const artist = cleanYoutubeChannelName(rawArtist) || rawArtist;
@@ -154,7 +186,17 @@ export function parseYtNextResponse(data: unknown, seedVideoId: string, limit = 
         ? rawThumb
         : `https://i.ytimg.com/vi/${pvr.videoId}/hqdefault.jpg`;
     seen.add(pvr.videoId);
-    (kind === 'MUSIC_VIDEO_TYPE_OMV' ? videos : songs).push({ videoId: pvr.videoId, title, artist, duration, thumbnail });
+    const isVideo = kind === 'MUSIC_VIDEO_TYPE_OMV' || bylineMeta.isVideo;
+    (isVideo ? videos : songs).push({
+      videoId: pvr.videoId,
+      title,
+      artist,
+      duration,
+      thumbnail,
+      album: bylineMeta.album,
+      releaseYear: bylineMeta.releaseYear,
+      isVideo,
+    });
   }
   return [...songs, ...videos].slice(0, limit);
 }
