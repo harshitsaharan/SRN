@@ -146,7 +146,7 @@ public class MainActivity extends BridgeActivity {
             WebSettings settings = webView.getSettings();
             // Allow dual-deck Automix V2 crossfades and continuous playlist playback
             settings.setMediaPlaybackRequiresUserGesture(false);
-            settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+            settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
             settings.setDomStorageEnabled(true);
             settings.setDatabaseEnabled(true);
             webView.addJavascriptInterface(new Object() {

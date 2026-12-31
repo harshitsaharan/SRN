@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy — SRN Web Audio Player</title>
+    <style>
+      :root {
+        color-scheme: dark light;
+        --bg: #0b0b10;
+        --card: #14141d;
+        --text: #f3f4f6;
+        --muted: #a1a1aa;
+        --border: rgba(255, 255, 255, 0.1);
+        --accent: #fa2d48;
+      }
+      @media (prefers-color-scheme: light) {
+        :root {
+          --bg: #f8f9fb;
+          --card: #ffffff;
+          --text: #111827;
+          --muted: #4b5563;
+          --border: rgba(0, 0, 0, 0.1);
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.65;
+      }
+      main {
+        max-width: 780px;
+        margin: 0 auto;
+        padding: 40px 20px 64px;
+      }
+      article {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 32px;
+      }
+      h1 { margin: 0 0 8px; font-size: 28px; line-height: 1.2; }
+      h2 { margin: 28px 0 10px; font-size: 18px; color: var(--text); }
+      p, li { color: var(--muted); font-size: 15px; }
+      ul { padding-left: 20px; }
+      code {
+        background: rgba(127, 127, 127, 0.15);
+        padding: 2px 6px;
+        border-radius: 6px;
+        font-size: 13px;
+        color: var(--text);
+      }
+      a { color: var(--accent); text-decoration: none; }
+      a:hover { text-decoration: underline; }
+      .meta { font-size: 13px; color: var(--muted); margin-bottom: 24px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <article>
+        <h1>Privacy Policy</h1>
+        <p class="meta"><strong>App:</strong> SRN — Web Audio Player (<code>com.srn.musicplayer</code>)<br />
+        <strong>Last updated:</strong> December 31, 2026</p>
+
+        <p>
+          SRN — Web Audio Player ("SRN", "we", "our") respects your privacy. This Privacy Policy explains what
+          information the app stores on your device, what optional features transmit over HTTPS, and how you can
+          control or delete your data.
+        </p>
+
+        <h2>1. Data Stored Locally on Your Device</h2>
+        <p>By default, SRN stores your app data locally using browser/WebView storage (<code>localStorage</code> and <code>IndexedDB</code>):</p>
+        <ul>
+          <li>Local profile details (display name, handle, accent color, and encrypted local account vault).</li>
+          <li>Playlists, liked/favorite tracks, banned tracks, followed artists, recent history, search history, and app/audio/EQ settings.</li>
+          <li>Playback events (play starts, completions, early skips) used only on-device to personalize your queue, mixes, and Rewind stats.</li>
+          <li>Audio files and <code>.lrc</code> lyrics files that you explicitly import or cache offline.</li>
+        </ul>
+
+        <h2>2. Optional Cloud Sync (Encrypted Account Vault)</h2>
+        <p>
+          If you create a synced profile with email and password, SRN can optionally store an
+          <strong>end-to-end encrypted</strong> copy of your profile vault on Supabase (over HTTPS) so your library
+          can survive uninstalling or switching devices.
+        </p>
+        <ul>
+          <li>Your email and password are used on-device to derive a PBKDF2-SHA-256 locator hash; your plaintext password is never uploaded.</li>
+          <li>Library contents are encrypted on-device with AES-256-GCM before upload; only encrypted ciphertext and the salted verifier leave your device.</li>
+        </ul>
+
+        <h2>3. Optional Third-Party Integrations</h2>
+        <ul>
+          <li><strong>ListenBrainz Scrobbling (optional):</strong> Only enabled if you enter your own ListenBrainz token in Settings. When enabled, track title, artist, album, duration, and listen timestamp are sent to <code>https://api.listenbrainz.org</code>.</li>
+          <li><strong>Online Media &amp; Metadata Requests:</strong> Search queries, track identifiers, and artwork/lyrics lookups are sent directly over HTTPS to external music metadata, lyrics, and streaming providers (such as YouTube Music, Apple/iTunes Search API, JioSaavn, LRCLIB, and fallback instances) to fetch results requested by you.</li>
+        </ul>
+
+        <h2>4. Android Permissions</h2>
+        <ul>
+          <li><code>INTERNET</code> &amp; <code>ACCESS_NETWORK_STATE</code>: Stream audio, fetch lyrics/artwork, and detect offline mode.</li>
+          <li><code>FOREGROUND_SERVICE</code>, <code>FOREGROUND_SERVICE_MEDIA_PLAYBACK</code> &amp; <code>WAKE_LOCK</code>: Keep music playing reliably with the screen off.</li>
+          <li><code>POST_NOTIFICATIONS</code>: Display media playback controls and download progress notifications.</li>
+          <li><code>READ_MEDIA_AUDIO</code> (and legacy <code>READ_EXTERNAL_STORAGE</code> / <code>WRITE_EXTERNAL_STORAGE</code> up to Android 12/9): Import local audio files you choose to play and save requested downloads.</li>
+        </ul>
+
+        <h2>5. Advertising &amp; Analytics</h2>
+        <p>
+          SRN contains <strong>no advertising SDKs</strong> and <strong>no third-party behavioral analytics trackers</strong>.
+          We do not sell your personal information.
+        </p>
+
+        <h2>6. Transport Security</h2>
+        <p>
+          All network communication inside the SRN Android app is restricted to encrypted HTTPS connections
+          (<code>usesCleartextTraffic="false"</code> and mixed content disabled).
+        </p>
+
+        <h2>7. Data Retention &amp; Deletion</h2>
+        <ul>
+          <li>You can clear local history, playlists, offline cache, or delete your local profile directly inside the app (or by clearing app storage / uninstalling SRN).</li>
+          <li>If you enabled optional encrypted cloud backup and want your stored encrypted record removed, contact the developer using the email below with the email address associated with the profile (or delete the profile from inside the app where supported).</li>
+        </ul>
+
+        <h2>8. Children's Privacy</h2>
+        <p>
+          SRN is not directed to children under 13, and we do not knowingly collect personal information from children.
+        </p>
+
+        <h2>9. Contact</h2>
+        <p>
+          For privacy questions or data deletion requests, contact:<br />
+          <strong>Developer:</strong> harshitsaharan<br />
+          <strong>Email:</strong> <a href="mailto:harshitsaharan09@gmail.com">harshitsaharan09@gmail.com</a><br />
+          <strong>Source Repository:</strong> <a href="https://github.com/harshitsaharan/SRN">https://github.com/harshitsaharan/SRN</a>
+        </p>
+      </article>
+    </main>
+  </body>
+</html>
